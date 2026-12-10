@@ -1,25 +1,21 @@
-"""SQLAlchemy Base 与 UTC 时间工具。"""
+"""SQLAlchemy 声明基类、时间工具与跨方言文本类型。
 
-from datetime import datetime, timedelta, timezone
+时间函数统一从 `shared.common.util.date_util` 导出，避免两处实现漂移。
+`LongText` 在 MySQL 上使用 LONGTEXT，避免课件 Markdown 超过 TEXT 的 64KB 上限。
+"""
 
+from sqlalchemy import Text
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import DeclarativeBase
+
+from shared.common.util.date_util import china_today_start_utc, utcnow
+
+__all__ = ["Base", "utcnow", "china_today_start_utc", "LongText"]
 
 
 class Base(DeclarativeBase):
     """所有 ORM 模型的基类。"""
 
 
-def utcnow() -> datetime:
-    """返回不带时区信息的 UTC 当前时间。"""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
-def china_today_start_utc() -> datetime:
-    """获取中国时区（UTC+8）今天 00:00 对应的 UTC 时间。
-
-    用于每日限额统计的边界。
-    """
-    tz_utc8 = timezone(timedelta(hours=8))
-    now_utc8 = datetime.now(tz_utc8)
-    today_start_utc8 = now_utc8.replace(hour=0, minute=0, second=0, microsecond=0)
-    return today_start_utc8.astimezone(timezone.utc)
+# 复用同一个类型实例即可；SQLite 下退化为普通 TEXT。
+LongText = Text().with_variant(LONGTEXT(), "mysql")

@@ -1,0 +1,40 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "slow: 运行较慢（模型下载、向量库重建等）",
+    "integration: 需要外部服务的集成测试",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:starlette.*",
+    "ignore::PendingDeprecationWarning:starlette.*",
+]
+
+[tool.coverage.run]
+source = ["api", "composition", "contexts", "shared"]
+omit = ["tests/*", "alembic/*", "scripts/*"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["alembic/versions", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = [
+    "E501",  # 行宽由 formatter 兜底，中文注释不强制
+    "B008",  # FastAPI 的 Depends/Query 默认值属于正常写法
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]

@@ -1,20 +1,22 @@
 [importlinter]
 root_packages =
     api
-    shared
+    composition
     contexts
+    shared
 
 [importlinter:contract:shared-is-leaf]
-name = shared 不得反向依赖 api / contexts
+name = shared-must-not-depend-on-outer-layers
 type = forbidden
 source_modules =
     shared
 forbidden_modules =
     api
+    composition
     contexts
 
 [importlinter:contract:contexts-independent]
-name = 各业务上下文互相隔离
+name = bounded-contexts-are-independent
 type = independence
 modules =
     contexts.sales_assistant
@@ -29,8 +31,16 @@ ignore_imports =
     contexts.exam_grading.** -> contexts.self_practice.domain.ports
 unmatched_ignore_imports_alerting = none
 
+[importlinter:contract:contexts-do-not-import-api]
+name = contexts-must-not-import-api
+type = forbidden
+source_modules =
+    contexts
+forbidden_modules =
+    api
+
 [importlinter:contract:ddd-layers]
-name = 分层约束：interface -> application -> domain
+name = layers-interface-application-domain
 type = layers
 layers =
     interface

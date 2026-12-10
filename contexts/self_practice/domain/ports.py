@@ -2,6 +2,18 @@
 
 出题 / 批改生产者实现这里的端口；练习编排者只依赖本文件。
 字段名与 API 契约保持一致（camelCase），避免前后端二次映射。
+
+**这是跨人契约**：志豪定义与使用、仕麒实现 `GradingPort`。
+改字段/签名必须组长同意并同步双方；详细语义见 `docs/port-contract.md`。
+
+边界（很重要）：
+1. **固定 100 分制由组长在 shared 统一定义**：`shared/common/util/scoring.py` +
+   `Settings.total_score / score_weights`；出题不负责算分，练习编排者在落库前用
+   `allocate_points_for_types` 把分值写到 `Question.points`，批改按该分值给 `maxScore`。
+2. 题目 ID：生产者在单次返回内唯一即可，练习侧落库前会重编号为
+   `{practiceId}-{序号}`，作答 / 回顾统一使用重编号后的 ID。
+3. 失败语义：练习按视频逐个调用 `generate_by_video`，单视频失败由练习侧跳过并记
+   warnings，不阻塞其他视频。
 """
 
 from enum import Enum
@@ -11,6 +23,8 @@ from pydantic import BaseModel, Field
 
 
 class QuestionType(str, Enum):
+    """四种题型（与 API / DB 同一套取值，不要再造 multi_choice 等别名）。"""
+
     INDEFINITE = "indefinite"
     ESSAY = "essay"
     CODE = "code"
@@ -23,6 +37,14 @@ class Option(BaseModel):
 
 
 class Question(BaseModel):
+    """一道题（含参考答案）。
+
+    - `indefinite`：`options` 非空，`referenceAnswer` 为 0 基下标升序数组；
+    - `essay`：`referenceAnswer` 为要点文本；
+    - `code`：`code` 含 `___(N)___` 占位，`blanks` 为空数，`referenceAnswer` 为逐空答案数组；
+    - `scenario`：`scenario` 为情境描述，`stem` 为提问。
+    """
+
     id: str
     type: QuestionType
     stem: str
@@ -32,6 +54,8 @@ class Question(BaseModel):
     scenario: str | None = None
     referenceAnswer: Any = None
     explanation: str = ""
+    # 由练习编排者用 shared 的 100 分制分配器赋值；出题侧填 0 即可
+    points: float = 0.0
     videoId: str | None = None
 
 
@@ -53,11 +77,23 @@ class QuestionCounts(BaseModel):
 
 
 class GradeResult(BaseModel):
+    """单题判分结果（由 exam_grading 返回，practice 落库）。
+
+    总分与题型权重由 **shared 统一策略** 决定；批改领域按 `Question.points` 给分：
+
+    - `score`：得分，批改失败时可为 None；
+    - `maxScore`：本题满分，等于 `Question.points`；
+    - `isCorrect`：是否正确，由批改领域判定；
+    - `needsManualReview`：批改失败/需人工复核时为 True。
+    """
+
     questionId: str
     isCorrect: bool
-    score: float
+    score: float | None = None
+    maxScore: float
     feedback: str = ""
-    reference: str | None = None
+    needsManualReview: bool = False
+    reference: Any | None = None
 
 
 class QuestionGenerationPort(Protocol):
@@ -70,6 +106,7 @@ class QuestionGenerationPort(Protocol):
         hasCodeBlock: bool = False,
         chapterExam: bool = False,
     ) -> QuestionCounts:
+        """确定性题量规划（供练习侧追溯/测试；正常出题由 generate_* 内部自行调用）。"""
         ...
 
     def generate_by_video(
@@ -79,6 +116,11 @@ class QuestionGenerationPort(Protocol):
         courseDocument: str,
         videos: list[VideoRef],
     ) -> list[Question]:
+        """按一份内容出题。
+
+        约定：练习侧**每个视频调用一次**（并行），`videos` 只传当前视频；
+        返回题目的 `videoId` 必须指向该视频，便于学情按章节聚合。
+        """
         ...
 
     def generate_chapter_exam(
@@ -90,11 +132,17 @@ class QuestionGenerationPort(Protocol):
         courseTitle: str,
         videos: list[VideoSummary],
     ) -> list[Question]:
+        """章节考试：融合各视频摘要，固定 20/5/1/1（无代码块时静默跳过 code）。"""
         ...
 
 
 class GradingPort(Protocol):
-    """批改生产者实现：单题判分。"""
+    """批改生产者实现：单题判分。
+
+    `maxScore` 必须等于题目分值（由 shared 的 100 分制分配器给出）；
+    判分细则（部分分、及格线、主观题 rubric）由实现方（exam_grading）决定；
+    practice 只汇总 `totalScore = Σscore`、`fullScore = ΣmaxScore`（默认 100）。
+    """
 
     def grade(
         self,

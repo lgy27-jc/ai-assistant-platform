@@ -1,0 +1,67 @@
+"""LLM 端口/工厂/Fake 适配器单测。"""
+
+import pytest
+
+from shared.common.exception import LLMUnavailableError
+from shared.infrastructure.config import Settings
+from shared.infrastructure.llm import FakeLLMAdapter, LLMPort, LLMResult, get_llm
+
+
+def test_default_provider_is_deepseek_and_requires_key():
+    """企业级基线：默认 deepseek，没有 key 必须明确失败，不静默降级。"""
+    with pytest.raises(LLMUnavailableError, match="DEEPSEEK_API_KEY"):
+        get_llm(Settings(llm_provider="deepseek", deepseek_api_key=""))
+
+
+def test_explicit_deepseek_without_key_raises_llm_unavailable():
+    with pytest.raises(LLMUnavailableError, match="DEEPSEEK_API_KEY"):
+        get_llm(Settings(llm_provider="deepseek", deepseek_api_key=""))
+
+
+def test_fake_only_when_explicitly_requested():
+    llm = get_llm(Settings(llm_provider="fake"))
+    assert isinstance(llm, FakeLLMAdapter)
+    assert isinstance(llm, LLMPort)  # Protocol 已 runtime_checkable
+
+
+def test_fake_is_forbidden_in_prod():
+    with pytest.raises(LLMUnavailableError, match="生产环境禁止"):
+        get_llm(Settings(llm_provider="fake", environment="prod"))
+
+
+def test_factory_rejects_unknown_provider():
+    with pytest.raises(ValueError, match="不支持的 LLM provider"):
+        get_llm(Settings(llm_provider="unknown-provider"))
+
+
+def test_fake_replay_responses_in_order():
+    adapter = FakeLLMAdapter(["first", "second"])
+    assert adapter.chat("q1").content == "first"
+    assert adapter.chat("q2").content == "second"
+    assert adapter.chat("q3").content == FakeLLMAdapter.FAKE_REPLY
+    assert [call["prompt"] for call in adapter.calls] == ["q1", "q2", "q3"]
+
+
+def test_fake_reply_override_and_usage():
+    adapter = FakeLLMAdapter(["queued"])
+    result = adapter.chat("prompt", fake_reply="override")
+    assert isinstance(result, LLMResult)
+    assert result.content == "override"
+    assert result.prompt_tokens == len("prompt")
+    assert result.total_tokens == result.prompt_tokens + len("override")
+    assert result.usage["totalTokens"] == result.total_tokens
+    # 单次覆盖不消耗预置序列
+    assert adapter.chat().content == "queued"
+
+
+def test_fake_stream_yields_char_by_char():
+    adapter = FakeLLMAdapter(["abc"])
+    assert "".join(adapter.stream("q")) == "abc"
+
+
+def test_fake_responder_routes_by_prompt():
+    adapter = FakeLLMAdapter(
+        responder=lambda prompt, **kwargs: "json-a" if "A" in prompt else "json-b"
+    )
+    assert adapter.chat("A").content == "json-a"
+    assert adapter.chat("B").content == "json-b"

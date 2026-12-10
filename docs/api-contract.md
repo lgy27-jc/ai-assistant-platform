@@ -1,239 +1,58 @@
-# API 契约（Day 1 冻结版）
+# API 契约（冻结版 v1.4）
 
-所有接口返回统一信封：`{"code": 0, "message": "ok", "data": {...}, "traceId": "..."}`。
-错误码见 `shared/common/exception/codes.py`；字段名一律 camelCase，与 `contexts/self_practice/domain/ports.py` 的 Pydantic 模型一致。时间使用 ISO 8601。题型取值：`indefinite` / `essay` / `code` / `scenario`。
+> 依据：需求规格 §15.1 与 §8.3/§8.7。所有字段 camelCase；时间带时区 ISO 8601（`+08:00`）。
+> 错误码见 `docs/error-codes.md`；前端联调见 `docs/integration.md`。
 
-### 1. 发起自主练习 POST /api/v1/practice/start
+## 0. 统一约定
 
-**Request:**
-
-```json
-{
-  "studentId": "stu_1",
-  "courseDocument": "# 机器学习\n...",
-  "videos": [{"videoId": "v1"}]
-}
-```
-
-**Response:**
+### 0.1 响应信封
 
 ```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "practiceId": "pr_1",
-    "questions": [
-      {
-        "id": "q1",
-        "type": "indefinite",
-        "stem": "以下关于决策树的说法正确的是？",
-        "options": [{"label": "A", "text": "..."}, {"label": "B", "text": "..."}],
-        "code": null,
-        "blanks": 0,
-        "scenario": null,
-        "referenceAnswer": [0],
-        "explanation": "...",
-        "videoId": "v1"
-      },
-      {
-        "id": "q2",
-        "type": "code",
-        "stem": "补全以下代码",
-        "options": [],
-        "code": "x = ___(1)___",
-        "blanks": 1,
-        "scenario": null,
-        "referenceAnswer": ["len(arr)"],
-        "explanation": "...",
-        "videoId": "v1"
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
+{ "code": 0, "message": "ok", "data": { }, "traceId": "a1b2c3d4" }
 ```
 
-### 2. 提交练习作答 POST /api/v1/practice/submit
+- `data` 永远是对象（或 null），不返回裸数组；
+- 失败时 `code != 0`，`message` 可直接展示；
+- 响应头带 `X-Trace-Id`，与 body 的 `traceId` 一致。
 
-**Request:**
+### 0.2 学员身份
 
-```json
-{
-  "practiceId": "pr_1",
-  "answers": [
-    {"questionId": "q1", "answer": [0, 2]},
-    {"questionId": "q2", "answer": ["我的作答"]}
-  ]
-}
-```
+按需求 §15.1 的请求示例：**studentId 放在请求体或查询参数里**，不使用自定义请求头。
 
-**Response:**
+- 练习发起 / 章节考试：body 里的 `studentId`；
+- 视频列表 / 历史：query 里的 `studentId`；
+- 回顾详情：query 里的 `studentId`（校验归属）；
+- 助教提问 / 会话：body 或 query 的 `studentId`。
 
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "practiceId": "pr_1",
-    "totalScore": 8.5,
-    "fullScore": 10,
-    "results": [
-      {
-        "questionId": "q1",
-        "isCorrect": true,
-        "score": 1.0,
-        "feedback": "正确",
-        "reference": "解析..."
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
-```
+### 0.3 分页
 
-### 3. 发起章节考试 POST /api/v1/practice/chapter-exam
+学员端只有「助教会话列表/消息」使用分页：`?page=1&pageSize=20`，
+`data = {items,total,page,pageSize}`。练习历史按需求返回 `sessions` 数组，不分页。
 
-**Request:**
+### 0.4 题型与答案格式
 
-```json
-{
-  "studentId": "stu_1",
-  "chapterId": "course_1",
-  "courseId": "course_1",
-  "courseTitle": "机器学习",
-  "videos": [
-    {"videoId": "v1", "title": "决策树", "summary": "要点A"},
-    {"videoId": "v2", "title": "随机森林", "summary": "要点B"}
-  ]
-}
-```
+| type | 前端渲染 | answer 格式 |
+|---|---|---|
+| indefinite | 多选 | `int[]`（0 基下标，升序，去重） |
+| essay | 文本域 | `string` |
+| code | 代码填空 | `string[]`，长度等于 blanks |
+| scenario | 情境 + 文本域 | `string` |
 
-**Response:**
+### 0.5 固定 100 分制
 
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "practiceId": "pr_2",
-    "questions": [
-      {
-        "id": "q1",
-        "type": "indefinite",
-        "stem": "...",
-        "options": [{"label": "A", "text": "..."}],
-        "code": null,
-        "blanks": 0,
-        "scenario": null,
-        "referenceAnswer": [0],
-        "explanation": "...",
-        "videoId": "v1"
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
-```
+- 总分固定 **100**；题型权重：选择 40% / 论述 40% / 代码 10% / 场景 10%；
+- 缺题型（如无代码块跳过 code）时权重按比例重分配，总和仍 100；
+- 章节考试 20/5/1/1 → 2/8/10/10；
+- 出题响应的 `points` 由练习编排者用 shared 分配器赋值；
+- `GradeResult.maxScore` 必须等于 `Question.points`；`totalScore = Σscore`、`fullScore = 100`。
 
-> 题量固定 20 道 `indefinite` + 5 道 `essay` + 1 道 `code` + 1 道 `scenario`（无代码块时静默跳过 `code`）。
+---
 
-### 4. 练习/考试记录列表 GET /api/v1/practice/history?studentId=stu_1&sessionType=practice
+## 1. 售前咨询（sales_assistant · 家俊）
 
-**Request:** 无 body，`sessionType` 取 `practice` / `chapter_exam`，缺省返回全部。
+### POST /api/v1/sales/chat
 
-**Response:**
-
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "sessions": [
-      {
-        "practiceId": "pr_1",
-        "startedAt": "2026-12-10T04:00:00",
-        "status": "submitted",
-        "sessionType": "practice",
-        "courseTitle": "机器学习",
-        "correctCount": 8,
-        "questionCount": 10
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
-```
-
-### 5. 练习/考试回顾 GET /api/v1/practice/{practiceId}
-
-**Request:** 无 body，路径参数 `practiceId=pr_1`。
-
-**Response:**
-
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "practiceId": "pr_1",
-    "studentId": "stu_1",
-    "courseId": "course_1",
-    "courseTitle": "机器学习",
-    "sessionType": "practice",
-    "status": "submitted",
-    "startedAt": "2026-12-10T04:00:00",
-    "submittedAt": "2026-12-10T04:10:00",
-    "totalScore": 8.5,
-    "fullScore": 10,
-    "correctCount": 8,
-    "questionCount": 10,
-    "items": [
-      {
-        "questionId": "q1",
-        "type": "indefinite",
-        "stem": "...",
-        "options": [{"label": "A", "text": "..."}],
-        "answer": [0],
-        "isCorrect": true,
-        "score": 1.0,
-        "feedback": "正确",
-        "reference": "解析..."
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
-```
-
-### 6. 可选视频列表 GET /api/v1/practice/available-videos?studentId=stu_1&courseId=course_1
-
-**Request:** 无 body。
-
-**Response:**
-
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "videos": [
-      {
-        "videoId": "v1",
-        "title": "变量与类型",
-        "durationSeconds": 1800,
-        "contentMd": "# 变量与类型\n...",
-        "summary": "变量定义与基本类型"
-      }
-    ]
-  },
-  "traceId": "t-123"
-}
-```
-
-### 7. 销售咨询 POST /api/v1/sales/chat
-
-**Request:**
+请求：
 
 ```json
 {
@@ -245,80 +64,324 @@
 }
 ```
 
-**Response:**
+响应 `data`：
 
 ```json
 {
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "intent": "course_intro",
-    "direction": "后端开发",
-    "job": "Java 开发",
-    "courses": [
-      {"courseId": "c1", "title": "Java 基础", "durationMinutes": 120, "description": "..."}
-    ],
-    "answer": "为你推荐以下课程...",
-    "leadCaptured": false
-  },
-  "traceId": "t-123"
+  "conversationId": "conv_1",
+  "intent": "course_intro",
+  "direction": "后端开发",
+  "job": "Java 开发",
+  "courses": [
+    {"courseId": "c_java", "title": "Java 后端", "durationMinutes": 100, "description": "..."}
+  ],
+  "answer": "为你推荐以下课程……",
+  "leadCaptured": true,
+  "leadId": "lead_xxx"
 }
 ```
 
-### 8. 答疑提问 POST /api/v1/teaching/ask
+- `intent`：`direction_guide / course_intro / enrollment_faq / study_faq / lead_capture`；
+- 无匹配课程：`courses: []`，如实告知并引导留资，不得编造；
+- 外部课程接口异常：降级到 `data/course_tree.json`，提示「课程信息稍后同步」。
 
-**Request:**
+---
+
+## 2. 智能助教（teaching_assistant · 承丞）
+
+### POST /api/v1/teaching/ask
+
+```json
+{ "conversationId": "conv_2", "studentId": "stu_1", "question": "什么是多态？" }
+```
+
+响应 `data`：
 
 ```json
 {
   "conversationId": "conv_2",
+  "answer": "多态指同一接口在不同类型上有不同实现……",
+  "sources": [
+    {"chapterId": "ch_py_2", "chapterTitle": "函数、异常与面向对象", "headingPath": "第3章 > 多态", "score": 0.82}
+  ]
+}
+```
+
+- 全部低于 `TEACHING_SCORE_THRESHOLD`：`sources: []`，固定「暂时无法回答，建议看视频或转人工」；
+- 落库两条 `conversation_message`，assistant 的 `sources` 存上面数组。
+
+### GET /api/v1/teaching/conversations?studentId=stu_1&page=1&pageSize=20
+
+```json
+{
+  "items": [
+    {"conversationId": "conv_2", "lastMessage": "多态指……", "messageCount": 4, "updatedAt": "2026-12-10T12:00:00+08:00"}
+  ],
+  "total": 1, "page": 1, "pageSize": 20
+}
+```
+
+### GET /api/v1/teaching/conversations/{conversationId}?studentId=stu_1
+
+```json
+{
+  "items": [
+    {"messageId": "m1", "role": "user", "message": "什么是多态？", "sources": null, "createTime": "2026-12-10T12:00:00+08:00"},
+    {"messageId": "m2", "role": "assistant", "message": "多态指……", "sources": [{"chapterId": "ch_py_2", "headingPath": "第3章 > 多态"}], "createTime": "2026-12-10T12:00:03+08:00"}
+  ],
+  "total": 2, "page": 1, "pageSize": 20
+}
+```
+
+### DELETE /api/v1/teaching/conversations/{conversationId}?studentId=stu_1
+
+响应 `data`：`{"conversationId": "conv_2", "deleted": true}`；不存在返回 40400。
+
+---
+
+## 3. 学情分析（learning_analytics · 仕麒）
+
+### GET /api/v1/analytics/student/{studentId}
+
+```json
+{
+  "profile": {
+    "courseCount": 2,
+    "completedVideoCount": 8,
+    "totalVideoCount": 20,
+    "overallAccuracy": 0.62,
+    "subjectiveAverageScore": 0.64,
+    "lastActiveAt": "2026-12-09T20:00:00+08:00"
+  },
+  "masteryTrend": [
+    {"chapterId": "ch_py_1", "chapterTitle": "变量、类型与流程控制", "periodDate": "2026-12-07", "accuracy": 0.75}
+  ],
+  "weakPoints": [
+    {"chapterId": "ch_py_2", "chapterTitle": "函数、异常与面向对象", "accuracy": 0.0, "reason": "建议回看「函数与异常处理」并重新练习"}
+  ]
+}
+```
+
+- 无数据：计数 0、比率/均分 `null`、列表 `[]`；
+- `overallAccuracy` 只统计已判分作答（`score IS NOT NULL` 且 `gradingStatus != 'failed'`）；
+- 主观题均分只统计 `essay/scenario` 且已评分项（0~1）；
+- `weakPoints`：正确率 < `WEAK_POINT_THRESHOLD`（0.6），升序取前 `WEAK_POINT_MAX`（3）；
+- `lastActiveAt` 取「最近完成视频」与「最近作答」的较晚者。
+
+---
+
+## 4. 自主练习 / 章节考试（self_practice · 志豪）
+
+> 路径以需求 §15.1 为准：`/practice/generate`、`/practice/grade`，不提供别名。
+
+### 4.1 可选视频 GET /api/v1/practice/available-videos?studentId=stu_1&courseId=c_python
+
+只返回该生**已学完**的视频。
+
+```json
+{
+  "videos": [
+    {
+      "videoId": "v_py_1",
+      "chapterId": "ch_py_1",
+      "title": "变量与数据类型",
+      "durationSeconds": 1200,
+      "contentMd": "# …（该视频的课件片段）",
+      "summary": "Python 变量无需声明类型……"
+    }
+  ]
+}
+```
+
+### 4.2 发起练习 POST /api/v1/practice/generate
+
+```json
+{
   "studentId": "stu_1",
-  "question": "什么是多态？"
+  "courseDocument": "# 变量与数据类型
+……",
+  "videos": [{"videoId": "v_py_1"}, {"videoId": "v_py_2"}]
 }
 ```
 
-**Response:**
+响应 `data`：
 
 ```json
 {
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "answer": "多态是...",
-    "sources": [
-      {"chapterId": "ch_1", "title": "面向对象", "headingPath": "第3章 > 多态"}
-    ]
-  },
-  "traceId": "t-123"
+  "practiceId": "pr_3f9a1c2b7d4e",
+  "questions": [
+    {
+      "id": "pr_3f9a1c2b7d4e-01",
+      "type": "indefinite",
+      "stem": "以下关于决策树的说法正确的是？",
+      "options": [{"label": "A", "text": "…"}, {"label": "B", "text": "…"}],
+      "code": null,
+      "blanks": 0,
+      "scenario": null,
+      "points": 40.0,
+      "videoId": "v_py_1"
+    }
+  ],
+  "warnings": ["视频 v_py_2 内容缺失，已跳过"]
 }
 ```
 
-### 9. 学情看板 GET /api/v1/analytics/student/{studentId}
+- **不返回 `referenceAnswer` / `explanation`**（防止前端提前看到答案）；
+- 配额超限 → 429 / 42900，不调用 LLM；
+- 时长 45–120 分钟由前端校验（需求 8.3.3），后端不重复校验。
 
-**Request:** 无 body，路径参数 `studentId=stu_1`。
-
-**Response:**
+### 4.3 提交作答 POST /api/v1/practice/grade
 
 ```json
 {
-  "code": 0,
-  "message": "ok",
-  "data": {
-    "profile": {
-      "courseCount": 2,
-      "completedVideoCount": 8,
-      "totalVideoCount": 20,
-      "overallAccuracy": 0.82,
-      "subjectiveAverageScore": 7.5,
-      "lastActiveAt": "2026-12-10T04:00:00"
-    },
-    "masteryTrend": [
-      {"chapterId": "ch_1", "periodDate": "2026-12-10", "accuracy": 0.8}
-    ],
-    "weakPoints": [
-      {"chapterId": "ch_2", "chapterTitle": "异常处理", "accuracy": 0.45, "reason": "建议回看对应视频并加强练习"}
-    ]
-  },
-  "traceId": "t-123"
+  "practiceId": "pr_3f9a1c2b7d4e",
+  "answers": [
+    {"questionId": "pr_3f9a1c2b7d4e-01", "answer": [0, 2]},
+    {"questionId": "pr_3f9a1c2b7d4e-02", "answer": "我的作答"},
+    {"questionId": "pr_3f9a1c2b7d4e-03", "answer": ["len(arr)"]}
+  ]
 }
 ```
+
+响应 `data`：
+
+```json
+{
+  "practiceId": "pr_3f9a1c2b7d4e",
+  "totalScore": 85.0,
+  "fullScore": 100.0,
+  "correctCount": 2,
+  "questionCount": 4,
+  "results": [
+    {
+      "questionId": "pr_3f9a1c2b7d4e-01",
+      "isCorrect": true,
+      "score": 40.0,
+      "maxScore": 40.0,
+      "feedback": "正确",
+      "needsManualReview": false,
+      "reference": "A、C",
+      "referenceAnswer": [0, 2],
+      "explanation": "……"
+    }
+  ]
+}
+```
+
+- 重复提交 → 409 / 40910；
+- 批改失败：`needsManualReview: true`、`score: null`，不阻塞其他题；
+- `reference` 是给前端直接展示的参考答案文本；`referenceAnswer` 是结构化答案（选项高亮/逐空对照）。
+
+### 4.4 发起章节考试 POST /api/v1/practice/chapter-exam
+
+```json
+{
+  "studentId": "stu_1",
+  "chapterId": "ch_py_1",
+  "courseId": "c_python",
+  "courseTitle": "Python 基础",
+  "videos": [
+    {"videoId": "v_py_1", "title": "变量与数据类型", "summary": "变量与类型"},
+    {"videoId": "v_py_2", "title": "运算符与流程控制", "summary": "运算符与流程"}
+  ]
+}
+```
+
+响应与 4.2 相同（固定 20/5/1/1，无代码块时少一道 code）。摘要全空 → 40000「该章节暂无可考内容」。
+
+### 4.5 历史记录 GET /api/v1/practice/history?studentId=stu_1&sessionType=practice
+
+`sessionType` 可选 `practice / chapter_exam`，缺省返回全部；只返回 `status=submitted`，按 `submittedAt` 倒序。
+
+```json
+{
+  "sessions": [
+    {
+      "practiceId": "pr_demo_1",
+      "sessionType": "practice",
+      "status": "submitted",
+      "courseTitle": "Python 基础",
+      "startedAt": "2026-12-07T18:00:00+08:00",
+      "submittedAt": "2026-12-07T18:35:00+08:00",
+      "totalScore": 3.1,
+      "fullScore": 4.0,
+      "correctCount": 3,
+      "questionCount": 4
+    }
+  ]
+}
+```
+
+### 4.6 回顾详情 GET /api/v1/practice/{practiceId}?studentId=stu_1
+
+```json
+{
+  "practiceId": "pr_demo_1",
+  "studentId": "stu_1",
+  "courseId": "c_python",
+  "courseTitle": "Python 基础",
+  "chapterId": "ch_py_1",
+  "sessionType": "practice",
+  "status": "submitted",
+  "startedAt": "2026-12-07T18:00:00+08:00",
+  "submittedAt": "2026-12-07T18:35:00+08:00",
+  "totalScore": 85.0,
+  "fullScore": 100.0,
+  "correctCount": 3,
+  "questionCount": 4,
+  "items": [
+    {
+      "questionId": "pr_demo_1-01",
+      "type": "indefinite",
+      "stem": "下列哪些属于 Python 的内置类型？",
+      "options": [{"label": "A", "text": "int"}],
+      "code": null,
+      "blanks": 0,
+      "scenario": null,
+      "points": 40.0,
+      "videoId": "v_py_1",
+      "answer": [0, 1, 3],
+      "isCorrect": true,
+      "score": 40.0,
+      "maxScore": 40.0,
+      "feedback": "正确",
+      "needsManualReview": false,
+      "reference": "A、B、D",
+      "referenceAnswer": [0, 1, 3],
+      "explanation": "int/float/bool 都是内置类型……"
+    }
+  ]
+}
+```
+
+仅本人记录；practiceId 不存在返回 40400。
+
+---
+
+## 5. 后台管理（admin_console · 预留）
+
+本期不交付，`/api/v1/admin/*` 前缀已预留。若启用需先补 `admin_user` 表、JWT、分页与上传配置。
+
+---
+
+## 6. 错误响应示例
+
+```json
+{ "code": 42900, "message": "今日练习次数已用完（2/2），明天再来吧", "data": null, "traceId": "t-1" }
+```
+
+```json
+{ "code": 40410, "message": "视频内容缺失，请联系教研补录", "data": null, "traceId": "t-2" }
+```
+
+---
+
+## 7. 变更记录
+
+| 版本 | 变更 |
+|---|---|
+| v1.0 | Day1 初版 |
+| v1.1 | 去掉出题响应答案；补 maxScore/needsManualReview；统一时间 |
+| v1.2 | 对齐需求：generate/grade 为正式路径（无别名）；studentId 回到 body/query；历史返回 `sessions`；补 `reference` |
+| v1.3 | 尝试把分值策略归还批改领域（已废弃） |
+| v1.4 | 固定 100 分制回到 shared；出题响应恢复 points；章节考试 2/8/10/10 |
