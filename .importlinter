@@ -1,0 +1,36 @@
+[importlinter]
+root_packages =
+    api
+    shared
+    contexts
+
+[importlinter:contract:shared-is-leaf]
+name = shared 不得反向依赖 api / contexts
+type = forbidden
+source_modules =
+    shared
+forbidden_modules =
+    api
+    contexts
+
+[importlinter:contract:contexts-independent]
+name = 各业务上下文互相隔离
+type = independence
+modules =
+    contexts.sales_assistant
+    contexts.teaching_assistant
+    contexts.learning_analytics
+    contexts.self_practice
+    contexts.admin_console
+    contexts.exam_paper_generation
+    contexts.exam_grading
+
+[importlinter:contract:ddd-layers]
+name = 分层约束：interface -> application -> domain
+type = layers
+layers =
+    interface
+    application
+    domain
+containers =
+    contexts
