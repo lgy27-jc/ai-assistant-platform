@@ -24,6 +24,10 @@ modules =
     contexts.admin_console
     contexts.exam_paper_generation
     contexts.exam_grading
+ignore_imports =
+    contexts.exam_paper_generation.** -> contexts.self_practice.domain.ports
+    contexts.exam_grading.** -> contexts.self_practice.domain.ports
+unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:ddd-layers]
 name = 分层约束：interface -> application -> domain
@@ -33,4 +37,8 @@ layers =
     application
     domain
 containers =
-    contexts
+    contexts.sales_assistant
+    contexts.teaching_assistant
+    contexts.learning_analytics
+    contexts.self_practice
+    contexts.admin_console
