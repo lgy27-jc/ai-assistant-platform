@@ -6,14 +6,17 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from contexts.exam_grading.domain.errors import InvalidAnswerError, InvalidSnapshotError
 from contexts.exam_grading.domain.scoring import (
     choice_is_correct,
     count_code_matches,
     scale_score,
     subjective_is_correct,
+    subjective_reference_text,
     validate_points,
 )
 from contexts.self_practice.domain.ports import GradeResult, Question, QuestionType
+from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm.json_chat import chat_json
 from shared.infrastructure.llm.port import LLMPort
@@ -32,6 +35,20 @@ class GradingAdapter:
         self._settings = settings
 
     def grade(self, *, practiceId: str, question: Question, answer: Any) -> GradeResult:
+        try:
+            return self._grade_question(practiceId, question, answer)
+        except InvalidAnswerError as exc:
+            raise BadRequestError(str(exc)) from exc
+        except InvalidSnapshotError as exc:
+            logger.error(
+                "题目快照无效：practiceId=%s questionId=%s field=%s",
+                practiceId,
+                question.id,
+                exc.field,
+            )
+            raise InternalError("试卷数据异常，请联系工作人员") from exc
+
+    def _grade_question(self, practice_id: str, question: Question, answer: Any) -> GradeResult:
         validate_points(question.points)
         if question.type == QuestionType.INDEFINITE:
             correct = choice_is_correct(answer, question.referenceAnswer, len(question.options))
@@ -60,18 +77,16 @@ class GradingAdapter:
                 ),
                 reference=reference,
             )
-        return self._grade_subjective(practiceId, question, answer)
+        return self._grade_subjective(practice_id, question, answer)
 
     def _grade_subjective(self, practice_id: str, question: Question, answer: Any) -> GradeResult:
-        reference = question.referenceAnswer
-        if not isinstance(reference, str) or not reference.strip():
-            raise ValueError("主观题快照缺少参考要点")
+        reference = subjective_reference_text(question.referenceAnswer)
         if answer is None or (isinstance(answer, str) and not answer.strip()):
             return _result(
                 question, correct=False, score=0.0, feedback="未作答", reference=reference
             )
         if not isinstance(answer, str):
-            raise ValueError("主观题作答应为文本")
+            raise InvalidAnswerError("主观题作答应为文本")
 
         evidence = json.dumps(
             {
