@@ -2,9 +2,9 @@
 
 from fastapi import APIRouter
 
-router = APIRouter(tags=["health"])
+router = APIRouter()
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health():
+    return {"code": 0, "message": "ok", "data": {"status": "healthy"}, "traceId": ""}

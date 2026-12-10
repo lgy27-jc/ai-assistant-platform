@@ -24,3 +24,10 @@ curl http://127.0.0.1:8000/health
 ```bash
 lint-imports
 ```
+
+## conda创建新的虚拟环境assistant，切换到该虚拟环境
+conda create -n assistant python=3.10
+conda activate assistant
+
+## 临时指定清华镜像源,按照依赖
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
