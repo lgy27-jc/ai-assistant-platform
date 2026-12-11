@@ -23,7 +23,9 @@
 - 视频列表 / 历史：query 里的 `studentId`；
 - 提交判分：body 里的 `studentId`（v1.5 必填，校验归属）；
 - 回顾详情：query 里的 `studentId`（v1.5 必填，校验归属）；
-- 助教提问 / 会话：body 或 query 的 `studentId`。
+- 助教提问 / 会话：body 或 query 的 `studentId`；
+- 助教四个接口的 `studentId` 缺失或空白 → 400/40000；`conversationId` 归属别人 →
+  404/40400，不写入消息（详见 §2）。
 
 > v1.5 起，提交/详情缺失或空白 `studentId` 返回 400/40000，与登录身份不一致返回
 > 403/40300。客户端自报 ID 只做归属一致性校验；接入真实身份前仅用于模拟数据演示。
@@ -114,6 +116,9 @@
 - `sources` 固定 4 个字段：`chapterId / chapterTitle / headingPath / score`；
 - 全部低于 `TEACHING_SCORE_THRESHOLD`：`sources: []`，固定「暂时无法回答，建议看视频或转人工」；
 - 落库两条 `conversation_message`，assistant 的 `sources` 存上面数组；
+- `conversationId` 由前端生成，但只作分组键；服务端必须按登录学员校验归属：
+  已存在且属于本人 → 追加；已存在但属于别人 → 404/40400，不写消息；
+  不存在 → 按新会话处理；不得把 A 的消息写入 B 的 conversationId。
 - 多轮上下文：仅显式指代词或以「呢/吗/吧」结尾的 ≤8 字短追问，才把上一轮问题并入检索词；
   prompt 固定带最近 3 轮，且注明「上文只用于理解指代，不能当作知识依据」；
 - 相对下限：绝对阈值之上，再丢弃低于最高命中分 84% 的切片；该比例来自当前语料/BGE-M3
@@ -138,7 +143,7 @@
 {
   "items": [
     {"messageId": "m1", "role": "user", "message": "什么是多态？", "sources": null, "createTime": "2026-12-10T12:00:00+08:00"},
-    {"messageId": "m2", "role": "assistant", "message": "多态指……", "sources": [{"chapterId": "ch_py_2", "headingPath": "第3章 > 多态"}], "createTime": "2026-12-10T12:00:03+08:00"}
+    {"messageId": "m2", "role": "assistant", "message": "多态指……", "sources": [{"chapterId": "ch_py_2", "chapterTitle": "函数、异常与面向对象", "headingPath": "第3章 > 多态", "score": 0.82}], "createTime": "2026-12-10T12:00:03+08:00"}
   ],
   "total": 2, "page": 1, "pageSize": 20
 }
