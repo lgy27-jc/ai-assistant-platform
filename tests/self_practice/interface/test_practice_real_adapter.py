@@ -10,7 +10,11 @@ from __future__ import annotations
 import pytest
 
 from composition.dependencies import grading_adapter_dep
-from tests.exam_paper_generation.infrastructure.test_adapter import CONTENT, _responder
+from tests.exam_paper_generation.infrastructure.test_adapter import (
+    CONTENT,
+    _chapter_responder,
+    _responder,
+)
 from tests.self_practice.application.test_practice_service import FakeGrading
 from tests.self_practice.interface.test_practice_routes import _seed
 
@@ -66,7 +70,7 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
 
 def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
     _seed(db_session)
-    fake_llm.responder = _responder
+    fake_llm.responder = _chapter_responder
 
     response = client.post(
         "/api/v1/practice/chapter-exam",
@@ -84,5 +88,9 @@ def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, f
     body = response.json()
     assert body["code"] == 0
     questions = body["data"]["questions"]
-    assert questions
+    counts = {"indefinite": 0, "essay": 0, "code": 0, "scenario": 0}
+    for question in questions:
+        counts[question["type"]] += 1
+    # 固定 20/5/1；摘要无代码块，代码题静默跳过。
+    assert counts == {"indefinite": 20, "essay": 5, "code": 0, "scenario": 1}
     assert sum(question["points"] for question in questions) == pytest.approx(100.0)

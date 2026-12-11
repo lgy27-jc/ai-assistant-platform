@@ -22,6 +22,7 @@ from shared.common.exception import (
     BadRequestError,
     DuplicateSubmitError,
     ForbiddenError,
+    LLMUnavailableError,
     QuotaExceededError,
 )
 from shared.common.util.date_util import utcnow
@@ -168,11 +169,13 @@ def _service(db_session, *, question_gen=None, grading=None) -> PracticeService:
     )
 
 
-def test_available_videos_only_returns_completed(seeded):
+def test_available_videos_returns_all_videos(seeded):
+    """产品确认默认全部视频视为已看完，不再按 student_video_progress 过滤。"""
     service = _service(seeded)
     data = service.available_videos("stu_1")
-    assert [video["videoId"] for video in data["videos"]] == ["v1"]
+    assert [video["videoId"] for video in data["videos"]] == ["v1", "v2"]
     assert data["videos"][0]["contentMd"] == "# 变量"
+    assert data["videos"][0]["contentMissing"] is False
 
 
 def test_generate_practice_persists_points_and_session(seeded):
@@ -358,6 +361,29 @@ def test_history_and_detail(seeded):
 
     with pytest.raises(ForbiddenError):
         service.get_detail(practice_id=generated["practiceId"], student_id="other")
+
+
+class FailingChapterExamGen(FakeQuestionGen):
+    """模拟出题生产者判定题量不足后抛 503。"""
+
+    def generate_chapter_exam(self, **kwargs):
+        raise LLMUnavailableError("章节考试题目生成不完整，请稍后重试")
+
+
+def test_chapter_exam_shortfall_does_not_persist_session(seeded):
+    service = _service(seeded, question_gen=FailingChapterExamGen())
+
+    with pytest.raises(LLMUnavailableError):
+        service.generate_chapter_exam(
+            student_id="stu_1",
+            chapter_id="ch_1",
+            course_id="c_1",
+            course_title="Python 基础",
+            videos=[VideoSummary(videoId="v1", title="变量", summary="变量与类型")],
+        )
+
+    # 残卷不落库、不占每日额度。
+    assert seeded.scalars(select(PracticeSession)).all() == []
 
 
 def test_chapter_exam_uses_course_metadata_and_rejects_empty_summaries(seeded):

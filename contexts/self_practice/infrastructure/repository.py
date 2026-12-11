@@ -35,7 +35,6 @@ from shared.infrastructure.db.models.business import (
 from shared.infrastructure.db.models.sync_cache import (
     Chapter,
     Course,
-    StudentVideoProgress,
     Video,
 )
 
@@ -184,20 +183,21 @@ class PracticeRepository(PracticeRepositoryPort):
             raise
 
     # ------------------------------------------------------------- 视频元数据
-    def list_completed_videos(
-        self,
-        student_id: str,
-        course_id: str | None = None,
-    ) -> Sequence[VideoView]:
-        """该生已学完的视频（含标题、时长、视频内容与摘要）。"""
-        completed_video_ids = select(StudentVideoProgress.videoId).where(
-            StudentVideoProgress.studentId == student_id,
-            StudentVideoProgress.completedAt.is_not(None),
+    def list_videos(self) -> Sequence[VideoView]:
+        """全部视频（含标题、时长、视频内容与摘要）。
+
+        产品确认默认全部视频视为已看完，不再按 ``student_video_progress`` 过滤。
+        """
+        stmt = select(Video).order_by(Video.courseId, Video.sortOrder, Video.videoId)
+        return [_video_view(row) for row in self.session.scalars(stmt).all()]
+
+    def list_course_videos(self, course_id: str) -> Sequence[VideoView]:
+        """课程下全部视频（含摘要），供章节考试聚合出题（FR-036）。"""
+        stmt = (
+            select(Video)
+            .where(Video.courseId == course_id)
+            .order_by(Video.sortOrder, Video.videoId)
         )
-        stmt = select(Video).where(Video.videoId.in_(completed_video_ids))
-        if course_id:
-            stmt = stmt.where(Video.courseId == course_id)
-        stmt = stmt.order_by(Video.sortOrder, Video.videoId)
         return [_video_view(row) for row in self.session.scalars(stmt).all()]
 
     def get_videos(self, video_ids: Sequence[str]) -> Mapping[str, VideoView]:

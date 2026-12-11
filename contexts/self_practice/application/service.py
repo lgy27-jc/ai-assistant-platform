@@ -16,6 +16,11 @@ from contexts.self_practice.domain.answers import (
     is_blank_answer,
     normalize_answer,
 )
+from contexts.self_practice.domain.course import (
+    CourseCatalogPort,
+    PurchasedCourse,
+    PurchasedVideo,
+)
 from contexts.self_practice.domain.grades import (
     blank_grade,
     manual_grade,
@@ -49,6 +54,7 @@ from shared.common.exception import (
     BadRequestError,
     ContentMissingError,
     DuplicateSubmitError,
+    ExternalServiceError,
     ForbiddenError,
     InternalError,
     LLMUnavailableError,
@@ -63,6 +69,8 @@ from shared.infrastructure.observability.logging import get_logger
 logger = get_logger(__name__)
 
 _SESSION_TYPES = {"practice", "chapter_exam"}
+# 视频列表口径：completed = 已学完（自主练习）/ course = 课程全部（章节考试）
+_VIDEO_SCOPES = {"completed", "course"}
 
 
 class PracticeService:
@@ -75,18 +83,99 @@ class PracticeService:
         settings: Settings,
         question_gen: QuestionGenerationPort | None = None,
         grading: GradingPort | None = None,
+        course_port: CourseCatalogPort | None = None,
     ) -> None:
         self._repo = repository
         self._question_gen = question_gen
         self._settings = settings
         self._grading = grading
+        self._course_port = course_port
+
+    # ----------------------------------------------------------- 已购课程
+    def list_courses(self, student_id: str | None = None) -> dict[str, Any]:
+        """已购课程列表（FR-010 / FR-036 第一步：学生选择已购课程）。
+
+        数据来自既有课程系统（外部 ``getUsersCourseList``），本平台只做归一化，
+        不落库、不与本地同步缓存混用；未配置接口凭据时给出明确 502 提示。
+        """
+        if self._course_port is None:
+            raise ExternalServiceError(
+                "已购课程接口未配置，请联系管理员设置 MBZ 账号或 token"
+            )
+        if student_id:
+            logger.debug("list purchased courses", studentId=student_id)
+        courses = self._course_port.list_purchased_courses()
+        items: list[dict[str, Any]] = []
+        for course in courses:
+            item = _course_to_api(course)
+            # 外部接口只返回视频行时课程标题为空，回落到本地同步缓存补标题。
+            if not item["title"]:
+                item["title"] = self._repo.get_course_title(course.course_id) or ""
+            items.append(item)
+        return {"courses": items}
 
     # ----------------------------------------------------------- 可选视频
-    def available_videos(self, student_id: str, course_id: str | None = None) -> dict[str, Any]:
-        """只返回该生已学完的视频（需求 7.4.3 / FR-010）。"""
-        student_id = _require_student_id(student_id)
-        videos = self._repo.list_completed_videos(student_id, course_id)
+    def available_videos(
+        self,
+        student_id: str | None,
+        course_id: str | None = None,
+        *,
+        scope: str = "completed",
+    ) -> dict[str, Any]:
+        """返回可选视频列表。
+
+        产品确认：不再依赖 ``student_video_progress``，**默认全部视频视为已看完**。
+        - ``scope="completed"``（默认）：自主练习可选的全部视频（可按课程过滤）；
+        - ``scope="course"``：课程下全部视频（含摘要），供章节考试聚合出题
+          （FR-036），必须指定 ``courseId``。
+        """
+        if scope not in _VIDEO_SCOPES:
+            raise BadRequestError("scope 只能是 completed 或 course")
+        course_id = (course_id or "").strip() or None
+        if scope == "course" and not course_id:
+            raise BadRequestError("按课程拉取视频时必须提供 courseId")
+        if student_id:
+            logger.debug(
+                "list available videos",
+                studentId=student_id,
+                courseId=course_id,
+                scope=scope,
+            )
+
+        # 优先外部课程系统（真实数据源），未配置或外部不可用时降级到本地同步缓存
+        # （需求 11.1）。默认不再按观看进度过滤。
+        external = self._external_videos(course_id)
+        if external is not None:
+            return {"videos": external}
+        videos = (
+            self._repo.list_course_videos(course_id)
+            if course_id
+            else self._repo.list_videos()
+        )
         return {"videos": [_video_to_api(video) for video in videos]}
+
+    def _external_videos(self, course_id: str | None) -> list[dict[str, Any]] | None:
+        """外部课程视频（可按课程过滤）；未配置/无数据/外部异常返回 None 由调用方降级。"""
+        if self._course_port is None:
+            return None
+        try:
+            videos = list(self._course_port.list_purchased_videos())
+        except ExternalServiceError:
+            logger.warning("external course videos unavailable, fallback to local cache")
+            return None
+        if course_id:
+            videos = [video for video in videos if video.course_id == course_id]
+        if not videos:
+            return None
+        videos.sort(
+            key=lambda item: (
+                item.course_id,
+                item.chapter_id,
+                item.sort_order,
+                item.video_id,
+            )
+        )
+        return [_purchased_video_to_api(video) for video in videos]
 
     # ----------------------------------------------------------- 发起练习
     def generate_practice(
@@ -154,6 +243,11 @@ class PracticeService:
         course_id = (course_id or "").strip()
         if not chapter_id or not course_id:
             raise BadRequestError("缺少章节或课程信息")
+
+        # 考试记录需要展示课程标题（FR-039）；请求未带时回落到本地同步缓存。
+        course_title = (course_title or "").strip() or (
+            self._repo.get_course_title(course_id) or ""
+        )
 
         # 只保留 summary 非空的视频；全空时明确告知无法出题。
         valid_videos = [video for video in videos if (video.summary or "").strip()]
@@ -350,16 +444,23 @@ class PracticeService:
             ]
         }
 
-    def get_detail(self, *, practice_id: str, student_id: str | None = None) -> dict[str, Any]:
-        """回顾详情：题目快照 + 学生作答 + 判分结果（FR-021 / FR-039）。"""
+    def get_detail(self, *, practice_id: str, student_id: str) -> dict[str, Any]:
+        """回顾详情：题目快照 + 学生作答 + 判分结果（FR-021 / FR-039）。
+
+        仅本人已交卷的练习/考试可回顾；未交卷不允许拉取题目与参考答案，
+        避免作答前泄露答案（需求 12.1 / api-contract 4.6）。
+        """
+        student_id = _require_student_id(student_id)
         practice_id = (practice_id or "").strip()
         if not practice_id:
             raise BadRequestError("缺少 practiceId")
         session = self._repo.get_session(practice_id)
         if session is None:
             raise NotFoundError("练习不存在")
-        if student_id and session.student_id != student_id:
+        if session.student_id != student_id:
             raise ForbiddenError("无权查看该练习")
+        if session.status != "submitted":
+            raise BadRequestError("尚未交卷，暂不可回顾")
 
         questions = list(self._repo.get_questions(practice_id))
         answers = self._repo.get_answers(practice_id)
@@ -470,6 +571,36 @@ class PracticeService:
         return practice_id
 
 
+def _course_to_api(course: PurchasedCourse) -> dict[str, Any]:
+    """已购课程的单条结构（字段与前端课程选择器对齐）。
+
+    ``title`` 可能为空：外部 ``getUsersCourseList`` 只返回视频、不含课程标题，
+    由前端用课程接口补，或先展示课程下的视频。
+    """
+    return {
+        "courseId": course.course_id,
+        "title": course.title,
+        "cover": course.cover,
+        "description": course.description,
+        "videoCount": int(course.video_count or 0),
+        "durationSeconds": int(course.duration_seconds or 0),
+        "chapterCount": int(course.chapter_count or 0),
+    }
+
+
+def _purchased_video_to_api(video: PurchasedVideo) -> dict[str, Any]:
+    """外部视频 → 与 ``_video_to_api`` 同形的结构（前端零改动）。"""
+    return {
+        "videoId": video.video_id,
+        "chapterId": video.chapter_id,
+        "title": video.title,
+        "durationSeconds": int(video.duration_seconds or 0),
+        "contentMd": video.content_md,
+        "summary": video.summary,
+        "contentMissing": not bool(video.content_md),
+    }
+
+
 def _video_to_api(video: VideoView) -> dict[str, Any]:
     return {
         "videoId": video.video_id,
@@ -478,6 +609,7 @@ def _video_to_api(video: VideoView) -> dict[str, Any]:
         "durationSeconds": int(video.duration_seconds or 0),
         "contentMd": video.content_md or "",
         "summary": video.summary or "",
+        "contentMissing": not bool(video.content_md),
     }
 
 

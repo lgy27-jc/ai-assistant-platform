@@ -65,7 +65,8 @@ def test_available_videos_route(client, db_session):
 
     body = client.get("/api/v1/practice/available-videos", params={"studentId": "stu_1"}).json()
     assert body["code"] == 0
-    assert [video["videoId"] for video in body["data"]["videos"]] == ["v1"]
+    # 默认全部视频视为已看完，不再按 student_video_progress 过滤。
+    assert [video["videoId"] for video in body["data"]["videos"]] == ["v1", "v2"]
 
 
 def test_generate_grade_history_detail_flow(client, db_session):

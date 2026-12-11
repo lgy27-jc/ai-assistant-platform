@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -94,6 +95,68 @@ def _responder(prompt: str, **_: object) -> str:
     return "{}"
 
 
+def _requested_count(prompt: str, marker: str) -> int:
+    match = re.search(rf"生成 (\d+) 道{marker}", prompt)
+    return int(match.group(1)) if match else 1
+
+
+def _chapter_responder(prompt: str, **_: object) -> str:
+    """章节考试用：按 prompt 要求的题量返回足量、题干唯一的题目。"""
+    if "不定项选择题" in prompt:
+        count = _requested_count(prompt, "不定项选择题")
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "stem": f"不定项 {index}",
+                        "options": [
+                            {"label": "A", "text": "甲"},
+                            {"label": "B", "text": "乙"},
+                            {"label": "C", "text": "丙"},
+                            {"label": "D", "text": "丁"},
+                        ],
+                        "correctLabels": ["A"],
+                        "explanation": "解析",
+                    }
+                    for index in range(count)
+                ]
+            },
+            ensure_ascii=False,
+        )
+    if "论述题" in prompt:
+        count = _requested_count(prompt, "论述题")
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "stem": f"论述 {index}",
+                        "referenceAnswer": ["要点一", "要点二", "要点三"],
+                        "explanation": "解析",
+                    }
+                    for index in range(count)
+                ]
+            },
+            ensure_ascii=False,
+        )
+    if "场景分析题" in prompt:
+        count = _requested_count(prompt, "场景分析题")
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "scenario": f"场景 {index}",
+                        "stem": f"请分析 {index}",
+                        "referenceAnswer": ["条件一"],
+                        "explanation": "解析",
+                    }
+                    for index in range(count)
+                ]
+            },
+            ensure_ascii=False,
+        )
+    return "{}"
+
+
 def _adapter(llm: FakeLLMAdapter) -> QuestionGenerationAdapter:
     return QuestionGenerationAdapter(llm=llm, settings=Settings(llm_provider="fake"))
 
@@ -124,7 +187,7 @@ def test_generate_by_video_produces_four_types_and_zero_points():
 
 
 def test_generate_chapter_exam_uses_summaries():
-    adapter = _adapter(FakeLLMAdapter(responder=_responder))
+    adapter = _adapter(FakeLLMAdapter(responder=_chapter_responder))
     questions = adapter.generate_chapter_exam(
         studentId="stu_1",
         chapterId="ch_1",
@@ -135,11 +198,32 @@ def test_generate_chapter_exam_uses_summaries():
             VideoSummary(videoId="v2", title="循环", summary="for/while"),
         ],
     )
-    assert questions
     assert {q.videoId for q in questions} <= {"v1", "v2"}
     assert all(q.points == 0 for q in questions)
-    # 摘要里没有 ≥15 行代码块，代码题静默跳过。
-    assert QuestionType.CODE not in {q.type for q in questions}
+    counts = {question_type: 0 for question_type in QuestionType}
+    for question in questions:
+        counts[question.type] += 1
+    # 固定 20/5/1；摘要里没有 ≥15 行代码块，代码题静默跳过。
+    assert counts[QuestionType.INDEFINITE] == 20
+    assert counts[QuestionType.ESSAY] == 5
+    assert counts[QuestionType.SCENARIO] == 1
+    assert counts[QuestionType.CODE] == 0
+
+
+def test_generate_chapter_exam_shortfall_raises_unavailable():
+    """补题后仍不足固定题量时必须 503，不返回残卷（ACC-015）。"""
+    adapter = _adapter(FakeLLMAdapter(responder=_responder))
+    with pytest.raises(LLMUnavailableError):
+        adapter.generate_chapter_exam(
+            studentId="stu_1",
+            chapterId="ch_1",
+            courseId="c_1",
+            courseTitle="Python 基础",
+            videos=[
+                VideoSummary(videoId="v1", title="变量", summary="变量与类型"),
+                VideoSummary(videoId="v2", title="循环", summary="for/while"),
+            ],
+        )
 
 
 def test_empty_summaries_raise_bad_request():

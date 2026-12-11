@@ -4,11 +4,15 @@
 - 题量、代码块检测、代码挖空全部用确定性代码完成；
 - 只有选择/论述/场景三类题目交给 LLM，且统一走 ``chat_json``（失败重试一次）；
 - 单题型失败只丢弃该题型，不阻塞其他题型；全部失败才抛 ``LLMUnavailableError``；
+- 题量不足时按缺口补题（最多 ``_MAX_ATTEMPTS`` 轮）：章节考试补完仍不足
+  直接抛 ``LLMUnavailableError``（503，不返回残卷）；自主练习按实际题量返回并记告警
+  （需求 11.4 不阻塞）；
 - ``Question.points`` 一律填 0，分值由 self_practice 用 shared 的 100 分制分配器赋值。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from contexts.exam_paper_generation.domain.code_blank import blank_code
@@ -56,6 +60,8 @@ logger = get_logger(__name__)
 
 _MIN_CODE_LINES = 15
 _MAX_CONTENT_CHARS = 8000
+# 题量不足时的补题轮次（含首轮）：首轮够数时不会产生额外 LLM 调用。
+_MAX_ATTEMPTS = 3
 
 
 class QuestionGenerationAdapter:
@@ -104,7 +110,9 @@ class QuestionGenerationAdapter:
             has_code_block=has_code_block(cleaned, min_lines=_MIN_CODE_LINES),
             chapter_exam=False,
         )
-        return self._generate(cleaned, counts, [video.videoId for video in videos])
+        questions = self._generate(cleaned, counts, [video.videoId for video in videos])
+        _warn_shortfall(counts, questions)
+        return questions
 
     def generate_chapter_exam(
         self,
@@ -130,7 +138,14 @@ class QuestionGenerationAdapter:
             has_code_block=has_code_block(cleaned, min_lines=_MIN_CODE_LINES),
             chapter_exam=True,
         )
-        return self._generate(cleaned, counts, [video.videoId for video in videos])
+        # 章节考试是「固定 20/5/1/1」的完整试卷：补题后仍不足必须拒绝，
+        # 不返回残卷（端口契约 §6 / ACC-015）。
+        questions = self._generate(cleaned, counts, [video.videoId for video in videos])
+        gaps = _shortfall(counts, questions, include_code=True)
+        if gaps:
+            logger.warning("chapter exam question shortfall", shortfall="，".join(gaps))
+            raise LLMUnavailableError("章节考试题目生成不完整，请稍后重试")
+        return questions
 
     # ------------------------------------------------------------- internals
     def _generate(
@@ -157,6 +172,36 @@ class QuestionGenerationAdapter:
         self._assign_video_ids(questions, video_ids)
         return questions
 
+    def _fill(
+        self,
+        count: int,
+        request: Callable[[int], list[Question]],
+    ) -> list[Question]:
+        """按题型补齐题量：按缺口最多请求 ``_MAX_ATTEMPTS`` 轮。
+
+        - 首轮够数时只有一次 LLM 调用，不产生额外成本；
+        - 某一轮完全无产出说明模型已不可用，停止补题；
+        - 按题干去重，避免补题轮次产生重复题。
+        """
+        questions: list[Question] = []
+        seen: set[str] = set()
+        for _ in range(_MAX_ATTEMPTS):
+            missing = count - len(questions)
+            if missing <= 0:
+                break
+            produced = request(missing)
+            added = 0
+            for question in produced:
+                key = question.stem.strip()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                questions.append(question)
+                added += 1
+            if added == 0:
+                break
+        return questions[:count]
+
     def _assign_video_ids(self, questions: list[Question], video_ids: list[str]) -> None:
         if not video_ids:
             return
@@ -169,78 +214,84 @@ class QuestionGenerationAdapter:
             return []
 
         chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
-        per_chunk = distribute_counts(count, len(chunks))
-        questions: list[Question] = []
-        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
-            if chunk_count <= 0:
-                continue
-            data = chat_json(
-                self._llm,
-                build_indefinite_prompt(chunk, chunk_count),
-                system=BASE_SYSTEM,
-                schema=LLMIndefiniteResponse,
-                retries=1,
-                temperature=0.3,
-            )
-            if data is None:
-                logger.warning("indefinite generation failed", requested=chunk_count)
-                continue
-            questions.extend(self._map_indefinite(data, chunk_count))
-            if len(questions) >= count:
-                break
-        return questions[:count]
+
+        def request(missing: int) -> list[Question]:
+            per_chunk = distribute_counts(missing, len(chunks))
+            produced: list[Question] = []
+            for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+                if chunk_count <= 0:
+                    continue
+                data = chat_json(
+                    self._llm,
+                    build_indefinite_prompt(chunk, chunk_count),
+                    system=BASE_SYSTEM,
+                    schema=LLMIndefiniteResponse,
+                    retries=1,
+                    temperature=0.3,
+                )
+                if data is None:
+                    logger.warning("indefinite generation failed", requested=chunk_count)
+                    continue
+                produced.extend(self._map_indefinite(data, chunk_count))
+            return produced
+
+        return self._fill(count, request)
 
     def _generate_essay(self, content: str, count: int) -> list[Question]:
         if count <= 0:
             return []
 
         chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
-        per_chunk = distribute_counts(count, len(chunks))
-        questions: list[Question] = []
-        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
-            if chunk_count <= 0:
-                continue
-            data = chat_json(
-                self._llm,
-                build_essay_prompt(chunk, chunk_count),
-                system=BASE_SYSTEM,
-                schema=LLMTextResponse,
-                retries=1,
-                temperature=0.3,
-            )
-            if data is None:
-                logger.warning("essay generation failed", requested=chunk_count)
-                continue
-            questions.extend(self._map_essay(data, chunk_count))
-            if len(questions) >= count:
-                break
-        return questions[:count]
+
+        def request(missing: int) -> list[Question]:
+            per_chunk = distribute_counts(missing, len(chunks))
+            produced: list[Question] = []
+            for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+                if chunk_count <= 0:
+                    continue
+                data = chat_json(
+                    self._llm,
+                    build_essay_prompt(chunk, chunk_count),
+                    system=BASE_SYSTEM,
+                    schema=LLMTextResponse,
+                    retries=1,
+                    temperature=0.3,
+                )
+                if data is None:
+                    logger.warning("essay generation failed", requested=chunk_count)
+                    continue
+                produced.extend(self._map_essay(data, chunk_count))
+            return produced
+
+        return self._fill(count, request)
 
     def _generate_scenario(self, content: str, count: int) -> list[Question]:
         if count <= 0:
             return []
 
         chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
-        per_chunk = distribute_counts(count, len(chunks))
-        questions: list[Question] = []
-        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
-            if chunk_count <= 0:
-                continue
-            data = chat_json(
-                self._llm,
-                build_scenario_prompt(chunk, chunk_count),
-                system=BASE_SYSTEM,
-                schema=LLMScenarioResponse,
-                retries=1,
-                temperature=0.3,
-            )
-            if data is None:
-                logger.warning("scenario generation failed", requested=chunk_count)
-                continue
-            questions.extend(self._map_scenario(data, chunk_count))
-            if len(questions) >= count:
-                break
-        return questions[:count]
+
+        def request(missing: int) -> list[Question]:
+            per_chunk = distribute_counts(missing, len(chunks))
+            produced: list[Question] = []
+            for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+                if chunk_count <= 0:
+                    continue
+                data = chat_json(
+                    self._llm,
+                    build_scenario_prompt(chunk, chunk_count),
+                    system=BASE_SYSTEM,
+                    schema=LLMScenarioResponse,
+                    retries=1,
+                    temperature=0.3,
+                )
+                if data is None:
+                    logger.warning("scenario generation failed", requested=chunk_count)
+                    continue
+                produced.extend(self._map_scenario(data, chunk_count))
+            return produced
+
+        return self._fill(count, request)
 
     def _map_indefinite(self, data: LLMIndefiniteResponse, limit: int) -> list[Question]:
         questions: list[Question] = []
@@ -350,6 +401,49 @@ class QuestionGenerationAdapter:
             explanation="根据原代码逻辑补全空缺的标识符。",
             points=0.0,
         )
+
+
+def _count_by_type(questions: Sequence[Question]) -> dict[str, int]:
+    """按题型统计实际题量（用于补题判定与日志）。"""
+    counts = {question_type.value: 0 for question_type in QuestionType}
+    for question in questions:
+        counts[question.type.value] = counts.get(question.type.value, 0) + 1
+    return counts
+
+
+def _shortfall(
+    counts: QuestionCounts,
+    questions: Sequence[Question],
+    *,
+    include_code: bool = False,
+) -> list[str]:
+    """返回未达计划题量的题型描述。
+
+    - 自主练习：代码填空按「有合格代码块才出、挖空失败静默跳过」处理
+      （FR-015），默认不计入缺口；
+    - 章节考试：代码填空是固定组成的一部分，``include_code=True`` 时计入。
+    """
+    actual = _count_by_type(questions)
+    expected_pairs = [
+        (QuestionType.INDEFINITE, counts.indefinite),
+        (QuestionType.ESSAY, counts.essay),
+        (QuestionType.SCENARIO, counts.scenario),
+    ]
+    if include_code:
+        expected_pairs.append((QuestionType.CODE, counts.code))
+
+    return [
+        f"{question_type.value} {actual.get(question_type.value, 0)}/{expected}"
+        for question_type, expected in expected_pairs
+        if expected > 0 and actual.get(question_type.value, 0) < expected
+    ]
+
+
+def _warn_shortfall(counts: QuestionCounts, questions: Sequence[Question]) -> None:
+    """自主练习补题后仍不足时记告警（需求 11.4：不阻塞，按实际题量返回）。"""
+    gaps = _shortfall(counts, questions)
+    if gaps:
+        logger.warning("question shortfall", shortfall="，".join(gaps))
 
 
 def _as_points(value: Any) -> list[str]:
