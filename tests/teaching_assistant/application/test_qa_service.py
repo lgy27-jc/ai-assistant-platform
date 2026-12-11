@@ -12,6 +12,7 @@ from contexts.teaching_assistant.domain.models import (
     ConversationSummary,
     MessageRecord,
     RetrievedChunk,
+    SourceRef,
 )
 from shared.common.exception import BadRequestError, LLMUnavailableError, NotFoundError
 from shared.infrastructure.llm import FakeLLMAdapter
@@ -91,15 +92,15 @@ def test_hit_generates_answer_with_sources():
         student_id="stu_1", question="什么是多态？"
     )
 
-    assert result["conversationId"].startswith("conv_")
-    assert result["answer"].startswith("多态指同一接口")
-    assert result["sources"] == [
-        {
-            "chapterId": "ch_py_2",
-            "chapterTitle": "面向对象编程",
-            "headingPath": "面向对象编程 > 多态",
-            "score": 0.82,
-        }
+    assert result.conversation_id.startswith("conv_")
+    assert result.answer.startswith("多态指同一接口")
+    assert result.sources == [
+        SourceRef(
+            chapter_id="ch_py_2",
+            chapter_title="面向对象编程",
+            heading_path="面向对象编程 > 多态",
+            score=0.82,
+        )
     ]
     # 检索参数来自配置，不能写成魔法数字
     assert retriever.calls == [("什么是多态？", 3, 0.5)]
@@ -134,8 +135,8 @@ def test_no_hit_returns_fixed_fallback_without_calling_llm():
         student_id="stu_1", question="明天北京天气怎么样"
     )
 
-    assert result["answer"] == FALLBACK_ANSWER
-    assert result["sources"] == []
+    assert result.answer == FALLBACK_ANSWER
+    assert result.sources == []
     assert llm.calls == []
     assert len(repository.appended) == 2
 
@@ -144,7 +145,7 @@ def test_keeps_given_conversation_id():
     result = _service(StubRetriever([]), StubRepository(), FakeLLMAdapter()).ask(
         student_id="stu_1", question="什么是多态？", conversation_id="conv_2"
     )
-    assert result["conversationId"] == "conv_2"
+    assert result.conversation_id == "conv_2"
 
 
 def test_llm_failure_raises_503_and_saves_nothing():
@@ -173,8 +174,8 @@ def test_low_confidence_hits_are_dropped():
         student_id="stu_1", question="什么是多态？"
     )
 
-    assert len(result["sources"]) == 1
-    assert result["sources"][0]["score"] == 0.8
+    assert len(result.sources) == 1
+    assert result.sources[0].score == 0.8
 
 
 def test_close_hits_are_kept():
@@ -183,7 +184,7 @@ def test_close_hits_are_kept():
         student_id="stu_1", question="什么是多态？"
     )
 
-    assert len(result["sources"]) == 2
+    assert len(result.sources) == 2
 
 
 def test_get_missing_conversation_raises_404():
@@ -199,7 +200,8 @@ def test_delete_missing_conversation_raises_404():
         service.delete_conversation(conversation_id="conv_x", student_id="stu_1")
 
 
-def test_list_conversations_formats_time_in_china_tz():
+def test_list_conversations_returns_repository_page():
+    """时间格式化归接口层，应用层只把仓储的一页原样交出（不重拼 dict）。"""
     page = ConversationPage(
         items=[
             ConversationSummary(
@@ -217,9 +219,18 @@ def test_list_conversations_formats_time_in_china_tz():
 
     data = service.list_conversations(student_id="stu_1", page=1, page_size=20)
 
-    assert data["total"] == 1
-    assert data["items"][0]["updatedAt"] == "2026-12-10T12:00:00+08:00"
-    assert data["pageSize"] == 20
+    assert data is page
+    assert data.total == 1
+    assert data.items[0].updated_at == datetime(2026, 12, 10, 4, 0, 0)
+    assert data.page_size == 20
+
+
+def test_blank_student_id_is_rejected():
+    """空白 studentId 必须当参数错误抛，不能一路查到「没有会话」。"""
+    with pytest.raises(BadRequestError):
+        _service(StubRetriever([]), StubRepository(), FakeLLMAdapter()).ask(
+            student_id="   ", question="什么是多态？"
+        )
 
 
 # ---------------- 多轮上下文 ----------------
@@ -347,8 +358,8 @@ def test_sources_cleared_when_model_says_no_content():
         student_id="stu_1", question="微积分怎么求导"
     )
 
-    assert result["sources"] == []
-    assert result["answer"] == FALLBACK_ANSWER
+    assert result.sources == []
+    assert result.answer == FALLBACK_ANSWER
 
 
 def test_partial_answer_keeps_sources():
@@ -359,7 +370,7 @@ def test_partial_answer_keeps_sources():
         student_id="stu_1", question="它俩哪个更快"
     )
 
-    assert len(result["sources"]) == 1
+    assert len(result.sources) == 1
 
 
 def test_sources_kept_when_answer_has_content():
@@ -370,4 +381,4 @@ def test_sources_kept_when_answer_has_content():
         student_id="stu_1", question="什么是多态？"
     )
 
-    assert len(result["sources"]) == 1
+    assert len(result.sources) == 1

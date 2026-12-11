@@ -8,27 +8,81 @@
 
 另外提供一个**非契约**的内部试用页面 `GET /ui`（不进 OpenAPI），
 给组内同学在浏览器里直接对话；前端接完后可以整个删掉，不影响契约。
+
+**对外字段名只出现在本层**：应用服务返回领域对象（snake_case），
+这里负责翻译成 `schemas` 里的响应模型。契约改字段时只需要动这一处。
 """
 
+from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
+from shared.common.util.time_util import to_api_time
 from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params
 
+from ..domain.models import MessageRecord, SourceRef
 from .dependencies import ServiceDep
 from .schemas import (
     AskData,
     AskRequest,
+    ConversationItem,
     ConversationListData,
     DeleteData,
+    MessageItem,
     MessageListData,
+    SourceItem,
 )
 
 router = APIRouter()
 
 _WEB_PAGE = Path(__file__).resolve().parent / "web" / "index.html"
+
+
+def _api_time(value: datetime) -> str:
+    """领域时间（naive UTC，表中 NOT NULL）→ `2026-12-10T12:00:00+08:00`。"""
+    return cast(str, to_api_time(value))
+
+
+def _source_item(ref: SourceRef) -> SourceItem:
+    """溯源条目：固定 4 字段，分数保留 4 位小数（与落库时一致）。"""
+    return SourceItem(
+        chapterId=ref.chapter_id,
+        chapterTitle=ref.chapter_title,
+        headingPath=ref.heading_path,
+        score=round(float(ref.score), 4),
+    )
+
+
+def _stored_sources(raw: list[dict[str, object]] | None) -> list[SourceItem] | None:
+    """库里存的 sources（契约形状 JSON）→ 响应模型。
+
+    早期 seed 脚本手工拼过缺 `chapterTitle` / `score` 的数据，缺字段时补空值，
+    不让整个会话详情 500；四个字段本身仍然固定出现。
+    """
+    if raw is None:
+        return None
+    return [
+        SourceItem(
+            chapterId=str(item.get("chapterId") or ""),
+            chapterTitle=str(item.get("chapterTitle") or ""),
+            headingPath=str(item.get("headingPath") or ""),
+            score=float(item.get("score") or 0.0),
+        )
+        for item in raw
+    ]
+
+
+def _message_item(record: MessageRecord) -> MessageItem:
+    return MessageItem(
+        messageId=record.message_id,
+        role=record.role,
+        message=record.message,
+        sources=_stored_sources(record.sources),
+        createTime=_api_time(record.create_time),
+    )
 
 
 @router.get("/ui", include_in_schema=False, summary="答疑小助手页面（内部试用）")
@@ -38,12 +92,18 @@ def ui() -> FileResponse:
 
 @router.post("/ask", response_model=ApiResponse[AskData], summary="向助教提问")
 def ask(payload: AskRequest, service: ServiceDep) -> ApiResponse[AskData]:
-    data = service.ask(
+    result = service.ask(
         student_id=payload.studentId,
         question=payload.question,
         conversation_id=payload.conversationId,
     )
-    return ok(AskData(**data))
+    return ok(
+        AskData(
+            conversationId=result.conversation_id,
+            answer=result.answer,
+            sources=[_source_item(ref) for ref in result.sources],
+        )
+    )
 
 
 @router.get(
@@ -56,10 +116,25 @@ def list_conversations(
     studentId: str = Query(..., min_length=1, max_length=64, description="学员 ID"),
     params: PageQuery = Depends(page_params),
 ) -> ApiResponse[ConversationListData]:
-    data = service.list_conversations(
+    page = service.list_conversations(
         student_id=studentId, page=params.page, page_size=params.pageSize
     )
-    return ok(ConversationListData(**data))
+    return ok(
+        ConversationListData(
+            items=[
+                ConversationItem(
+                    conversationId=item.conversation_id,
+                    lastMessage=item.last_message,
+                    messageCount=item.message_count,
+                    updatedAt=_api_time(item.updated_at),
+                )
+                for item in page.items
+            ],
+            total=page.total,
+            page=page.page,
+            pageSize=page.page_size,
+        )
+    )
 
 
 @router.get(
@@ -73,13 +148,20 @@ def get_conversation(
     studentId: str = Query(..., min_length=1, max_length=64, description="学员 ID"),
     params: PageQuery = Depends(page_params),
 ) -> ApiResponse[MessageListData]:
-    data = service.get_conversation(
+    messages, total = service.get_conversation(
         conversation_id=conversationId,
         student_id=studentId,
         page=params.page,
         page_size=params.pageSize,
     )
-    return ok(MessageListData(**data))
+    return ok(
+        MessageListData(
+            items=[_message_item(record) for record in messages],
+            total=total,
+            page=params.page,
+            pageSize=params.pageSize,
+        )
+    )
 
 
 @router.delete(
@@ -92,7 +174,7 @@ def delete_conversation(
     service: ServiceDep,
     studentId: str = Query(..., min_length=1, max_length=64, description="学员 ID"),
 ) -> ApiResponse[DeleteData]:
-    data = service.delete_conversation(
+    service.delete_conversation(
         conversation_id=conversationId, student_id=studentId
     )
-    return ok(DeleteData(**data))
+    return ok(DeleteData(conversationId=conversationId, deleted=True))

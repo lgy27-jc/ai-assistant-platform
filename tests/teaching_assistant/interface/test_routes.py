@@ -169,3 +169,24 @@ def test_student_id_is_required(client):
 
     assert response.status_code == 400
     assert response.json()["code"] == 40000
+
+
+def test_blank_student_id_is_rejected(client):
+    """`min_length=1` 挡不住纯空格；空白身份必须是参数错误，不能返回空列表。"""
+    response = client.get(
+        "/api/v1/teaching/conversations", params={"studentId": "   "}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
+
+
+def test_blank_student_id_in_body_is_rejected(client, use_retriever):
+    use_retriever([])
+
+    response = client.post(
+        "/api/v1/teaching/ask", json={"studentId": "   ", "question": "什么是多态？"}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000

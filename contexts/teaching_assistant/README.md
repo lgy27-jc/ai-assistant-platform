@@ -23,6 +23,11 @@ interface/       schemas（请求/响应）、dependencies（装配）、routes�
 依赖方向：`interface → application → domain`，`infrastructure` 实现 `domain/ports.py` 的端口。
 `domain` 只依赖标准库，因此切块规则可以脱离数据库和向量库单测。
 
+**对外字段名只出现在 `interface/`**：应用服务返回领域对象（`AnswerResult` / `ConversationPage` /
+`MessageRecord`，snake_case，时间还是 `datetime`），由 `interface/routes.py` 翻译成
+`schemas` 里的 camelCase 响应模型并统一格式化成 `+08:00`。契约改字段时只需要动这一处；
+application 里出现 `conversationId` 这类名字就是分层串了。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -101,6 +106,8 @@ python -m pytest -q
   （上文里已有「资料没写」的结论，模型会顺着它下判断）。生成温度已设为 0 以降低抖动。
 - **相对下限 84% 是这份语料实测出来的**：换课件或换 embedding 模型必须重新测分界，否则会误杀或放噪音。
 - **删除是硬删**：`DELETE` 直接删消息行，没有软删除与回收站。
-- **`shared.vectorstore.search_similar` 不 load 集合**：进程重启后集合处于 `released`，
-  直接 search 会报 `code=101`。我在 `infrastructure/retriever.py` 里补了「首次检索前 load」，
-  但这是公共层的缺口，建议向组长提 issue，让 shared 统一处理。
+- **集合 load 归 shared，本模块不再自己 load**：`shared.vectorstore.search_similar` 内部
+  `_ensure_loaded` 会在集合存在时先 `load_collection`，并按 `(milvus_uri, collection)` 进程内只 load 一次。
+  本模块曾经在 `infrastructure/retriever.py` 里自己补过一份 workaround，公共层修好后已删除——
+  两处都 load 只会多一次 RPC，还会让「谁负责 load」这件事没有唯一答案。
+  会话表没有独立主键、多轮/阈值这些限制照旧见上。

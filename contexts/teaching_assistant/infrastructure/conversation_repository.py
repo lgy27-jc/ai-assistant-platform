@@ -67,6 +67,11 @@ class SqlConversationRepository:
         if total == 0:
             return ConversationPage(items=[], total=0, page=page, page_size=page_size)
 
+        # 这里手写 offset/limit，而不是用 shared 的 `paginate_query`：
+        # 那个函数内部走 `session.scalars(statement)`，遇到多列 select
+        # （这里是 会话 ID + max(createTime) + count()）只会返回第一列，
+        # `last_time` 和 `message_count` 会被静默丢掉，列表就会缺最后一条消息和时间。
+        # 要复用得先让公共分页支持多列，那是公共层的改动；在此之前这里保持显式。
         last_time = func.max(ConversationMessage.createTime).label("last_time")
         statement = (
             select(
