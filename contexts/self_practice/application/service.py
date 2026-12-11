@@ -668,11 +668,11 @@ class PracticeService:
                 raise BadRequestError("视频不属于本次课程的章节考试")
             if video.chapter_id:
                 chapter_ids.add(video.chapter_id)
-        for video in external.values():
-            if course_id and video.course_id and video.course_id != course_id:
+        for purchased in external.values():
+            if course_id and purchased.course_id and purchased.course_id != course_id:
                 raise BadRequestError("视频不属于本次课程的章节考试")
-            if video.chapter_id:
-                chapter_ids.add(video.chapter_id)
+            if purchased.chapter_id:
+                chapter_ids.add(purchased.chapter_id)
 
         if not chapter_ids:
             return
