@@ -1,0 +1,213 @@
+"""练习/章节考试 API 冒烟测试（override 出题与批改端口，不触网）。"""
+
+from __future__ import annotations
+
+import pytest
+
+from composition.dependencies import question_adapter_dep
+from contexts.self_practice.interface.dependencies import grading_port
+from shared.common.util.date_util import utcnow
+from shared.infrastructure.db.models.business import PracticeSession
+from shared.infrastructure.db.models.sync_cache import (
+    Course,
+    StudentVideoProgress,
+    Video,
+)
+from tests.self_practice.application.test_practice_service import (
+    FakeGrading,
+    FakeQuestionGen,
+)
+
+
+def _seed(db_session) -> None:
+    db_session.add(Course(courseId="c_1", title="Python 基础"))
+    db_session.add_all(
+        [
+            Video(
+                videoId="v1",
+                chapterId="ch_1",
+                courseId="c_1",
+                title="变量",
+                durationSeconds=600,
+                contentMd="# 变量",
+                summary="变量与类型",
+                sortOrder=1,
+            ),
+            Video(
+                videoId="v2",
+                chapterId="ch_1",
+                courseId="c_1",
+                title="函数",
+                durationSeconds=600,
+                contentMd="# 函数",
+                summary="函数定义",
+                sortOrder=2,
+            ),
+            StudentVideoProgress(
+                id="p1",
+                studentId="stu_1",
+                videoId="v1",
+                chapterId="ch_1",
+                completedAt=utcnow(),
+            ),
+        ]
+    )
+    db_session.commit()
+
+
+def _override(client, generator: FakeQuestionGen, grading: FakeGrading) -> None:
+    client.app.dependency_overrides[question_adapter_dep] = lambda: generator
+    client.app.dependency_overrides[grading_port] = lambda: grading
+
+
+def test_available_videos_route(client, db_session):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+
+    body = client.get("/api/v1/practice/available-videos", params={"studentId": "stu_1"}).json()
+    assert body["code"] == 0
+    assert [video["videoId"] for video in body["data"]["videos"]] == ["v1"]
+
+
+def test_generate_grade_history_detail_flow(client, db_session):
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    grading = FakeGrading()
+    _override(client, generator, grading)
+
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容\n变量不需要声明类型。",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+    assert generated["code"] == 0
+    practice_id = generated["data"]["practiceId"]
+    questions = generated["data"]["questions"]
+    assert len(questions) == 2
+    assert "referenceAnswer" not in questions[0]
+
+    answers = [
+        {"questionId": questions[0]["id"], "answer": [0]},
+        {"questionId": questions[1]["id"], "answer": "我的作答"},
+    ]
+    graded = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": practice_id, "answers": answers},
+    ).json()
+    assert graded["code"] == 0
+    assert graded["data"]["totalScore"] == pytest.approx(100.0)
+    assert graded["data"]["fullScore"] == pytest.approx(100.0)
+    assert graded["data"]["correctCount"] == 2
+
+    duplicate = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": practice_id, "answers": answers},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == 40910
+
+    history = client.get(
+        "/api/v1/practice/history",
+        params={"studentId": "stu_1", "sessionType": "practice"},
+    ).json()
+    assert history["code"] == 0
+    assert len(history["data"]["sessions"]) == 1
+
+    detail = client.get(
+        f"/api/v1/practice/{practice_id}",
+        params={"studentId": "stu_1"},
+    ).json()
+    assert detail["code"] == 0
+    assert detail["data"]["questionCount"] == 2
+    assert detail["data"]["items"][0]["reference"]
+
+
+def test_chapter_exam_route(client, db_session):
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    body = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_1",
+            "courseId": "c_1",
+            "courseTitle": "Python 基础",
+            "videos": [
+                {"videoId": "v1", "title": "变量", "summary": "变量与类型"},
+                {"videoId": "v2", "title": "函数", "summary": "函数定义"},
+            ],
+        },
+    ).json()
+    assert body["code"] == 0
+    assert body["data"]["practiceId"].startswith("pr_")
+
+    empty = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_1",
+            "courseId": "c_1",
+            "courseTitle": "Python 基础",
+            "videos": [{"videoId": "v1", "title": "变量", "summary": "  "}],
+        },
+    )
+    assert empty.status_code == 400
+    assert empty.json()["code"] == 40000
+
+
+def test_generate_quota_returns_429_and_skips_generator(client, db_session):
+    _seed(db_session)
+    for index in range(2):
+        db_session.add(
+            PracticeSession(
+                practiceId=f"pr_old_{index}",
+                studentId="stu_1",
+                sessionType="practice",
+                status="in_progress",
+                startedAt=utcnow(),
+            )
+        )
+    db_session.commit()
+
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+    assert response.status_code == 429
+    assert response.json()["code"] == 42900
+    assert generator.calls == []
+
+
+def test_grade_without_grading_adapter_returns_503(client, db_session):
+    """批改生产者未交付时，提交判分返回明确的 503，而不是 500。"""
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    client.app.dependency_overrides[question_adapter_dep] = lambda: generator
+    # 不 override grading_port，走真实的 composition 装配（exam_grading 未交付）。
+
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+    response = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": generated["data"]["practiceId"], "answers": []},
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == 50001
