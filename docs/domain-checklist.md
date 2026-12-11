@@ -87,8 +87,8 @@ python -m pytest tests/<domain> -q
 
 | 领域 | 负责人 | 必读契约 | 主要 shared 能力 | 注意点 |
 |---|---|---|---|---|
-| sales_assistant | 家俊 | api-contract §2 | LLM、Memory、HttpClient、Lead/ConversationMessage、chat_json | 多轮记忆 key 加 `sales:` 前缀；外部接口失败要降级 |
-| teaching_assistant | 承丞 | api-contract §3 | vectorstore、LLM、sources 字段、page_params | 溯源写进 `ConversationMessage.sources`；阈值用 `teaching_score_threshold` |
+| sales_assistant | 家俊 | api-contract §1 | LLM、Memory、HttpClient、Lead/ConversationMessage、chat_json | 多轮记忆 key 加 `sales:` 前缀；外部接口失败要降级 |
+| teaching_assistant | 承丞 | api-contract §2 | vectorstore、LLM、sources 字段、page_params | 溯源写进 `ConversationMessage.sources`；阈值用 `teaching_score_threshold`；模块专属 ingest 留 `infrastructure/ingest.py`，运维脚本放 `scripts/` |
 | self_practice + exam_paper_generation | 志豪 | port-contract 全文、api-contract §4 | composition 依赖、配额边界、Practice* 模型、100 分制分配器 | 先配额后出题；题目重编号；单次合并出题；contentMd→courseDocument 兜底；不按视频并行；落库前分配 points |
 | exam_grading + learning_analytics | 仕麒 | port-contract §3-§7、api-contract §4 | 判分口径、Numeric 分数、page_params、to_api_time、LazyLLMDep | `gradingStatus`、`isCorrect` 语义、只看已判分数据；解释按需加载模型 |
 

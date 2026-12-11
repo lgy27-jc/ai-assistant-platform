@@ -111,8 +111,15 @@
 }
 ```
 
+- `sources` 固定 4 个字段：`chapterId / chapterTitle / headingPath / score`；
 - 全部低于 `TEACHING_SCORE_THRESHOLD`：`sources: []`，固定「暂时无法回答，建议看视频或转人工」；
-- 落库两条 `conversation_message`，assistant 的 `sources` 存上面数组。
+- 落库两条 `conversation_message`，assistant 的 `sources` 存上面数组；
+- 多轮上下文：仅显式指代词或以「呢/吗/吧」结尾的 ≤8 字短追问，才把上一轮问题并入检索词；
+  prompt 固定带最近 3 轮，且注明「上文只用于理解指代，不能当作知识依据」；
+- 相对下限：绝对阈值之上，再丢弃低于最高命中分 84% 的切片；该比例来自当前语料/BGE-M3
+  实测，换语料或 embedding 模型必须重测；
+- `GET /api/v1/teaching/ui` 是非契约的内部试用页面（`include_in_schema=False`），
+  由后端进程直接托管单文件 HTML；前端正式接入后可删除。
 
 ### GET /api/v1/teaching/conversations?studentId=stu_1&page=1&pageSize=20
 

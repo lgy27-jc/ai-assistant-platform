@@ -1,0 +1,373 @@
+"""答疑用例：命中生成、未命中兜底、LLM 失败、落库两条消息。"""
+
+from datetime import datetime
+
+import pytest
+
+from contexts.teaching_assistant.application.qa_service import TeachingQaService
+from contexts.teaching_assistant.domain.models import (
+    FALLBACK_ANSWER,
+    Chunk,
+    ConversationPage,
+    ConversationSummary,
+    MessageRecord,
+    RetrievedChunk,
+)
+from shared.common.exception import BadRequestError, LLMUnavailableError, NotFoundError
+from shared.infrastructure.llm import FakeLLMAdapter
+
+
+class StubRetriever:
+    def __init__(self, hits: list[RetrievedChunk]) -> None:
+        self._hits = hits
+        self.calls: list[tuple[str, int, float]] = []
+
+    def search(self, query: str, *, top_k: int, score_threshold: float):
+        self.calls.append((query, top_k, score_threshold))
+        return list(self._hits)
+
+
+class StubRepository:
+    def __init__(
+        self,
+        *,
+        page: ConversationPage | None = None,
+        messages: tuple[list, int] | None = None,
+        deleted: int = 0,
+        recent: list | None = None,
+    ) -> None:
+        self.appended: list = []
+        self._page = page or ConversationPage()
+        self._messages = messages or ([], 0)
+        self._deleted = deleted
+        self._recent = recent or []
+        self.recent_calls: list[tuple[str, str, int]] = []
+
+    def append(self, messages):
+        self.appended.extend(messages)
+
+    def list_conversations(self, student_id, *, page, page_size):
+        return self._page
+
+    def list_messages(self, conversation_id, student_id, *, page, page_size):
+        return self._messages
+
+    def list_recent(self, conversation_id, student_id, *, limit):
+        self.recent_calls.append((conversation_id, student_id, limit))
+        return list(self._recent)[-limit:]
+
+    def delete_conversation(self, conversation_id, student_id):
+        return self._deleted
+
+
+def _hit(score: float = 0.82) -> RetrievedChunk:
+    return RetrievedChunk(
+        chunk=Chunk(
+            text="多态指同一接口在不同类型上有不同实现。",
+            chapter_id="ch_py_2",
+            chapter_title="面向对象编程",
+            heading_path="面向对象编程 > 多态",
+        ),
+        score=score,
+    )
+
+
+def _service(retriever: StubRetriever, repository: StubRepository, llm) -> TeachingQaService:
+    return TeachingQaService(
+        retriever=retriever,
+        repository=repository,
+        llm=llm,
+        top_k=3,
+        score_threshold=0.5,
+    )
+
+
+def test_hit_generates_answer_with_sources():
+    llm = FakeLLMAdapter(["多态指同一接口在不同类型上有不同实现，例如同一方法在子类中重写。"])
+    retriever = StubRetriever([_hit()])
+    repository = StubRepository()
+
+    result = _service(retriever, repository, llm).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert result["conversationId"].startswith("conv_")
+    assert result["answer"].startswith("多态指同一接口")
+    assert result["sources"] == [
+        {
+            "chapterId": "ch_py_2",
+            "chapterTitle": "面向对象编程",
+            "headingPath": "面向对象编程 > 多态",
+            "score": 0.82,
+        }
+    ]
+    # 检索参数来自配置，不能写成魔法数字
+    assert retriever.calls == [("什么是多态？", 3, 0.5)]
+    # 资料必须真的进了 prompt，否则模型只能凭空说
+    assert "面向对象编程 > 多态" in llm.calls[0]["prompt"]
+    assert "只能依据" in llm.calls[0]["system"]
+
+
+def test_saves_user_then_assistant_messages():
+    llm = FakeLLMAdapter(["多态的说明。"])
+    repository = StubRepository()
+
+    _service(StubRetriever([_hit()]), repository, llm).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert [m.role for m in repository.appended] == ["user", "assistant"]
+    user, assistant = repository.appended
+    assert user.message == "什么是多态？"
+    assert user.sources is None
+    assert assistant.message == "多态的说明。"
+    assert assistant.sources and assistant.sources[0]["chapterId"] == "ch_py_2"
+    # 两条消息时间必须严格有序，否则历史列表里会颠倒
+    assert assistant.create_time > user.create_time
+
+
+def test_no_hit_returns_fixed_fallback_without_calling_llm():
+    llm = FakeLLMAdapter(["不应该被调用"])
+    repository = StubRepository()
+
+    result = _service(StubRetriever([]), repository, llm).ask(
+        student_id="stu_1", question="明天北京天气怎么样"
+    )
+
+    assert result["answer"] == FALLBACK_ANSWER
+    assert result["sources"] == []
+    assert llm.calls == []
+    assert len(repository.appended) == 2
+
+
+def test_keeps_given_conversation_id():
+    result = _service(StubRetriever([]), StubRepository(), FakeLLMAdapter()).ask(
+        student_id="stu_1", question="什么是多态？", conversation_id="conv_2"
+    )
+    assert result["conversationId"] == "conv_2"
+
+
+def test_llm_failure_raises_503_and_saves_nothing():
+    def boom(prompt: str, **kwargs: str) -> str:
+        raise RuntimeError("upstream timeout")
+
+    repository = StubRepository()
+    service = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=boom))
+
+    with pytest.raises(LLMUnavailableError):
+        service.ask(student_id="stu_1", question="什么是多态？")
+    assert repository.appended == []
+
+
+def test_blank_question_is_rejected():
+    with pytest.raises(BadRequestError):
+        _service(StubRetriever([]), StubRepository(), FakeLLMAdapter()).ask(
+            student_id="stu_1", question="   "
+        )
+
+
+def test_low_confidence_hits_are_dropped():
+    """绝对阈值之上，还要与最佳命中差距不大，否则「依据」会混进无关章节。"""
+    retriever = StubRetriever([_hit(0.80), _hit(0.60)])
+    result = _service(retriever, StubRepository(), FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert len(result["sources"]) == 1
+    assert result["sources"][0]["score"] == 0.8
+
+
+def test_close_hits_are_kept():
+    retriever = StubRetriever([_hit(0.80), _hit(0.75)])
+    result = _service(retriever, StubRepository(), FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert len(result["sources"]) == 2
+
+
+def test_get_missing_conversation_raises_404():
+    service = _service(StubRetriever([]), StubRepository(messages=([], 0)), FakeLLMAdapter())
+    with pytest.raises(NotFoundError) as exc:
+        service.get_conversation(conversation_id="conv_x", student_id="stu_1", page=1, page_size=20)
+    assert exc.value.code == 40400
+
+
+def test_delete_missing_conversation_raises_404():
+    service = _service(StubRetriever([]), StubRepository(deleted=0), FakeLLMAdapter())
+    with pytest.raises(NotFoundError):
+        service.delete_conversation(conversation_id="conv_x", student_id="stu_1")
+
+
+def test_list_conversations_formats_time_in_china_tz():
+    page = ConversationPage(
+        items=[
+            ConversationSummary(
+                conversation_id="conv_2",
+                last_message="多态指……",
+                message_count=4,
+                updated_at=datetime(2026, 12, 10, 4, 0, 0),
+            )
+        ],
+        total=1,
+        page=1,
+        page_size=20,
+    )
+    service = _service(StubRetriever([]), StubRepository(page=page), FakeLLMAdapter())
+
+    data = service.list_conversations(student_id="stu_1", page=1, page_size=20)
+
+    assert data["total"] == 1
+    assert data["items"][0]["updatedAt"] == "2026-12-10T12:00:00+08:00"
+    assert data["pageSize"] == 20
+
+
+# ---------------- 多轮上下文 ----------------
+
+class QueryAwareRetriever:
+    """按查询词返回不同结果，用来验证「借上文失败后退回原问题」。"""
+
+    def __init__(self, mapping: dict[str, list[RetrievedChunk]]) -> None:
+        self._mapping = mapping
+        self.calls: list[str] = []
+
+    def search(self, query: str, *, top_k: int, score_threshold: float):
+        self.calls.append(query)
+        return list(self._mapping.get(query, []))
+
+
+def _history(*pairs: tuple[str, str]) -> list:
+    return [
+        MessageRecord(
+            message_id=f"m_{index}",
+            conversation_id="conv_1",
+            student_id="stu_1",
+            role=role,
+            message=message,
+            create_time=datetime(2026, 12, 11, 3, 0, index),
+        )
+        for index, (role, message) in enumerate(pairs)
+    ]
+
+
+def test_follow_up_borrows_previous_question_for_retrieval():
+    """「它俩哪个更快」没有主题词，检索词必须并上上一轮的问题。"""
+    repository = StubRepository(
+        recent=_history(
+            ("user", "列表和元组有什么区别？"),
+            ("assistant", "列表可变，元组不可变。"),
+        )
+    )
+    retriever = StubRetriever([_hit()])
+    llm = FakeLLMAdapter(["答案"])
+
+    _service(retriever, repository, llm).ask(
+        student_id="stu_1", question="它俩哪个更快", conversation_id="conv_1"
+    )
+
+    query = retriever.calls[0][0]
+    assert "列表和元组有什么区别" in query
+    assert "它俩哪个更快" in query
+    # 历史也必须进 prompt，否则模型不知道「它俩」指什么
+    assert "对话上文" in llm.calls[0]["prompt"]
+    assert "列表可变，元组不可变。" in llm.calls[0]["prompt"]
+
+
+def test_independent_question_does_not_borrow_history():
+    """「微积分怎么求导」很短，但它是新话题，不能借上文。"""
+    repository = StubRepository(recent=_history(("user", "列表和元组有什么区别？")))
+    retriever = StubRetriever([_hit()])
+
+    _service(retriever, repository, FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="微积分怎么求导", conversation_id="conv_1"
+    )
+
+    assert retriever.calls == [("微积分怎么求导", 3, 0.5)]
+
+
+def test_other_word_is_not_treated_as_pronoun():
+    """「其他」里的「它」不是指代。"""
+    repository = StubRepository(recent=_history(("user", "列表和元组有什么区别？")))
+    retriever = StubRetriever([_hit()])
+
+    _service(retriever, repository, FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="其他语言有什么特点", conversation_id="conv_1"
+    )
+
+    assert retriever.calls[0][0] == "其他语言有什么特点"
+
+
+def test_new_conversation_has_no_history():
+    """不传 conversationId 时不查历史，prompt 里也不该出现上文段。"""
+    repository = StubRepository(recent=_history(("user", "上一个问题")))
+    llm = FakeLLMAdapter(["答案"])
+
+    _service(StubRetriever([_hit()]), repository, llm).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert repository.recent_calls == []
+    assert "对话上文" not in llm.calls[0]["prompt"]
+
+
+def test_follow_up_falls_back_to_original_question():
+    """借上文检索不到时退回原问题，不能把上一轮话题硬塞给一个独立问题。"""
+    retriever = QueryAwareRetriever({"它呢": [_hit()]})
+    repository = StubRepository(recent=_history(("user", "列表和元组有什么区别？")))
+
+    _service(retriever, repository, FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="它呢", conversation_id="conv_1"
+    )
+
+    assert retriever.calls == ["列表和元组有什么区别？ 它呢", "它呢"]
+
+
+def test_history_is_truncated_before_prompt():
+    """长回答不能整段塞进 prompt，单条按 HISTORY_MESSAGE_CHARS 截断。"""
+    long_answer = "很长的回答" * 200
+    repository = StubRepository(
+        recent=_history(("user", "列表和元组有什么区别？"), ("assistant", long_answer))
+    )
+    llm = FakeLLMAdapter(["答案"])
+
+    _service(StubRetriever([_hit()]), repository, llm).ask(
+        student_id="stu_1", question="它俩哪个更快", conversation_id="conv_1"
+    )
+
+    prompt = llm.calls[0]["prompt"]
+    assert long_answer not in prompt
+    assert "很长的回答…" in prompt
+
+
+def test_sources_cleared_when_model_says_no_content():
+    """模型判定资料完全答不了（NO_CONTENT）时，退回固定文案且不挂依据。"""
+    llm = FakeLLMAdapter(["NO_CONTENT"])
+
+    result = _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
+        student_id="stu_1", question="微积分怎么求导"
+    )
+
+    assert result["sources"] == []
+    assert result["answer"] == FALLBACK_ANSWER
+
+
+def test_partial_answer_keeps_sources():
+    """只答一部分（资料没覆盖某个角度）时，依据必须保留，不能误清。"""
+    llm = FakeLLMAdapter(["资料里没有比较速度的内容，但列表可变、元组不可变。"])
+
+    result = _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
+        student_id="stu_1", question="它俩哪个更快"
+    )
+
+    assert len(result["sources"]) == 1
+
+
+def test_sources_kept_when_answer_has_content():
+    """正常回答不能被误清依据。"""
+    llm = FakeLLMAdapter(["多态指同一接口在不同类型上有不同实现。"])
+
+    result = _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert len(result["sources"]) == 1

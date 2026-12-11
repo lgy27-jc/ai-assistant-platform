@@ -29,7 +29,7 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 | 能力 | 状态 |
 |---|---|
-| 单元/契约测试 | **162 passed**（conda assistant） |
+| 单元/契约测试 | **209 passed**（conda assistant） |
 | 架构约束 | **7 contracts kept**（`lint-imports`） |
 | 数据模型 | 12 张表；`practice_question.points` 存 100 分制每题满分 |
 | 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
@@ -277,7 +277,7 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx
 | 分值 | 固定 100 分制回到 shared：`Question.points` + `practice_question.points` + `Settings.total_score/score_weights`；共享分配器保证总和 100 |
 | 范围 | Docker/Alembic/MySQL/Nginx 配置保留；开发期只用 SQLite，上线直接用 |
 | 兼容 | 适配 FastAPI 0.162 的 `_IncludedRouter`（测试改用 OpenAPI/真实请求） |
-| 环境 | 按 conda `assistant`（Python 3.10）验证；162 passed / 7 contracts |
+| 环境 | 按 conda `assistant`（Python 3.10）验证；209 passed / 7 contracts |
 
 ---
 
