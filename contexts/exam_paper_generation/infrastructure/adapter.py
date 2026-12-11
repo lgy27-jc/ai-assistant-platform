@@ -1,0 +1,363 @@
+"""出题生产者：实现 ``self_practice.domain.ports.QuestionGenerationPort``。
+
+设计要点：
+- 题量、代码块检测、代码挖空全部用确定性代码完成；
+- 只有选择/论述/场景三类题目交给 LLM，且统一走 ``chat_json``（失败重试一次）；
+- 单题型失败只丢弃该题型，不阻塞其他题型；全部失败才抛 ``LLMUnavailableError``；
+- ``Question.points`` 一律填 0，分值由 self_practice 用 shared 的 100 分制分配器赋值。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from contexts.exam_paper_generation.domain.code_blank import blank_code
+from contexts.exam_paper_generation.domain.markdown import (
+    clean_markdown,
+    content_length,
+    extract_code_blocks,
+    fuse_video_summaries,
+    has_code_block,
+    important_line_count,
+    split_content,
+    strip_code_blocks,
+)
+from contexts.exam_paper_generation.domain.prompts import (
+    BASE_SYSTEM,
+    build_essay_prompt,
+    build_indefinite_prompt,
+    build_scenario_prompt,
+)
+from contexts.exam_paper_generation.domain.question_plan import (
+    distribute_counts,
+    plan_question_counts,
+)
+from contexts.exam_paper_generation.infrastructure.schemas import (
+    LLMIndefiniteResponse,
+    LLMScenarioResponse,
+    LLMTextResponse,
+)
+from contexts.self_practice.domain.ports import (
+    Option,
+    Question,
+    QuestionCounts,
+    QuestionType,
+    VideoRef,
+    VideoSummary,
+)
+from shared.common.exception import BadRequestError, ContentMissingError, LLMUnavailableError
+from shared.common.util.id_util import new_id
+from shared.infrastructure.config import Settings
+from shared.infrastructure.llm.json_chat import chat_json
+from shared.infrastructure.llm.port import LLMPort
+from shared.infrastructure.observability.logging import get_logger
+
+logger = get_logger(__name__)
+
+_MIN_CODE_LINES = 15
+_MAX_CONTENT_CHARS = 8000
+
+
+class QuestionGenerationAdapter:
+    """出题端口的生产实现。"""
+
+    def __init__(self, *, llm: LLMPort, settings: Settings) -> None:
+        self._llm = llm
+        self._settings = settings
+
+    # ------------------------------------------------------------------ port
+    def plan_counts(
+        self,
+        contentLength: int,
+        *,
+        hasCodeBlock: bool = False,
+        chapterExam: bool = False,
+    ) -> QuestionCounts:
+        return plan_question_counts(
+            contentLength,
+            has_code_block=hasCodeBlock,
+            chapter_exam=chapterExam,
+        )
+
+    def generate_by_video(
+        self,
+        *,
+        studentId: str,
+        courseDocument: str,
+        videos: list[VideoRef],
+    ) -> list[Question]:
+        """按请求携带的 courseDocument 生成一套练习题目。
+
+        说明：冻结 API 的 ``courseDocument`` 是「所选视频内容合并后的一份上下文」，
+        因此这里做一次合并出题，再把题目按视频轮转标注 ``videoId``，用于学情聚合。
+        """
+        del studentId  # 生产者不依赖学员身份，保留参数是为了端口签名稳定。
+        if not videos:
+            raise BadRequestError("请选择至少一个视频")
+
+        cleaned = clean_markdown(courseDocument)
+        if not cleaned.strip():
+            raise ContentMissingError("视频内容缺失，请联系教研补录")
+
+        counts = plan_question_counts(
+            content_length(cleaned),
+            has_code_block=has_code_block(cleaned, min_lines=_MIN_CODE_LINES),
+            chapter_exam=False,
+        )
+        return self._generate(cleaned, counts, [video.videoId for video in videos])
+
+    def generate_chapter_exam(
+        self,
+        *,
+        studentId: str,
+        chapterId: str,
+        courseId: str,
+        courseTitle: str,
+        videos: list[VideoSummary],
+    ) -> list[Question]:
+        """融合各视频 summary，生成固定 20/5/1/1 的章节考试。"""
+        del studentId, chapterId, courseId, courseTitle
+        if not videos:
+            raise BadRequestError("该章节暂无可考内容")
+
+        fused = fuse_video_summaries(videos)
+        if not fused.strip():
+            raise BadRequestError("该章节暂无可考内容")
+
+        cleaned = clean_markdown(fused)
+        counts = plan_question_counts(
+            content_length(cleaned),
+            has_code_block=has_code_block(cleaned, min_lines=_MIN_CODE_LINES),
+            chapter_exam=True,
+        )
+        return self._generate(cleaned, counts, [video.videoId for video in videos])
+
+    # ------------------------------------------------------------- internals
+    def _generate(
+        self,
+        cleaned: str,
+        counts: QuestionCounts,
+        video_ids: list[str],
+    ) -> list[Question]:
+        # 概念类题型忽略代码块，只基于文字讲解出题（需求 §8.3.14）。
+        concept_text = strip_code_blocks(cleaned).strip() or cleaned
+
+        questions: list[Question] = []
+        questions.extend(self._generate_indefinite(concept_text, counts.indefinite))
+        questions.extend(self._generate_essay(concept_text, counts.essay))
+        if counts.code > 0:
+            code_question = self._build_code_question(cleaned)
+            if code_question is not None:
+                questions.append(code_question)
+        questions.extend(self._generate_scenario(concept_text, counts.scenario))
+
+        if not questions:
+            raise LLMUnavailableError("出题失败，请稍后重试")
+
+        self._assign_video_ids(questions, video_ids)
+        return questions
+
+    def _assign_video_ids(self, questions: list[Question], video_ids: list[str]) -> None:
+        if not video_ids:
+            return
+        for index, question in enumerate(questions):
+            if not question.videoId:
+                question.videoId = video_ids[index % len(video_ids)]
+
+    def _generate_indefinite(self, content: str, count: int) -> list[Question]:
+        if count <= 0:
+            return []
+
+        chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
+        per_chunk = distribute_counts(count, len(chunks))
+        questions: list[Question] = []
+        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+            if chunk_count <= 0:
+                continue
+            data = chat_json(
+                self._llm,
+                build_indefinite_prompt(chunk, chunk_count),
+                system=BASE_SYSTEM,
+                schema=LLMIndefiniteResponse,
+                retries=1,
+                temperature=0.3,
+            )
+            if data is None:
+                logger.warning("indefinite generation failed", requested=chunk_count)
+                continue
+            questions.extend(self._map_indefinite(data, chunk_count))
+            if len(questions) >= count:
+                break
+        return questions[:count]
+
+    def _generate_essay(self, content: str, count: int) -> list[Question]:
+        if count <= 0:
+            return []
+
+        chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
+        per_chunk = distribute_counts(count, len(chunks))
+        questions: list[Question] = []
+        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+            if chunk_count <= 0:
+                continue
+            data = chat_json(
+                self._llm,
+                build_essay_prompt(chunk, chunk_count),
+                system=BASE_SYSTEM,
+                schema=LLMTextResponse,
+                retries=1,
+                temperature=0.3,
+            )
+            if data is None:
+                logger.warning("essay generation failed", requested=chunk_count)
+                continue
+            questions.extend(self._map_essay(data, chunk_count))
+            if len(questions) >= count:
+                break
+        return questions[:count]
+
+    def _generate_scenario(self, content: str, count: int) -> list[Question]:
+        if count <= 0:
+            return []
+
+        chunks = split_content(content, max_chars=_MAX_CONTENT_CHARS)
+        per_chunk = distribute_counts(count, len(chunks))
+        questions: list[Question] = []
+        for chunk, chunk_count in zip(chunks, per_chunk, strict=True):
+            if chunk_count <= 0:
+                continue
+            data = chat_json(
+                self._llm,
+                build_scenario_prompt(chunk, chunk_count),
+                system=BASE_SYSTEM,
+                schema=LLMScenarioResponse,
+                retries=1,
+                temperature=0.3,
+            )
+            if data is None:
+                logger.warning("scenario generation failed", requested=chunk_count)
+                continue
+            questions.extend(self._map_scenario(data, chunk_count))
+            if len(questions) >= count:
+                break
+        return questions[:count]
+
+    def _map_indefinite(self, data: LLMIndefiniteResponse, limit: int) -> list[Question]:
+        questions: list[Question] = []
+        for item in data.questions[:limit]:
+            stem = item.stem.strip()
+            if not stem:
+                continue
+
+            options: list[Option] = []
+            for index, raw_option in enumerate(item.options):
+                label = (raw_option.label or "").strip().upper() or "ABCD"[index]
+                text = (raw_option.text or "").strip()
+                if not text:
+                    options = []
+                    break
+                options.append(Option(label=label, text=text))
+            if len(options) != 4:
+                continue
+            label_to_index = {option.label: index for index, option in enumerate(options)}
+            if len(label_to_index) != 4:
+                continue
+
+            correct: set[int] = set()
+            for raw_label in item.correctLabels:
+                label = str(raw_label).strip().upper()
+                if label in label_to_index:
+                    correct.add(label_to_index[label])
+                elif label.isdigit() and 0 <= int(label) < len(options):
+                    correct.add(int(label))
+            if not correct:
+                continue
+
+            questions.append(
+                Question(
+                    id=new_id("q"),
+                    type=QuestionType.INDEFINITE,
+                    stem=stem,
+                    options=options,
+                    referenceAnswer=sorted(correct),
+                    explanation=(item.explanation or "").strip(),
+                    points=0.0,
+                )
+            )
+        return questions
+
+    def _map_essay(self, data: LLMTextResponse, limit: int) -> list[Question]:
+        questions: list[Question] = []
+        for item in data.questions[:limit]:
+            stem = item.stem.strip()
+            points = _as_points(item.referenceAnswer)
+            if not stem or not points:
+                continue
+            questions.append(
+                Question(
+                    id=new_id("q"),
+                    type=QuestionType.ESSAY,
+                    stem=stem,
+                    referenceAnswer=points,
+                    explanation=(item.explanation or "").strip(),
+                    points=0.0,
+                )
+            )
+        return questions
+
+    def _map_scenario(self, data: LLMScenarioResponse, limit: int) -> list[Question]:
+        questions: list[Question] = []
+        for item in data.questions[:limit]:
+            scenario = item.scenario.strip()
+            stem = item.stem.strip()
+            points = _as_points(item.referenceAnswer)
+            if not scenario or not stem or not points:
+                continue
+            questions.append(
+                Question(
+                    id=new_id("q"),
+                    type=QuestionType.SCENARIO,
+                    stem=stem,
+                    scenario=scenario,
+                    referenceAnswer=points,
+                    explanation=(item.explanation or "").strip(),
+                    points=0.0,
+                )
+            )
+        return questions
+
+    def _build_code_question(self, content: str) -> Question | None:
+        blocks = [
+            block
+            for block in extract_code_blocks(content)
+            if important_line_count(block) >= _MIN_CODE_LINES
+        ]
+        if not blocks:
+            return None
+
+        code_block = max(blocks, key=important_line_count)
+        result = blank_code(code_block, blanks=1)
+        if result is None:
+            return None
+
+        return Question(
+            id=new_id("q"),
+            type=QuestionType.CODE,
+            stem="补全以下代码中的空缺部分，使代码逻辑完整。",
+            code=result.code,
+            blanks=len(result.answers),
+            referenceAnswer=result.answers,
+            explanation="根据原代码逻辑补全空缺的标识符。",
+            points=0.0,
+        )
+
+
+def _as_points(value: Any) -> list[str]:
+    """把 LLM 给的主观点（字符串/数组/None）统一成非空字符串列表。"""
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, (list, tuple)):
+        points = [str(item).strip() for item in value]
+        return [point for point in points if point]
+    return []
