@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.main import create_app
+from contexts.sales_assistant.application.agent import agent_policy
 from contexts.sales_assistant.domain.rules import redact_contacts
 from contexts.sales_assistant.infrastructure.catalog import CourseCatalog, local_tree
 from contexts.sales_assistant.infrastructure.demo_tables import DemoBase, LeadTouch, SalesRep
@@ -167,6 +168,46 @@ def test_swagger_provides_a_runnable_greeting_example(runtime):
     example = media["examples"]["greeting"]["value"]
     assert example["message"] == "你好"
     assert body(client.post(route, json=example))["table"]["kind"] == "direction"
+
+
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"conversationId": " "},
+        {"userId": "v" * 65},
+        {"message": " "},
+        {"message": "课" * 2001},
+        {"clientMessageId": "m" * 65},
+        {"selection": {"tableId": "table-without-item"}},
+    ],
+)
+def test_invalid_request_does_not_call_model_or_store_messages(runtime, invalid_fields):
+    client, engine = runtime
+    model = client.app.dependency_overrides[llm_dep]()
+    payload = {"conversationId": "window", "userId": "visitor", "message": "你好"}
+    response = client.post(
+        "/api/v1/sales/chat",
+        headers={"Accept": "text/event-stream"},
+        json={**payload, **invalid_fields},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
+    assert response.json()["traceId"] == response.headers["x-trace-id"]
+    assert model.calls == []
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0
+
+
+def test_explicitly_unacceptable_sse_uses_json(runtime):
+    client, _ = runtime
+    response = client.post(
+        "/api/v1/sales/chat",
+        headers={"Accept": "text/event-stream;q=0, application/json"},
+        json={"conversationId": "window", "userId": "visitor", "message": "你好"},
+    )
+
+    assert body(response)["table"]["kind"] == "direction"
 
 
 def test_course_and_lead_replay_across_transports(runtime):
@@ -470,3 +511,53 @@ def test_model_failure_during_lead_wording_does_not_commit(runtime):
         assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0
     client.app.dependency_overrides[llm_dep] = lambda: working_model
     assert body(send(client, message, key="retry-lead"))["leadCaptured"]
+
+
+@pytest.mark.parametrize("limit", ["repeated_action", "tool_step_limit"])
+def test_model_tool_loop_is_bounded(runtime, limit):
+    client, _ = runtime
+    steps = agent_policy().max_tool_steps
+    plans = (
+        ['{"action":"catalog"}'] * 2
+        if limit == "repeated_action"
+        else [
+            json.dumps({"action": "course_detail", "course": f"未知课程 {index}"})
+            for index in range(steps)
+        ]
+    )
+    model = FakeLLMAdapter([*plans, '{"answer":"您想了解哪门课程？"}'])
+    client.app.dependency_overrides[llm_dep] = lambda: model
+
+    result = body(send(client, "请帮我查课程", key="bounded"))
+
+    *decisions, reply = [json.loads(call["prompt"]) for call in model.calls]
+    assert len(decisions) == len(plans)
+    assert reply["final_action"] == "respond"
+    assert reply["observations"][-1]["status"] == limit
+    assert result["answer"]
+    assert not result["leadCaptured"]
+
+
+@pytest.mark.parametrize(
+    "plan, answer",
+    [
+        ('{"action":"respond"}', '{"answer":"请拨打 13800008230 咨询。"}'),
+        (
+            '{"action":"respond","declined_contact":true}',
+            '{"answer":"请留下联系方式。","invited_contact":true}',
+        ),
+    ],
+)
+def test_invalid_model_reply_is_never_streamed_or_saved(runtime, plan, answer):
+    client, engine = runtime
+    model = FakeLLMAdapter([plan, answer])
+    client.app.dependency_overrides[llm_dep] = lambda: model
+
+    response = send(client, "继续咨询", key="invalid-reply", sse=True)
+    events = stream_events(response)
+    assert [event for event, _ in events] == ["meta", "error"]
+    assert events[-1][1]["code"] == 50001
+    assert events[-1][1]["traceId"] == response.headers["x-trace-id"]
+    assert json.loads(answer)["answer"] not in response.text
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0

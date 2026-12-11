@@ -24,15 +24,15 @@ python -m uvicorn api.main:app --reload
 
 展开 `POST /api/v1/sales/chat`，点击 **Try it out**，执行请求体中预填的「首次打招呼」示例。[Swagger](http://127.0.0.1:8000/docs)
 
-完整演示还需要示例课程和演示销售名单。在仓库根目录执行以下命令。
+完整演示使用码帮主的公开课程和演示销售名单。在仓库根目录执行以下命令。
 
 ```sh
 conda activate assistant
 export PYTHONDONTWRITEBYTECODE=1
 export DATABASE_URL=sqlite:///./contexts/sales_assistant/sales-demo.db
 export SALES_FAQ_MODE=markdown
-python -m scripts.seed_demo
 python -m contexts.sales_assistant.infrastructure.init_demo
+python -m contexts.sales_assistant.infrastructure.sync_catalog
 uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -44,7 +44,7 @@ npm install
 npm run dev -- --host 127.0.0.1
 ```
 
-打开 [游客咨询演示](http://127.0.0.1:5173)，点击「想学编程」，回复 `3`，选择「Python 后端工程师」，再发送一个演示手机号 `13800008123`。可点「新会话」选择另一个方向后重新发送同一手机号，也可切换 JSON 和 SSE 验证同一套业务结果。断流后点击「重试」时，前端沿用原消息 ID。
+打开 [游客咨询演示](http://127.0.0.1:5173)，点击「想学编程」，选择「后端开发」和「Java 开发工程师」，即可查看同步的 Java 课程。随后可发送演示手机号 `13800008123`。可点「新会话」选择另一个方向后重新发送同一手机号，也可切换 JSON 和 SSE 验证同一套业务结果。断流后点击「重试」时，前端沿用原消息 ID。
 
 ## 接口与存储
 
@@ -54,7 +54,22 @@ npm run dev -- --host 127.0.0.1
 
 **SQLite 演示专用，正式迁移由组长确认。** `infrastructure/demo_tables.py` 使用独立元数据，提供会话归属、幂等键、联系方式唯一键、留资明细、销售名单、轮询游标、当前负责人和跟进历史。`interface/routes.py` 在开发环境启动时复用 `init_demo.py` 的建表函数。手动运行 `init_demo.py` 可以补充两位演示销售，已有销售记录会保留。留资、派单、会话双方消息和可重放回执在一个 SQLite 事务中提交，只有提交成功才发送「已登记」。正式迁移需由组长确认建表、旧联系方式回填、唯一约束、角色装配及 MySQL 并发验证。
 
-访客明确要求转人工或询问人工电话时，应用记录意向并给出演示号码供访客自行拨打。销售后台用例和 VIP 对接为保留方案，未接入接口。真实课程接口的字段和鉴权仍需课程平台对接方确认。外部课程接口异常时，使用本地课程树与已同步的课程，并提示「课程信息稍后同步」。无匹配时返回空课程列表，访客未拒绝留资时可引导其留下联系方式。
+访客明确要求转人工或询问人工电话时，应用记录意向并给出演示号码供访客自行拨打。销售后台用例和 VIP 对接为保留方案，未接入接口。无匹配时返回空课程列表，访客未拒绝留资时可引导其留下联系方式。
+
+## 公开课程同步
+
+`sync_catalog` 向码帮主发送 `POST /eduservice/coursefront/getFrontCourseList/{page}/100/undefined`，请求体为 `{}`。脚本检查 `success`、`code` 和 `data` 中的分页字段，从 `data.items` 读取课程。全部分页获取成功且去重后课程数与 `total` 一致时，才在一个事务内按字符串主键更新 `course` 表。同步失败时，售前继续读取已有缓存。目标库由 `DATABASE_URL` 指定，使用已有 `course` 表。
+
+| 课程接口 | 项目数据库 | 处理方式 |
+| --- | --- | --- |
+| `id` | `course_id` | 保留原始字符串 |
+| `title`、`cover` | `title`、`cover_url` | 保存课程标题与封面地址 |
+| `description` | `description` | 将 HTML 转成纯文本供咨询展示 |
+| `duration` | `duration_minutes` | 秒换算为整数分钟，`null` 保留为空 |
+| `paixu` | `sort_order` | 沿用平台排序值 |
+| `subjectParentId` | `direction`、`job` | 通过已核对的一级分类对照表填写售前方向和岗位 |
+
+售前优先推荐已映射到当前岗位的同步课程，其他课程可按完整名称或 ID 查询。`lessonNum` 是课时数，时长取自 `duration`。登录、会员信息和已购列表属于账号接口，公开课同步仅使用课程列表。
 
 ## FAQ 索引与验证
 

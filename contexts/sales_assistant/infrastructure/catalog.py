@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_, select
@@ -34,6 +35,16 @@ def local_tree() -> CourseTree:
     )
 
 
+def _course_info(row: Course) -> CourseInfo:
+    return CourseInfo(
+        courseId=row.courseId,
+        title=row.title,
+        durationMinutes=row.durationMinutes,
+        description=row.description,
+        coverUrl=row.coverUrl,
+    )
+
+
 class CourseCatalog:
     def __init__(
         self,
@@ -47,10 +58,13 @@ class CourseCatalog:
         self.settings = settings
         self.memory = memory
         self.client = client or self._client
+        url = settings.course_api_base_url
+        # 码帮主由同步命令更新本地缓存，聊天无需等待上游分页查询。
+        self.remote_url = "" if urlsplit(url).hostname in {"mbz-edu.cn", "www.mbz-edu.cn"} else url
 
     def _client(self) -> HttpClient:
         return HttpClient(
-            self.settings.course_api_base_url,
+            self.remote_url,
             timeout=self.settings.course_api_timeout,
             retries=self.settings.course_api_retries,
         )
@@ -66,9 +80,9 @@ class CourseCatalog:
         return payload
 
     def load_tree(self) -> tuple[CourseTree, bool]:
-        if not self.settings.course_api_base_url:
+        if not self.remote_url:
             return local_tree(), False
-        key = f"sales:catalog:{self.settings.course_api_base_url}"
+        key = f"sales:catalog:{self.remote_url}"
         cached = self.memory.get(key) if self.memory else None
         if cached:
             return CourseTree.model_validate_json(cached), False
@@ -86,6 +100,21 @@ class CourseCatalog:
         return tree, False
 
     def _local_courses(self, direction: Direction, job: Job, *, degraded: bool) -> CatalogCourses:
+        synced = tuple(
+            _course_info(row)
+            for row in self.db.scalars(
+                select(Course)
+                .where(
+                    Course.direction == direction.name,
+                    Course.job == job.name,
+                    Course.syncedAt.is_not(None),
+                )
+                .order_by(Course.sortOrder, Course.courseId)
+            )
+        )
+        if synced:
+            return CatalogCourses(items=synced, degraded=degraded)
+
         ids = job.courseIds
         if degraded:
             local_direction = local_tree().direction(direction.id)
@@ -99,22 +128,12 @@ class CourseCatalog:
             for row in self.db.scalars(select(Course).where(Course.courseId.in_(ids)))
         }
         return CatalogCourses(
-            items=tuple(
-                CourseInfo(
-                    courseId=row.courseId,
-                    title=row.title,
-                    durationMinutes=row.durationMinutes,
-                    description=row.description,
-                    coverUrl=row.coverUrl,
-                )
-                for item in ids
-                if (row := found.get(item)) is not None
-            ),
+            items=tuple(_course_info(found[item]) for item in ids if item in found),
             degraded=degraded,
         )
 
     def courses(self, direction: Direction, job: Job, *, use_local: bool = False) -> CatalogCourses:
-        if use_local or not self.settings.course_api_base_url:
+        if use_local or not self.remote_url:
             return self._local_courses(direction, job, degraded=use_local)
         try:
             payload = self._get(
@@ -136,13 +155,4 @@ class CourseCatalog:
             .where(or_(func.lower(Course.courseId) == value, func.lower(Course.title) == value))
             .order_by(Course.sortOrder, Course.courseId)
         )
-        return tuple(
-            CourseInfo(
-                courseId=row.courseId,
-                title=row.title,
-                durationMinutes=row.durationMinutes,
-                description=row.description,
-                coverUrl=row.coverUrl,
-            )
-            for row in rows
-        )
+        return tuple(_course_info(row) for row in rows)
