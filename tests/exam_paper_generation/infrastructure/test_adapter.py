@@ -265,3 +265,57 @@ def test_plan_counts_delegates():
     counts = adapter.plan_counts(1500, hasCodeBlock=False, chapterExam=False)
     assert counts.indefinite == 12
     assert counts.essay == 4
+
+
+def _five_option_responder(prompt: str, **kwargs: object) -> str:
+    if "不定项选择题" in prompt:
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "stem": "模型返回了五个选项",
+                        "options": [
+                            {"label": label, "text": label or "E"}
+                            for label in ("A", "B", "C", "D", "")
+                        ],
+                        "correctLabels": ["A"],
+                        "explanation": "测试",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+    return _chapter_responder(prompt, **kwargs)
+
+
+def test_five_options_are_filtered_without_index_error():
+    """模型返回 5 个选项时应丢弃该题并保留其他有效题型，不能 IndexError。"""
+    adapter = _adapter(FakeLLMAdapter(responder=_five_option_responder))
+    questions = adapter.generate_by_video(
+        studentId="stu_1", courseDocument=CONTENT, videos=[VideoRef(videoId="v1")]
+    )
+    assert questions
+    assert all(q.type != QuestionType.INDEFINITE for q in questions)
+
+
+def test_question_snapshot_fields_are_valid():
+    adapter = _adapter(FakeLLMAdapter(responder=_chapter_responder))
+    questions = adapter.generate_by_video(
+        studentId="stu_1",
+        courseDocument=CONTENT,
+        videos=[VideoRef(videoId="v1")],
+    )
+
+    for question in questions:
+        if question.type is QuestionType.INDEFINITE:
+            assert len(question.options) == 4
+            assert [option.label for option in question.options] == ["A", "B", "C", "D"]
+            assert question.referenceAnswer
+            assert all(0 <= index < 4 for index in question.referenceAnswer)
+            assert question.stem
+        elif question.type in {QuestionType.ESSAY, QuestionType.SCENARIO}:
+            assert question.referenceAnswer
+            assert question.stem
+        elif question.type is QuestionType.CODE:
+            assert question.code and "___(" in question.code
+            assert question.blanks == len(question.referenceAnswer)
