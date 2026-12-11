@@ -54,7 +54,6 @@ class AnswerIn(BaseModel):
 
 class GradeRequest(BaseModel):
     practiceId: str = Field(min_length=1)
-    # v1.5：studentId 必填；answers 字段必填，但允许空数组（需 confirmBlank）。
     studentId: str = Field(min_length=1)
     answers: list[AnswerIn]
-    confirmBlank: bool = False
+    confirmBlank: bool = Field(default=False, deprecated=True, description="已停用，不能提交空卷")

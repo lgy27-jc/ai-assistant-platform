@@ -346,8 +346,9 @@ class PracticeService:
             is_blank_answer(question.type, normalized_answers[question.id])
             for question in questions
         )
-        if all_blank and not confirm_blank:
-            raise BadRequestError("整卷未作答，请确认后再提交")
+        # 兼容旧调用方传入的 confirm_blank，但它不能绕过整卷空答校验。
+        if all_blank:
+            raise BadRequestError("整卷未作答，请至少作答一题后再提交")
 
         # 原子抢占提交锁；活跃租约内重复请求返回 409/40910。
         lock_started_at = utcnow().replace(microsecond=0)

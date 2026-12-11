@@ -272,8 +272,7 @@
     {"questionId": "pr_3f9a1c2b7d4e-01", "answer": [0, 2]},
     {"questionId": "pr_3f9a1c2b7d4e-02", "answer": "我的作答"},
     {"questionId": "pr_3f9a1c2b7d4e-03", "answer": ["len(arr)"]}
-  ],
-  "confirmBlank": false
+  ]
 }
 ```
 
@@ -304,8 +303,8 @@
 
 - `studentId` 必填，缺失/空白 → 400/40000；与登录身份不一致 → 403/40300；
 - `answers` 字段必须提供；普通作答至少 1 条；`answers=[]` 或归一化后全部为空
-  （空串/空数组/全空代码填空）都算整卷空答，只有 `confirmBlank=true` 时才允许提交，
-  否则 → 400/40000；部分漏答仍可正常交卷；
+  （空串/空数组/全空代码填空）均拒绝提交，返回 400/40000。
+  旧字段 `confirmBlank` 即使为 true 也不能绕过校验；部分漏答仍可正常交卷；
 - 重复提交 → 409 / 40910；
 - `manual` 只表示自动批改未完成，落库 `score=null`、`isCorrect=false`；
   历史 `manual` 带非空分数也不计入学情，不允许新写入 `manual + 非空分数`；
@@ -440,4 +439,4 @@ practiceId 不存在返回 40400。
 | v1.2 | 对齐需求：generate/grade 为正式路径（无别名）；studentId 回到 body/query；历史返回 `sessions`；补 `reference` |
 | v1.3 | 尝试把分值策略归还批改领域（已废弃） |
 | v1.4 | 固定 100 分制回到 shared；出题响应恢复 points；章节考试 2/8/10/10 |
-| v1.5 | studentId 必填；空答需 confirmBlank；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503；学情去掉可验证的完成数，仅 auto 计分 |
+| v1.5 | studentId 必填；禁止整卷空答；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503；学情去掉可验证的完成数，仅 auto 计分 |

@@ -168,8 +168,23 @@ def test_grade_requires_student_and_answers(client, db_session):
             "confirmBlank": True,
         },
     )
-    assert confirmed.status_code == 200
-    assert confirmed.json()["data"]["totalScore"] == 0.0
+    assert confirmed.status_code == 400
+    assert confirmed.json()["code"] == 40000
+    assert db_session.get(PracticeSession, practice_id).status == "in_progress"
+    profile = client.get("/api/v1/analytics/student/stu_1").json()["data"]["profile"]
+    assert profile["overallAccuracy"] is None
+    assert profile["lastActiveAt"] is None
+
+    retry = client.post(
+        "/api/v1/practice/grade",
+        json={
+            "practiceId": practice_id,
+            "studentId": "stu_1",
+            "answers": [{"questionId": generated["data"]["questions"][0]["id"], "answer": [0]}],
+        },
+    )
+    assert retry.status_code == 200
+    assert retry.json()["data"]["results"][1]["score"] == 0.0
 
 
 def test_detail_requires_student_id(client, db_session):

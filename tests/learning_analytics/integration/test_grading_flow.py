@@ -165,3 +165,18 @@ def test_invalid_snapshot_aborts_submission(client, paper, db_session):
     assert (response.status_code, response.json()["code"]) == (500, 50000)
     assert session.status == "in_progress"
     assert not rows
+
+
+def test_confirmed_blank_paper_does_not_affect_analytics(client, paper, db_session, fake_llm):
+    before = client.get(REPORT).json()["data"]
+    for item, empty in zip(paper["answers"], [[], "  ", ["", "  "], None], strict=True):
+        item["answer"] = empty
+    response = client.post(f"{PRACTICE}/grade", json={**paper, "confirmBlank": True})
+    assert (response.status_code, response.json()["code"]) == (400, 40000)
+    session = db_session.get(PracticeSession, paper["practiceId"])
+    assert session.status == "in_progress"
+    assert session.submitStartedAt is None
+    assert session.submittedAt is None
+    assert db_session.scalars(select(PracticeAnswer)).all() == []
+    assert client.get(REPORT).json()["data"] == before
+    assert not fake_llm.calls
