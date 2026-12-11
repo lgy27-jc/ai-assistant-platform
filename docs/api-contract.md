@@ -1,4 +1,4 @@
-# API 契约（冻结版 v1.5）
+# API 契约（冻结版 v1.5.1）
 
 > 依据：需求规格 §15.1 与 §8.3/§8.7。所有字段 camelCase；时间带时区 ISO 8601（`+08:00`）。
 > 错误码见 `docs/error-codes.md`；前端联调见 `docs/integration.md`。
@@ -64,7 +64,9 @@
   "userId": "visitor_1",
   "message": "想学编程",
   "direction": "后端开发",
-  "job": "Java 开发"
+  "job": "Java 开发",
+  "clientMessageId": "client-001",
+  "selection": {"tableId": "table_1", "itemId": "job_java"}
 }
 ```
 
@@ -81,11 +83,19 @@
   ],
   "answer": "为你推荐以下课程……",
   "leadCaptured": true,
-  "leadId": "lead_xxx"
+  "leadId": "lead_xxx",
+  "table": {"tableId": "table_1", "kind": "job", "rows": []},
+  "faqSources": ["报名流程"],
+  "handoffAvailable": false,
+  "handoffRecorded": false
 }
 ```
 
 - `intent`：`direction_guide / course_intro / enrollment_faq / study_faq / lead_capture`；
+- `clientMessageId`：可选幂等键；同一会话/同一消息 ID 重放返回原回执，不同 payload 返回 409；
+- `selection`：可选结构化选择；服务端按 `tableId` 快照校验，不能凭 `itemId` 直接执行；
+- `table` / `faqSources` / `handoffAvailable` / `handoffRecorded` 为售前联调扩展字段；
+- `Accept: text/event-stream` 时返回 SSE：`meta`、`delta`、`done`、`error`；`done.data` 为完整业务对象；
 - 无匹配课程：`courses: []`，如实告知并引导留资，不得编造；
 - 外部课程接口异常：降级到 `data/course_tree.json`，提示「课程信息稍后同步」。
 
@@ -441,3 +451,4 @@ practiceId 不存在返回 40400。
 | v1.3 | 尝试把分值策略归还批改领域（已废弃） |
 | v1.4 | 固定 100 分制回到 shared；出题响应恢复 points；章节考试 2/8/10/10 |
 | v1.5 | studentId 必填；空答需 confirmBlank；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503；学情去掉可验证的完成数，仅 auto 计分 |
+| v1.5.1 | 售前联调扩展：clientMessageId、selection、table/faqSources/handoff*、SSE |

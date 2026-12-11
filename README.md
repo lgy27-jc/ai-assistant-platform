@@ -33,7 +33,7 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 | 架构约束 | **7 contracts kept**（`lint-imports`） |
 | 数据模型 | 12 张表；`practice_question.points` 存 100 分制每题满分 |
 | 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
-| 契约 | API v1.5、端口 v1.5、错误码、联调、领域清单 |
+| 契约 | API v1.5.1、端口 v1.5、错误码、联调、领域清单 |
 | 跨上下文装配 | `composition/`（注入 LLM，测试可 override） |
 | 部署骨架 | Dockerfile / docker-compose / Nginx / Alembic（保留，开发期不启动） |
 
