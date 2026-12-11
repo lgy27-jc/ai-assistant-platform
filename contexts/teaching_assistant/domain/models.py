@@ -1,0 +1,104 @@
+"""智能助教的领域模型：课件切块、检索命中、溯源与问答结果。
+
+本模块只依赖标准库，便于在测试里脱离数据库/向量库单独验证规则。
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+# 契约（docs/api-contract.md §2）规定的固定兜底文案，不要改成别的措辞：
+# 前端与验收用例按这句话判断「未命中」。
+FALLBACK_ANSWER = "暂时无法回答，建议看视频或转人工"
+
+# 会话记录归属哪个上下文（ConversationMessage.source）
+SOURCE_TEACHING = "teaching"
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """一个课件切片。
+
+    `heading_path` 是溯源定位的最小单位，例如 `Python 基础 > 变量与数据类型`。
+    切片一旦带上它，检索命中的每一条都能反查回课件位置（需求 §7.3 溯源）。
+    """
+
+    text: str
+    chapter_id: str
+    chapter_title: str
+    heading_path: str
+
+    def metadata(self) -> dict[str, str]:
+        """转成向量库 metadata（字段名与契约 sources 对齐）。"""
+        return {
+            "chapterId": self.chapter_id,
+            "chapterTitle": self.chapter_title,
+            "headingPath": self.heading_path,
+        }
+
+
+@dataclass(frozen=True)
+class RetrievedChunk:
+    """检索命中：切片 + 相似度分数。"""
+
+    chunk: Chunk
+    score: float
+
+
+@dataclass(frozen=True)
+class SourceRef:
+    """返回给前端的溯源条目。"""
+
+    chapter_id: str
+    chapter_title: str
+    heading_path: str
+    score: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "chapterId": self.chapter_id,
+            "chapterTitle": self.chapter_title,
+            "headingPath": self.heading_path,
+            "score": round(float(self.score), 4),
+        }
+
+    @classmethod
+    def from_chunk(cls, hit: RetrievedChunk) -> "SourceRef":
+        return cls(
+            chapter_id=hit.chunk.chapter_id,
+            chapter_title=hit.chunk.chapter_title,
+            heading_path=hit.chunk.heading_path,
+            score=hit.score,
+        )
+
+
+@dataclass(frozen=True)
+class MessageRecord:
+    """待落库的一条会话消息（领域对象，不含 ORM）。"""
+
+    message_id: str
+    conversation_id: str
+    student_id: str
+    role: str
+    message: str
+    create_time: datetime
+    sources: list[dict[str, object]] | None = None
+
+
+@dataclass(frozen=True)
+class ConversationSummary:
+    """会话列表项。"""
+
+    conversation_id: str
+    last_message: str
+    message_count: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class ConversationPage:
+    """会话列表的一页（与契约 `{items,total,page,pageSize}` 对应）。"""
+
+    items: list[ConversationSummary] = field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20

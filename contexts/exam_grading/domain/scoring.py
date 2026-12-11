@@ -64,6 +64,9 @@ def _code_matches(given: str, expected: str) -> bool:
     given, expected = given.translate(_CODE_SYMBOLS), expected.translate(_CODE_SYMBOLS)
     if given == expected:
         return True
+    # Compare the unpunctuated expression regardless of which side supplied the suffix.
+    if expected.endswith(";"):
+        given, expected = expected, given
     if not given.endswith(";") or given[:-1].rstrip() != expected:
         return False
     if any(character in expected for character in "\r\n#"):
