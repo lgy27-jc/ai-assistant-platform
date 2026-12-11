@@ -9,6 +9,8 @@ from composition.dependencies import question_adapter_dep
 from contracts.practice import Option, Question
 from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.db.models import PracticeAnswer, PracticeQuestion, PracticeSession, Video
+from shared.infrastructure.dependencies import lazy_llm_dep, llm_dep
+from shared.infrastructure.testing import reset_caches
 
 PRACTICE = "/api/v1/practice"
 REPORT = "/api/v1/analytics/student/flow"
@@ -37,6 +39,42 @@ class FixedPaper:
             ),
             Question(id="d", type="scenario", stem="场景", videoId="v", referenceAnswer="条件"),
         ]
+
+
+@pytest.fixture
+def no_model_key(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    reset_caches()
+    for dependency in (llm_dep, lazy_llm_dep):
+        monkeypatch.delitem(client.app.dependency_overrides, dependency)
+
+
+def test_objective_paper_can_be_submitted_without_model_key(client, no_model_key):
+    class ObjectivePaper(FixedPaper):
+        def generate_by_video(self, **kwargs):
+            choice, _, code, _ = super().generate_by_video(**kwargs)
+            return [choice, code]
+
+    client.app.dependency_overrides[question_adapter_dep] = ObjectivePaper
+    paper_data = client.post(
+        f"{PRACTICE}/generate",
+        json={"studentId": "flow", "videos": [{"videoId": "v"}], "courseDocument": "变量"},
+    ).json()["data"]
+    choice, code = paper_data["questions"]
+    response = client.post(
+        f"{PRACTICE}/grade",
+        json={
+            "studentId": "flow",
+            "practiceId": paper_data["practiceId"],
+            "answers": [
+                {"questionId": choice["id"], "answer": [0, 2]},
+                {"questionId": code["id"], "answer": ["len(a)", "sum(a)"]},
+            ],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["totalScore"] == 100
 
 
 @pytest.fixture
@@ -166,6 +204,21 @@ def test_invalid_snapshot_aborts_submission(client, paper, db_session):
     assert (response.status_code, response.json()["code"]) == (500, 50000)
     assert session.status == "in_progress"
     assert not rows
+
+
+def test_missing_key_preserves_blank_rejection_and_mixed_paper_scores(client, paper, no_model_key):
+    blank = client.post(
+        f"{PRACTICE}/grade", json={**paper, "answers": [], "confirmBlank": True}
+    )
+    assert (blank.status_code, blank.json()["code"]) == (400, 40000)
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert response.status_code == 200
+    results = response.json()["data"]["results"]
+    assert [item["score"] for item in results] == [40, None, 5, None]
+    assert [item["needsManualReview"] for item in results] == [False, True, False, True]
+    profile = client.get(REPORT).json()["data"]["profile"]
+    assert profile["overallAccuracy"] == 0.5
+    assert profile["subjectiveAverageScore"] is None
 
 
 def test_confirmed_blank_paper_does_not_affect_analytics(client, paper, db_session, fake_llm):
