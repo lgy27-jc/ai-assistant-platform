@@ -144,11 +144,6 @@ class SnapshotConvertedToManual(AssertionError):
     """K01 only: the practice service silently persisted an invalid snapshot."""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=SnapshotConvertedToManual,
-    reason="K01: self_practice._grade_one swallows InternalError",
-)
 def test_invalid_snapshot_aborts_submission(client, paper, db_session):
     qid = paper["answers"][0]["questionId"]
     db_session.get(PracticeQuestion, qid).points = 0
