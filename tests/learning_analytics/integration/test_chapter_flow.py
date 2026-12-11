@@ -15,12 +15,16 @@ PRACTICE = "/api/v1/practice"
         ("chapter-exam", "ch1", "ch1"),
         ("generate", "ch1", "ch1"),
         ("generate", "ch2", None),
+        ("generate", None, None),
+        ("generate", "", None),
     ],
 )
 def test_sourceless_questions_follow_only_a_known_chapter(
     client, db_session, fake_llm, endpoint, second_chapter, expected_chapter
 ):
     for video, chapter in [("v1", "ch1"), ("v2", second_chapter)]:
+        if chapter is None:
+            continue  # 请求仍含该视频，但本地没有对应缓存。
         db_session.add(Video(videoId=video, chapterId=chapter, courseId="course", title=video))
     db_session.commit()
     fake_llm.responder = _chapter_responder
