@@ -218,3 +218,19 @@ def test_blank_student_id_in_body_is_rejected(client, use_retriever):
 
     assert response.status_code == 400
     assert response.json()["code"] == 40000
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+def test_blank_student_id_on_message_and_delete_endpoints(client, method):
+    """会话详情 / 删除同样要拒空白身份 —— 四个入口共用服务层的 `_require_student_id`。
+
+    这两个入口以前没有用例：空白 ID 会先过 `min_length=1`，再在服务层被兜住。
+    它们和列表接口的差别在于路径里还有一个 `conversationId`，容易误以为
+    「路径参数够用、query 可以松」，所以单独锁一次。
+    """
+    response = getattr(client, method)(
+        "/api/v1/teaching/conversations/conv_any", params={"studentId": "   "}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
