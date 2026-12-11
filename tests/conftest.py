@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from shared.infrastructure.dependencies import db_dep, llm_dep
+from shared.infrastructure.dependencies import LazyLLM, db_dep, lazy_llm_dep, llm_dep
 from shared.infrastructure.llm import FakeLLMAdapter
 from shared.infrastructure.testing import build_test_engine, reset_all
 
@@ -70,6 +70,7 @@ def app(db_engine: Engine, fake_llm: FakeLLMAdapter):
 
     application.dependency_overrides[db_dep] = _db_override
     application.dependency_overrides[llm_dep] = lambda: fake_llm
+    application.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: fake_llm)
     yield application
     application.dependency_overrides.clear()
 
