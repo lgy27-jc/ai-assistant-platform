@@ -53,23 +53,24 @@ def no_model_key(client, monkeypatch):
 def test_objective_paper_can_be_submitted_without_model_key(client, no_model_key):
     class ObjectivePaper(FixedPaper):
         def generate_by_video(self, **kwargs):
-            choice, _, code, _ = super().generate_by_video(**kwargs)
-            return [choice, code]
+            questions = super().generate_by_video(**kwargs)
+            return [q for q in questions if q.type in {"indefinite", "code"}]
 
     client.app.dependency_overrides[question_adapter_dep] = ObjectivePaper
     paper_data = client.post(
         f"{PRACTICE}/generate",
         json={"studentId": "flow", "videos": [{"videoId": "v"}], "courseDocument": "变量"},
     ).json()["data"]
-    choice, code = paper_data["questions"]
+    answers = {"indefinite": [0, 2], "code": ["len(a)", "sum(a)"]}
+    assert {q["type"] for q in paper_data["questions"]} == set(answers)
     response = client.post(
         f"{PRACTICE}/grade",
         json={
             "studentId": "flow",
             "practiceId": paper_data["practiceId"],
             "answers": [
-                {"questionId": choice["id"], "answer": [0, 2]},
-                {"questionId": code["id"], "answer": ["len(a)", "sum(a)"]},
+                {"questionId": q["id"], "answer": answers[q["type"]]}
+                for q in paper_data["questions"]
             ],
         },
     )
