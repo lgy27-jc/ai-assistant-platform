@@ -1,15 +1,16 @@
 """Explain weak chapters using the available feedback, with a local fallback."""
 
 import json
-import logging
+from collections.abc import Callable
 from typing import Annotated
 
 from pydantic import BaseModel, StringConstraints
 
 from shared.infrastructure.llm.json_chat import chat_json
 from shared.infrastructure.llm.port import LLMPort
+from shared.infrastructure.observability import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class WeakPointReason(BaseModel):
@@ -17,13 +18,16 @@ class WeakPointReason(BaseModel):
 
 
 def explain_weak_point(
-    llm: LLMPort,
+    get_model: Callable[[], LLMPort | None],
     title: str,
     accuracy: float,
     feedback: list[str],
 ) -> str:
     fallback = f"章节「{title}」正确率 {accuracy:.0%}，建议回顾对应内容并加强练习。"
     if not feedback:
+        return fallback
+    llm = get_model()
+    if llm is None:
         return fallback
     prompt = json.dumps(
         {"章节": title, "正确率": accuracy, "错题反馈": feedback},
@@ -44,6 +48,6 @@ def explain_weak_point(
             timeout=5.0,
         )
     except Exception as exc:
-        logger.warning("学情归因模型调用失败：exception=%s", type(exc).__name__)
+        logger.warning("学情归因模型调用失败", exception=type(exc).__name__)
         return fallback
     return response.reason if response is not None else fallback
