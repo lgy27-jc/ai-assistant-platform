@@ -10,19 +10,25 @@ PRACTICE = "/api/v1/practice"
 
 
 @pytest.mark.parametrize(
-    ("endpoint", "second_chapter", "expected_chapter"),
+    ("endpoint", "video_chapters", "expected_chapter"),
     [
-        ("chapter-exam", "ch1", "ch1"),
-        ("generate", "ch1", "ch1"),
-        ("generate", "ch2", None),
-        ("generate", None, None),
-        ("generate", "", None),
+        ("chapter-exam", ("ch1", "ch1"), "ch1"),
+        ("generate", ("ch1", "ch1"), "ch1"),
+        ("generate", ("ch1", "ch2"), None),
+        ("generate", ("ch1", None), None),
+        ("generate", ("ch1", ""), None),
+        ("generate", ("   ",), None),
+    ],
+    ids=[
+        "chapter-exam-ch1-ch1", "generate-ch1-ch1", "generate-ch2-None",
+        "missing-video", "empty-chapter", "whitespace-chapter",
     ],
 )
 def test_sourceless_questions_follow_only_a_known_chapter(
-    client, db_session, fake_llm, endpoint, second_chapter, expected_chapter
+    client, db_session, fake_llm, endpoint, video_chapters, expected_chapter
 ):
-    for video, chapter in [("v1", "ch1"), ("v2", second_chapter)]:
+    videos = {f"v{i}": chapter for i, chapter in enumerate(video_chapters, 1)}
+    for video, chapter in videos.items():
         if chapter is None:
             continue  # 请求仍含该视频，但本地没有对应缓存。
         db_session.add(Video(videoId=video, chapterId=chapter, courseId="course", title=video))
@@ -30,7 +36,7 @@ def test_sourceless_questions_follow_only_a_known_chapter(
     fake_llm.responder = _chapter_responder
     payload = {
         "studentId": "learner",
-        "videos": [{"videoId": video, "summary": "变量的定义"} for video in ("v1", "v2")],
+        "videos": [{"videoId": video, "summary": "变量的定义"} for video in videos],
     }
     if endpoint == "chapter-exam":
         payload.update(chapterId="ch1", courseId="course")

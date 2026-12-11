@@ -646,7 +646,9 @@ class PracticeService:
         chapter_ids = {
             videos[vid].chapter_id if vid in videos else None for vid in video_ids
         }
-        chapter_id = (next(iter(chapter_ids)) or None) if len(chapter_ids) == 1 else None
+        chapter_id = next(iter(chapter_ids)) if len(chapter_ids) == 1 else None
+        if chapter_id is not None and not chapter_id.strip():
+            chapter_id = None
         return course_id, self._repo.get_course_title(course_id), chapter_id
 
     def _assert_videos_in_chapter(

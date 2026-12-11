@@ -53,6 +53,8 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
    若视频在本地缓存中存在，会校验其 `chapterId/courseId` 归属。
 8. **批改生产者未交付**：`composition.dependencies.grading_adapter_dep` 把
    `RuntimeError` 转成 50001，提交判分返回明确的 503；判分装配不再依赖出题端口。
+9. **自主练习章节归属**：仅当请求的全部视频都命中本地缓存、章节 ID 非空白且一致时，
+   才记录会话章节。否则保留题目自身的来源，无来源题只计入学情总体成绩。
 
 ## 与外部课程接口的关系
 
