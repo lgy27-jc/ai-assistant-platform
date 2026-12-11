@@ -28,7 +28,8 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         json={
             "studentId": "stu_1",
             "courseDocument": CONTENT,
-            "videos": [{"videoId": "v1"}],
+            # 本地没有该视频缓存，走 courseDocument 兜底，才能验证真实出题适配器。
+            "videos": [{"videoId": "v_new"}],
         },
     )
     body = response.json()
@@ -49,6 +50,7 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         "/api/v1/practice/grade",
         json={
             "practiceId": body["data"]["practiceId"],
+            "studentId": "stu_1",
             "answers": [
                 {
                     "questionId": question["id"],

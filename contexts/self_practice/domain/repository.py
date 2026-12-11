@@ -40,6 +40,7 @@ class PracticeSessionState:
     status: str
     started_at: datetime
     submitted_at: datetime | None
+    submit_started_at: datetime | None
     total_score: float | None
     full_score: float | None
     correct_count: int | None
@@ -121,11 +122,26 @@ class PracticeRepositoryPort(Protocol):
 
     def get_answers(self, practice_id: str) -> Mapping[str, AnswerState]: ...
 
+    def try_claim_submission(
+        self,
+        practice_id: str,
+        started_at: datetime,
+        lease_seconds: int,
+    ) -> bool:
+        """原子抢占提交锁：in_progress 或租约已过期的 submitting 可抢占。"""
+        ...
+
+    def release_submission(self, practice_id: str, started_at: datetime) -> None:
+        """提交失败/超时后释放本次请求持有的锁；不是本次锁时不做任何事。"""
+        ...
+
     def complete_session(
         self,
         practice_id: str,
         answers: Sequence[AnswerDraft],
         totals: SessionTotals,
+        *,
+        expected_submit_started_at: datetime,
     ) -> None: ...
 
     def list_videos(self) -> Sequence[VideoView]: ...

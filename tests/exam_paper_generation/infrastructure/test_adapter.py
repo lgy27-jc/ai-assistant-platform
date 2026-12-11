@@ -177,7 +177,8 @@ def test_generate_by_video_produces_four_types_and_zero_points():
         QuestionType.SCENARIO,
     }
     assert all(question.points == 0 for question in questions)
-    assert all(question.videoId in {"v1", "v2"} for question in questions)
+    # Z05：videoId 只作可信来源标记，生产者不按顺序轮转伪造。
+    assert all(question.videoId is None for question in questions)
 
     indefinite = next(q for q in questions if q.type is QuestionType.INDEFINITE)
     assert indefinite.referenceAnswer == [0, 2]
@@ -198,7 +199,7 @@ def test_generate_chapter_exam_uses_summaries():
             VideoSummary(videoId="v2", title="循环", summary="for/while"),
         ],
     )
-    assert {q.videoId for q in questions} <= {"v1", "v2"}
+    assert all(q.videoId is None for q in questions)
     assert all(q.points == 0 for q in questions)
     counts = {question_type: 0 for question_type in QuestionType}
     for question in questions:

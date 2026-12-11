@@ -92,10 +92,9 @@ class QuestionGenerationAdapter:
         courseDocument: str,
         videos: list[VideoRef],
     ) -> list[Question]:
-        """按请求携带的 courseDocument 生成一套练习题目。
+        """按请求携带的合并内容生成一套练习题目。
 
-        说明：冻结 API 的 ``courseDocument`` 是「所选视频内容合并后的一份上下文」，
-        因此这里做一次合并出题，再把题目按视频轮转标注 ``videoId``，用于学情聚合。
+        ``videoId`` 只表示可信来源，允许为空；这里不做按顺序轮转伪造来源。
         """
         del studentId  # 生产者不依赖学员身份，保留参数是为了端口签名稳定。
         if not videos:
@@ -110,7 +109,7 @@ class QuestionGenerationAdapter:
             has_code_block=has_code_block(cleaned, min_lines=_MIN_CODE_LINES),
             chapter_exam=False,
         )
-        questions = self._generate(cleaned, counts, [video.videoId for video in videos])
+        questions = self._generate(cleaned, counts)
         _warn_shortfall(counts, questions)
         return questions
 
@@ -140,7 +139,7 @@ class QuestionGenerationAdapter:
         )
         # 章节考试是「固定 20/5/1/1」的完整试卷：补题后仍不足必须拒绝，
         # 不返回残卷（端口契约 §6 / ACC-015）。
-        questions = self._generate(cleaned, counts, [video.videoId for video in videos])
+        questions = self._generate(cleaned, counts)
         gaps = _shortfall(counts, questions, include_code=True)
         if gaps:
             logger.warning("chapter exam question shortfall", shortfall="，".join(gaps))
@@ -152,7 +151,6 @@ class QuestionGenerationAdapter:
         self,
         cleaned: str,
         counts: QuestionCounts,
-        video_ids: list[str],
     ) -> list[Question]:
         # 概念类题型忽略代码块，只基于文字讲解出题（需求 §8.3.14）。
         concept_text = strip_code_blocks(cleaned).strip() or cleaned
@@ -169,7 +167,6 @@ class QuestionGenerationAdapter:
         if not questions:
             raise LLMUnavailableError("出题失败，请稍后重试")
 
-        self._assign_video_ids(questions, video_ids)
         return questions
 
     def _fill(
@@ -201,13 +198,6 @@ class QuestionGenerationAdapter:
             if added == 0:
                 break
         return questions[:count]
-
-    def _assign_video_ids(self, questions: list[Question], video_ids: list[str]) -> None:
-        if not video_ids:
-            return
-        for index, question in enumerate(questions):
-            if not question.videoId:
-                question.videoId = video_ids[index % len(video_ids)]
 
     def _generate_indefinite(self, content: str, count: int) -> list[Question]:
         if count <= 0:

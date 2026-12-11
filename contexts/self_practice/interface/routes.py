@@ -97,6 +97,7 @@ def grade(
             practice_id=payload.practiceId,
             student_id=payload.studentId,
             answers=[(answer.questionId, answer.answer) for answer in payload.answers],
+            confirm_blank=payload.confirmBlank,
         )
     ).model_dump()
 

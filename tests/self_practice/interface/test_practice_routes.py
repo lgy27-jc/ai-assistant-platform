@@ -95,7 +95,7 @@ def test_generate_grade_history_detail_flow(client, db_session):
     ]
     graded = client.post(
         "/api/v1/practice/grade",
-        json={"practiceId": practice_id, "answers": answers},
+        json={"practiceId": practice_id, "studentId": "stu_1", "answers": answers},
     ).json()
     assert graded["code"] == 0
     assert graded["data"]["totalScore"] == pytest.approx(100.0)
@@ -104,7 +104,7 @@ def test_generate_grade_history_detail_flow(client, db_session):
 
     duplicate = client.post(
         "/api/v1/practice/grade",
-        json={"practiceId": practice_id, "answers": answers},
+        json={"practiceId": practice_id, "studentId": "stu_1", "answers": answers},
     )
     assert duplicate.status_code == 409
     assert duplicate.json()["code"] == 40910
@@ -123,6 +123,70 @@ def test_generate_grade_history_detail_flow(client, db_session):
     assert detail["code"] == 0
     assert detail["data"]["questionCount"] == 2
     assert detail["data"]["items"][0]["reference"]
+
+
+def test_grade_requires_student_and_answers(client, db_session):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+    practice_id = generated["data"]["practiceId"]
+
+    missing_student = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": practice_id, "answers": []},
+    )
+    assert missing_student.status_code == 400
+    assert missing_student.json()["code"] == 40000
+
+    missing_answers = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": practice_id, "studentId": "stu_1"},
+    )
+    assert missing_answers.status_code == 400
+    assert missing_answers.json()["code"] == 40000
+
+    blank_not_confirmed = client.post(
+        "/api/v1/practice/grade",
+        json={"practiceId": practice_id, "studentId": "stu_1", "answers": []},
+    )
+    assert blank_not_confirmed.status_code == 400
+    assert blank_not_confirmed.json()["code"] == 40000
+
+    confirmed = client.post(
+        "/api/v1/practice/grade",
+        json={
+            "practiceId": practice_id,
+            "studentId": "stu_1",
+            "answers": [],
+            "confirmBlank": True,
+        },
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["data"]["totalScore"] == 0.0
+
+
+def test_detail_requires_student_id(client, db_session):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+
+    response = client.get(f"/api/v1/practice/{generated['data']['practiceId']}")
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
 
 
 def test_chapter_exam_route(client, db_session):
@@ -215,7 +279,11 @@ def test_grade_without_grading_adapter_returns_503(client, db_session, monkeypat
     ).json()
     response = client.post(
         "/api/v1/practice/grade",
-        json={"practiceId": generated["data"]["practiceId"], "answers": []},
+        json={
+            "practiceId": generated["data"]["practiceId"],
+            "studentId": "stu_1",
+            "answers": [],
+        },
     )
     assert response.status_code == 503
     assert response.json()["code"] == 50001

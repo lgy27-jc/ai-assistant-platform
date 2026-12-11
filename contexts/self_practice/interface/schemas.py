@@ -54,6 +54,7 @@ class AnswerIn(BaseModel):
 
 class GradeRequest(BaseModel):
     practiceId: str = Field(min_length=1)
-    # 契约请求示例没有 studentId；传了就校验归属，不传则以服务端会话为准。
-    studentId: str | None = None
-    answers: list[AnswerIn] = Field(default_factory=list)
+    # v1.5：studentId 必填；answers 字段必填，但允许空数组（需 confirmBlank）。
+    studentId: str = Field(min_length=1)
+    answers: list[AnswerIn]
+    confirmBlank: bool = False
