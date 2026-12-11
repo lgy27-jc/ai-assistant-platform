@@ -1,0 +1,62 @@
+"""接口层请求/响应模型（字段名与 `docs/api-contract.md` §2 严格一致）。"""
+
+from pydantic import BaseModel, Field
+
+
+class AskRequest(BaseModel):
+    """`POST /teaching/ask` 请求体。"""
+
+    conversationId: str | None = Field(
+        default=None, max_length=64, description="会话 ID；不传则新建会话"
+    )
+    studentId: str = Field(min_length=1, max_length=64, description="学员 ID")
+    question: str = Field(min_length=1, max_length=2000, description="学员问题")
+
+
+class SourceItem(BaseModel):
+    """溯源条目：前端据此展示「出自哪一章哪一节」。"""
+
+    chapterId: str
+    chapterTitle: str
+    headingPath: str
+    score: float
+
+
+class AskData(BaseModel):
+    conversationId: str
+    answer: str
+    sources: list[SourceItem]
+
+
+class ConversationItem(BaseModel):
+    conversationId: str
+    lastMessage: str
+    messageCount: int
+    updatedAt: str | None = None
+
+
+class ConversationListData(BaseModel):
+    items: list[ConversationItem]
+    total: int
+    page: int
+    pageSize: int
+
+
+class MessageItem(BaseModel):
+    messageId: str
+    role: str
+    message: str
+    sources: list[SourceItem] | None = None
+    createTime: str | None = None
+
+
+class MessageListData(BaseModel):
+    items: list[MessageItem]
+    total: int
+    page: int
+    pageSize: int
+
+
+class DeleteData(BaseModel):
+    conversationId: str
+    deleted: bool
