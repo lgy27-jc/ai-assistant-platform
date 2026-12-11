@@ -44,3 +44,37 @@ def test_build_and_search(tmp_path):
 def test_search_missing_collection_returns_empty(tmp_path):
     settings = _settings(tmp_path, faq_collection="empty_faq")
     assert search_similar("empty_faq", "任意问题", settings=settings) == []
+
+def test_search_loads_collection_once(monkeypatch, tmp_path):
+    """集合在进程重启后可能处于 released；首次 search 必须 load，且只 load 一次。"""
+    from shared.infrastructure import vectorstore
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.loads = 0
+
+        def has_collection(self, name: str) -> bool:
+            return True
+
+        def load_collection(self, *, collection_name: str) -> None:
+            self.loads += 1
+
+        def search(self, **kwargs):
+            return [[]]
+
+    class FakeEmbeddings:
+        def embed_query(self, text: str) -> list[float]:
+            return [0.0] * 8
+
+    settings = Settings(
+        milvus_uri=str(tmp_path / "load_milvus.db"),
+        embedding_provider="fake",
+    )
+    client = FakeClient()
+    vectorstore.clear_client_cache()
+    monkeypatch.setattr(vectorstore, "get_client", lambda uri: client)
+    monkeypatch.setattr(vectorstore, "get_embeddings", lambda settings: FakeEmbeddings())
+
+    assert vectorstore.search_similar("load_test", "q", settings=settings) == []
+    assert vectorstore.search_similar("load_test", "q", settings=settings) == []
+    assert client.loads == 1
