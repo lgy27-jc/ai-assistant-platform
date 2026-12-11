@@ -639,12 +639,14 @@ class PracticeService:
         self,
         video_ids: Sequence[str],
     ) -> tuple[str | None, str | None, str | None]:
-        """从本地视频缓存解析课程/章节；多课程/多章节时对应字段置空。"""
+        """按已知课程解析课程信息，只有全部视频可核验且同章时才推断章节。"""
         videos = self._repo.get_videos(video_ids)
         course_ids = {video.course_id for video in videos.values() if video.course_id}
-        chapter_ids = {video.chapter_id for video in videos.values() if video.chapter_id}
         course_id = next(iter(course_ids)) if len(course_ids) == 1 else None
-        chapter_id = next(iter(chapter_ids)) if len(chapter_ids) == 1 else None
+        chapter_ids = {
+            videos[vid].chapter_id if vid in videos else None for vid in video_ids
+        }
+        chapter_id = (next(iter(chapter_ids)) or None) if len(chapter_ids) == 1 else None
         return course_id, self._repo.get_course_title(course_id), chapter_id
 
     def _assert_videos_in_chapter(
