@@ -346,8 +346,9 @@ class PracticeService:
             is_blank_answer(question.type, normalized_answers[question.id])
             for question in questions
         )
-        if all_blank and not confirm_blank:
-            raise BadRequestError("整卷未作答，请确认后再提交")
+        # 兼容旧调用方传入的 confirm_blank，但它不能绕过整卷空答校验。
+        if all_blank:
+            raise BadRequestError("整卷未作答，请至少作答一题后再提交")
 
         # 原子抢占提交锁；活跃租约内重复请求返回 409/40910。
         lock_started_at = utcnow().replace(microsecond=0)
@@ -638,12 +639,16 @@ class PracticeService:
         self,
         video_ids: Sequence[str],
     ) -> tuple[str | None, str | None, str | None]:
-        """从本地视频缓存解析课程/章节；多课程/多章节时对应字段置空。"""
+        """按已知课程解析课程信息，只有全部视频可核验且同章时才推断章节。"""
         videos = self._repo.get_videos(video_ids)
         course_ids = {video.course_id for video in videos.values() if video.course_id}
-        chapter_ids = {video.chapter_id for video in videos.values() if video.chapter_id}
         course_id = next(iter(course_ids)) if len(course_ids) == 1 else None
+        chapter_ids = {
+            videos[vid].chapter_id if vid in videos else None for vid in video_ids
+        }
         chapter_id = next(iter(chapter_ids)) if len(chapter_ids) == 1 else None
+        if chapter_id is not None and not chapter_id.strip():
+            chapter_id = None
         return course_id, self._repo.get_course_title(course_id), chapter_id
 
     def _assert_videos_in_chapter(
@@ -665,11 +670,11 @@ class PracticeService:
                 raise BadRequestError("视频不属于本次课程的章节考试")
             if video.chapter_id:
                 chapter_ids.add(video.chapter_id)
-        for video in external.values():
-            if course_id and video.course_id and video.course_id != course_id:
+        for purchased in external.values():
+            if course_id and purchased.course_id and purchased.course_id != course_id:
                 raise BadRequestError("视频不属于本次课程的章节考试")
-            if video.chapter_id:
-                chapter_ids.add(video.chapter_id)
+            if purchased.chapter_id:
+                chapter_ids.add(purchased.chapter_id)
 
         if not chapter_ids:
             return

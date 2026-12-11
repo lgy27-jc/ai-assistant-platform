@@ -287,7 +287,7 @@ class QuestionGenerationAdapter:
         questions: list[Question] = []
         for item in data.questions[:limit]:
             stem = item.stem.strip()
-            if not stem:
+            if not stem or len(item.options) != 4:
                 continue
 
             options: list[Option] = []

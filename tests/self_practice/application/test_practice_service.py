@@ -666,7 +666,7 @@ def test_max_score_mismatch_aborts(seeded):
 
 def test_blank_subjective_answer_skips_grading_adapter(seeded):
     grading = FakeGrading()
-    service = _service(seeded, grading=grading, question_gen=FakeQuestionGen([_questions()[1]]))
+    service = _service(seeded, grading=grading)
     generated = service.generate_practice(
         student_id="stu_1",
         course_document="# 内容",
@@ -676,17 +676,18 @@ def test_blank_subjective_answer_skips_grading_adapter(seeded):
     result = service.grade(
         practice_id=generated["practiceId"],
         student_id="stu_1",
-        answers=[],
-        confirm_blank=True,
+        answers=_answers(generated)[:1],
     )
 
-    assert grading.calls == []
-    assert result["totalScore"] == 0.0
+    assert len(grading.calls) == 1
+    assert result["results"][1]["score"] == 0.0
     assert result["fullScore"] == pytest.approx(100.0)
-    assert result["results"][0]["feedback"] == "未作答"
+    assert result["results"][1]["feedback"] == "未作答"
 
 
-def test_grade_rejects_blank_paper_without_confirm(seeded):
+@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("empty_list", [False, True])
+def test_grade_rejects_blank_paper_regardless_of_confirmation(seeded, confirmed, empty_list):
     grading = FakeGrading()
     service = _service(seeded, grading=grading)
     generated = service.generate_practice(
@@ -699,11 +700,17 @@ def test_grade_rejects_blank_paper_without_confirm(seeded):
         service.grade(
             practice_id=generated["practiceId"],
             student_id="stu_1",
-            answers=[],
+            answers=[] if empty_list else [
+                (generated["questions"][0]["id"], []),
+                (generated["questions"][1]["id"], "  "),
+            ],
+            confirm_blank=confirmed,
         )
 
     session = seeded.get(PracticeSession, generated["practiceId"])
     assert session.status == "in_progress"
+    assert session.submitStartedAt is None
+    assert seeded.scalars(select(PracticeAnswer)).all() == []
     assert grading.calls == []
 
 

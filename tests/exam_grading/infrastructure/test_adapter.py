@@ -4,7 +4,7 @@ import pytest
 
 from composition.producers import build_grading_adapter
 from contracts.practice import Option, Question
-from shared.common.exception import BadRequestError, InternalError
+from shared.common.exception import BadRequestError, InternalError, LLMUnavailableError
 from shared.infrastructure.config import Settings
 
 
@@ -40,7 +40,7 @@ def test_selection_requires_entire_correct_set(adapter, fake_llm):
     assert not fake_llm.calls
 
 
-def test_code_gives_partial_credit_and_preserves_literal_whitespace(adapter):
+def test_code_gives_partial_credit_and_preserves_literal_whitespace(adapter, fake_llm):
     question = Question(
         id="p-02",
         type="code",
@@ -52,6 +52,20 @@ def test_code_gives_partial_credit_and_preserves_literal_whitespace(adapter):
     partial = grade(adapter, question, [" len(arr) ", "'a  b'", ""])
     assert (partial.score, partial.maxScore, partial.isCorrect) == (3.33, 10, False)
     assert grade(adapter, question, ["len(arr)", "'a b'", "item"]).score == 10
+    assert not fake_llm.calls
+
+
+@pytest.mark.parametrize("error", [ConnectionError, LLMUnavailableError])
+def test_unavailable_model_keeps_subjective_score_pending(adapter, fake_llm, error):
+    def unavailable(*args, **kwargs):
+        raise error("模拟模型不可用")
+
+    fake_llm.responder = unavailable
+    question = Question(id="essay", type="essay", stem="说明理由", referenceAnswer="要点", points=10)
+    result = grade(adapter, question, "我的理由")
+    assert fake_llm.calls
+    assert (result.questionId, result.maxScore) == ("essay", 10)
+    assert (result.score, result.isCorrect, result.needsManualReview) == (None, False, True)
 
 
 @pytest.mark.parametrize(

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from composition.dependencies import grading_adapter_dep, question_adapter_dep
 from shared.common.util.date_util import utcnow
-from shared.infrastructure.db.models.business import PracticeSession
+from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
     Course,
     StudentVideoProgress,
@@ -168,11 +169,27 @@ def test_grade_requires_student_and_answers(client, db_session):
             "confirmBlank": True,
         },
     )
-    assert confirmed.status_code == 200
-    assert confirmed.json()["data"]["totalScore"] == 0.0
+    assert confirmed.status_code == 400
+    assert confirmed.json()["code"] == 40000
+    assert db_session.get(PracticeSession, practice_id).status == "in_progress"
+    profile = client.get("/api/v1/analytics/student/stu_1").json()["data"]["profile"]
+    assert profile["overallAccuracy"] is None
+    assert profile["lastActiveAt"] is None
+
+    retry = client.post(
+        "/api/v1/practice/grade",
+        json={
+            "practiceId": practice_id,
+            "studentId": "stu_1",
+            "answers": [{"questionId": generated["data"]["questions"][0]["id"], "answer": [0]}],
+        },
+    )
+    assert retry.status_code == 200
+    assert retry.json()["data"]["results"][1]["score"] == 0.0
 
 
 def test_detail_requires_student_id(client, db_session):
+    """详情必须带 studentId，不能靠省略参数跳过归属校验。"""
     _seed(db_session)
     _override(client, FakeQuestionGen(), FakeGrading())
     generated = client.post(
@@ -187,6 +204,13 @@ def test_detail_requires_student_id(client, db_session):
     response = client.get(f"/api/v1/practice/{generated['data']['practiceId']}")
     assert response.status_code == 400
     assert response.json()["code"] == 40000
+
+    forbidden = client.get(
+        f"/api/v1/practice/{generated['data']['practiceId']}",
+        params={"studentId": "other"},
+    )
+    assert forbidden.status_code == 403
+    assert forbidden.json()["code"] == 40300
 
 
 def test_chapter_exam_route(client, db_session):
@@ -287,3 +311,76 @@ def test_grade_without_grading_adapter_returns_503(client, db_session, monkeypat
     )
     assert response.status_code == 503
     assert response.json()["code"] == 50001
+    assert db_session.scalars(select(PracticeAnswer)).all() == []
+    assert db_session.get(PracticeSession, generated["data"]["practiceId"]).status == "in_progress"
+
+
+def test_grade_wrong_student_is_forbidden_without_writes(client, db_session):
+    """显式传错身份：403、不调模型、不新增作答、不改会话状态。"""
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    grading = FakeGrading()
+    _override(client, generator, grading)
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+    practice_id = generated["data"]["practiceId"]
+
+    response = client.post(
+        "/api/v1/practice/grade",
+        json={
+            "practiceId": practice_id,
+            "studentId": "other",
+            "answers": [
+                {"questionId": generated["data"]["questions"][0]["id"], "answer": [0]}
+            ],
+        },
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert grading.calls == []
+    assert db_session.scalars(select(PracticeAnswer)).all() == []
+    session = db_session.get(PracticeSession, practice_id)
+    assert session.status == "in_progress"
+
+
+def test_read_endpoints_do_not_depend_on_question_adapter(client, db_session):
+    """出题端口故障时，可选视频/历史/详情仍可用（Z09）。"""
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+    generated = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    ).json()
+    practice_id = generated["data"]["practiceId"]
+
+    def _boom():
+        raise RuntimeError("question adapter down")
+
+    client.app.dependency_overrides[question_adapter_dep] = _boom
+
+    assert (
+        client.get(
+            "/api/v1/practice/available-videos", params={"studentId": "stu_1"}
+        ).json()["code"]
+        == 0
+    )
+    assert (
+        client.get(
+            "/api/v1/practice/history", params={"studentId": "stu_1"}
+        ).json()["code"]
+        == 0
+    )
+    response = client.get(f"/api/v1/practice/{practice_id}", params={"studentId": "stu_1"})
+    assert (response.status_code, response.json()["code"]) == (400, 40000)
+    assert "referenceAnswer" not in response.text

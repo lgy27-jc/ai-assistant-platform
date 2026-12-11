@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -8,6 +8,7 @@ from shared.infrastructure.db.models import (
     PracticeAnswer,
     PracticeQuestion,
     PracticeSession,
+    StudentVideoProgress,
 )
 
 
@@ -22,18 +23,23 @@ def data_for(client, student_id):
 def test_seed_uses_question_chapters_and_weight_normalized_subjective_scores(
     client, db_session, fake_llm
 ):
-    db_session.add_all([*_basic_records(), *_practice_records()])
+    records = _practice_records()
+    latest = max(row.submittedAt for row in records if isinstance(row, PracticeSession))
+    db_session.add_all([*_basic_records(), *records])
     db_session.commit()
     fake_llm.set_responses(['{"reason":"建议复习函数与异常处理。"}'])
 
     result = data_for(client, "stu_1")
     profile = result["profile"]
     assert profile["courseCount"] == 2
-    assert profile["completedVideoCount"] == 5
+    assert profile["completedVideoCount"] is None
     assert profile["totalVideoCount"] == 6
     assert profile["overallAccuracy"] == pytest.approx(7 / 12)
     assert profile["subjectiveAverageScore"] == pytest.approx(3.4 / 6)
     assert profile["lastActiveAt"].endswith("+08:00")
+    assert datetime.fromisoformat(profile["lastActiveAt"]).timestamp() == pytest.approx(
+        latest.replace(tzinfo=timezone.utc).timestamp(), abs=1
+    )
     assert len(result["masteryTrend"]) == 5
     assert result["weakPoints"] == [
         {
@@ -95,7 +101,10 @@ def test_stats_exclude_review_failures_drafts_and_other_students(client, db_sess
                     maxScore=10,
                     feedback="复习测试要点",
                     gradingStatus=status,
-                    answeredAt=datetime(2026, 12, 9, 15, 58),
+                    answeredAt=(
+                        datetime(2026, 12, 12) if qid in {"other", "draft-q"}
+                        else datetime(2026, 12, 9, 15, 58)
+                    ),
                 ),
             ]
         )
@@ -105,7 +114,7 @@ def test_stats_exclude_review_failures_drafts_and_other_students(client, db_sess
     result = data_for(client, "s")
     assert result["profile"]["overallAccuracy"] == 0
     assert result["profile"]["subjectiveAverageScore"] == 0
-    assert result["profile"]["lastActiveAt"] == "2026-12-09T23:58:00+08:00"
+    assert result["profile"]["lastActiveAt"] == "2026-12-10T00:05:00+08:00"
     assert result["masteryTrend"] == [
         {"chapterId": "ch", "chapterTitle": "测试章", "periodDate": "2026-12-10", "accuracy": 0}
     ]
@@ -118,7 +127,7 @@ def test_no_answers_has_empty_series_and_null_metrics(client, fake_llm):
     assert data_for(client, "no-records") == {
         "profile": {
             "courseCount": 0,
-            "completedVideoCount": 0,
+            "completedVideoCount": None,
             "totalVideoCount": 0,
             "overallAccuracy": None,
             "subjectiveAverageScore": None,
@@ -128,3 +137,38 @@ def test_no_answers_has_empty_series_and_null_metrics(client, fake_llm):
         "weakPoints": [],
     }
     assert not fake_llm.calls
+
+
+def test_video_progress_does_not_affect_profile(client, db_session):
+    records = _basic_records()
+    progress = [row for row in records if isinstance(row, StudentVideoProgress)]
+    assert progress
+    db_session.add_all([row for row in records if not isinstance(row, StudentVideoProgress)])
+    db_session.commit()
+    before = data_for(client, "stu_1")
+    assert before["profile"]["completedVideoCount"] is None
+    assert before["profile"]["lastActiveAt"] is None
+    db_session.add_all(progress)
+    db_session.commit()
+    assert data_for(client, "stu_1") == before
+
+
+def test_last_activity_includes_submission_without_answers_only_for_owner(client, db_session):
+    for key, student, status, day in [
+        ("valid", "s", "submitted", 8),
+        ("draft", "s", "in_progress", 9),
+        ("locked", "s", "submitting", 10),
+        ("other", "other", "submitted", 11),
+    ]:
+        db_session.add(
+            PracticeSession(
+                practiceId=key,
+                studentId=student,
+                status=status,
+                submittedAt=datetime(2026, 12, day, 17),
+            )
+        )
+    db_session.commit()
+    profile = data_for(client, "s")["profile"]
+    assert profile["lastActiveAt"] == "2026-12-09T01:00:00+08:00"
+    assert profile["overallAccuracy"] is None
