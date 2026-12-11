@@ -1,0 +1,281 @@
+import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
+
+const chatContent = {
+  teaching: {
+    title: "智能助教",
+    description: "把课堂上卡住的问题交给助教，结合课件找到解答。",
+    label: "你的问题",
+    placeholder: "例如，这段 Python 代码为什么报错？",
+    prompts: ["什么是多态？", "Python 列表和元组有什么区别？", "如何处理 Python 异常？"],
+  },
+  sales: {
+    title: "课程咨询",
+    description: "告诉我你的基础和目标，一起找适合的编程课程。",
+    label: "你的学习目标",
+    placeholder: "例如，我想从零开始做一个网站。",
+    prompts: ["零基础应该学什么？", "我想学 Web 前端", "有哪些 Java 后端课程？"],
+  },
+};
+
+function messageMarkup({ role, message, sources, courses }) {
+  const isUser = role === "user";
+  return `<li class="message ${isUser ? "message-user" : ""}">
+    <span class="message-author">${isUser ? "你" : "码帮智"}</span>
+    <div class="message-body">
+      <p class="preserve-lines">${escape(message)}</p>
+      ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
+        <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
+      </div>` : ""}
+      ${courses?.length ? `<ul class="course-suggestions">
+        ${courses.map((course) => `<li><strong>${escape(course.title)}</strong>
+          ${course.description ? `<p>${escape(course.description)}</p>` : ""}
+          ${course.durationMinutes ? `<p>${escape(course.durationMinutes)} 分钟</p>` : ""}
+        </li>`).join("")}
+      </ul>` : ""}
+    </div>
+  </li>`;
+}
+
+export function createChatView(kind, api, userId) {
+  const teaching = kind === "teaching";
+  const content = chatContent[kind];
+  let root;
+  let conversationId = crypto.randomUUID();
+  let messages = [];
+  let draft = "";
+  let error = "";
+  let awaitingReply = false;
+  let loadingMessages = false;
+  let messagePage = 1;
+  let moreMessages = false;
+  let historyPage = 1;
+  let historyRows = [];
+  let historyTotal = 0;
+  let historyStatus = "loading";
+  let historyError = "";
+  let historyRequest = 0;
+  let confirming = false;
+
+  function showConversation(scrollBottom = false) {
+    if (!root?.isConnected) return;
+    const log = root.querySelector(".chat-log");
+    const busy = awaitingReply || loadingMessages || confirming;
+
+    root.querySelector(".message-region").innerHTML = `
+      ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
+      ${messages.length ? `<ol class="message-list">${messages.map(messageMarkup).join("")}</ol>` : ""}
+      ${!messages.length && !loadingMessages && !error
+        ? `<div class="chat-welcome">
+          <span class="feature-icon">${icon("teaching")}</span>
+          <h2>${teaching ? "今天想弄懂什么？" : "想从哪个方向学起？"}</h2>
+          <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}</button>`).join("")}</div>
+        </div>` : ""}
+      ${loadingMessages ? notice("正在加载会话…") : ""}
+      ${awaitingReply ? notice("正在准备回答…") : ""}
+    `;
+    root.querySelector(".chat-error").innerHTML = error ? notice(error, "error") : "";
+    const form = root.querySelector(".chat-form");
+    form.querySelector("button").disabled = busy;
+    form.querySelector("textarea").readOnly = busy;
+    form.querySelector("textarea").value = draft;
+    root.querySelector('[data-action="new"]').disabled = busy;
+    if (scrollBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function showHistory() {
+    if (!teaching || !root?.isConnected) return;
+    root.querySelector(".chat-history").innerHTML = `
+      <h2>会话历史</h2>
+      ${historyStatus === "loading" ? notice("正在加载会话…") : ""}
+      ${historyStatus === "error" ? notice(historyError, "error") + retry("reload-history") : ""}
+      ${historyStatus === "ready" ? `
+        ${historyRows.length ? `<ul class="conversation-list">
+          ${historyRows.map((item) => `<li>
+            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
+              <strong>${escape(item.lastMessage || "未命名会话")}</strong>
+              <small>${formatDate(item.updatedAt)}<span>${escape(item.messageCount)} 条</span></small>
+            </button>
+          </li>`).join("")}
+        </ul>` : empty("发起提问后，会话会出现在这里。")}
+        ${historyTotal > 20 ? `<nav class="pagination" aria-label="会话分页">
+          <button type="button" class="button secondary" data-action="history-prev" ${historyPage === 1 ? "disabled" : ""}>上一页</button>
+          <span>第 ${historyPage} 页</span>
+          <button type="button" class="button secondary" data-action="history-next" ${historyPage * 20 >= historyTotal ? "disabled" : ""}>下一页</button>
+        </nav>` : ""}
+        ${historyRows.some((item) => item.conversationId === conversationId)
+          ? `<button class="button danger-link" type="button" data-action="remove" ${awaitingReply || loadingMessages ? "disabled" : ""}>删除当前会话</button>` : ""}
+      ` : ""}
+    `;
+  }
+
+  async function loadHistory(page = historyPage) {
+    if (!teaching) return;
+    const request = ++historyRequest;
+    historyStatus = "loading";
+    historyPage = page;
+    showHistory();
+    try {
+      const response = await api.conversations(page);
+      if (request !== historyRequest) return;
+      if (!response.items.length && page > 1 && response.total <= (page - 1) * 20) {
+        return loadHistory(page - 1);
+      }
+      historyRows = response.items;
+      historyTotal = response.total;
+      historyStatus = "ready";
+    } catch (failure) {
+      if (request !== historyRequest) return;
+      historyStatus = "error";
+      historyError = failure.message;
+    }
+    showHistory();
+  }
+
+  function newConversation() {
+    conversationId = crypto.randomUUID();
+    messages = [];
+    draft = "";
+    error = "";
+    messagePage = 1;
+    moreMessages = false;
+    showConversation();
+    showHistory();
+    root?.querySelector("textarea").focus();
+  }
+
+  async function loadMessages(id, earlier = false) {
+    if (loadingMessages || awaitingReply || confirming) return;
+    loadingMessages = true;
+    error = "";
+    showConversation();
+    showHistory();
+    try {
+      if (earlier) {
+        const page = messagePage - 1;
+        const previous = await api.messages(id, page);
+        const known = new Set(messages.map(({ messageId }) => messageId));
+        messages = [...previous.items.filter(({ messageId }) => !known.has(messageId)), ...messages];
+        messagePage = page;
+      } else {
+        const first = await api.messages(id, 1);
+        const lastPage = Math.max(1, Math.ceil(first.total / (first.pageSize || 20)));
+        const latest = lastPage === 1 ? first : await api.messages(id, lastPage);
+        conversationId = id;
+        messagePage = lastPage;
+        messages = latest.items;
+        draft = "";
+      }
+      moreMessages = messagePage > 1;
+    } catch (failure) {
+      error = failure.message;
+    } finally {
+      loadingMessages = false;
+      showConversation(!earlier);
+      showHistory();
+    }
+  }
+
+  async function send() {
+    const question = draft.trim();
+    if (!question || awaitingReply || loadingMessages || confirming) return;
+    const outgoing = { role: "user", message: question };
+    const id = conversationId;
+    messages.push(outgoing);
+    draft = "";
+    error = "";
+    awaitingReply = true;
+    showConversation(true);
+    showHistory();
+    try {
+      const result = await (teaching ? api.ask(id, question) : api.consult(id, userId, question));
+      conversationId = result.conversationId ?? id;
+      messages.push({ role: "assistant", message: result.answer, sources: result.sources, courses: result.courses });
+    } catch (failure) {
+      messages.pop();
+      draft = question;
+      error = failure.message;
+    } finally {
+      awaitingReply = false;
+      showConversation(true);
+      if (teaching) void loadHistory(1);
+    }
+  }
+
+  async function removeConversation(dialog) {
+    confirming = true;
+    error = "";
+    showConversation();
+    try {
+      await api.removeConversation(conversationId);
+      newConversation();
+      void loadHistory();
+    } catch (failure) {
+      error = failure.message;
+    } finally {
+      confirming = false;
+      dialog.close();
+      showConversation();
+    }
+  }
+
+  return function mount(container) {
+    container.innerHTML = workspace(content.title, content.description, `
+      <div class="chat-layout ${teaching ? "" : "chat-solo"}">
+        <section class="panel chat-panel" aria-label="${content.title}对话">
+          <header class="panel-header">
+            <span>${icon("teaching")} ${content.title}</span>
+            <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
+          </header>
+          <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
+          <div class="chat-error"></div>
+          <form class="chat-form">
+            <label class="sr-only" for="chat-input">${content.label}</label>
+            <textarea id="chat-input" maxlength="2000" rows="2" required placeholder="${content.placeholder}"></textarea>
+            <button class="button primary" type="submit">发送 ${icon("arrow")}</button>
+          </form>
+        </section>
+        ${teaching ? `<aside class="panel chat-history" aria-label="会话历史"></aside>
+          <dialog class="remove-dialog" aria-labelledby="remove-heading">
+            <form>
+              <h2 id="remove-heading">删除当前会话？</h2>
+              <p class="subtle">该会话及其消息将从历史记录中删除。</p>
+              <div class="button-row">
+                <button type="button" class="button secondary" data-action="cancel-remove" autofocus>取消</button>
+                <button type="submit" class="button danger">删除会话</button>
+              </div>
+            </form>
+          </dialog>` : ""}
+      </div>`);
+    root = container.firstElementChild;
+    const input = root.querySelector("textarea");
+    const form = root.querySelector(".chat-form");
+    const dialog = root.querySelector(".remove-dialog");
+    input.addEventListener("input", () => { draft = input.value; });
+    form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    dialog?.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!confirming) void removeConversation(dialog);
+    });
+    root.addEventListener("click", ({ target }) => {
+      const button = target.closest("button");
+      if (button?.dataset.prompt) {
+        draft = button.dataset.prompt;
+        input.value = draft;
+        input.focus();
+      }
+      switch (button?.dataset.action) {
+        case "new": newConversation(); break;
+        case "earlier": void loadMessages(conversationId, true); break;
+        case "reload-history": void loadHistory(); break;
+        case "history-prev": void loadHistory(historyPage - 1); break;
+        case "history-next": void loadHistory(historyPage + 1); break;
+        case "conversation": void loadMessages(button.dataset.id); break;
+        case "remove": dialog.showModal(); break;
+        case "cancel-remove": if (!confirming) dialog.close(); break;
+      }
+    });
+
+    showConversation(true);
+    if (teaching) void loadHistory();
+  };
+}

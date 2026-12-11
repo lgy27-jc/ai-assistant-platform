@@ -1,0 +1,36 @@
+const iconPaths = {
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  teaching: '<path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="m9 9-2 2 2 2m6-4 2 2-2 2"/>',
+  practice: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 7h7M9 11h7m-7 5 2 2 4-4"/>',
+  analytics: '<path d="M3 3v17h18M7 15l4-4 4 2 5-7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+
+export const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]}</svg>`;
+
+export function escape(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+}
+
+export const notice = (message, type = "") =>
+  `<p class="notice ${type}" ${type === "error" ? 'role="alert"' : 'role="status"'}>${escape(message)}</p>`;
+
+export const empty = (message) => `<p class="empty-state">${escape(message)}</p>`;
+export const retry = (action) => `<button type="button" class="button secondary" data-action="${action}">重试</button>`;
+
+const dateTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+const decimal = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+
+export const formatDate = (time) => time && Number.isFinite(Date.parse(time)) ? dateTime.format(new Date(time)) : "暂无";
+export const formatPercent = (value) => Number.isFinite(value) ? percent.format(value) : "暂无";
+export const formatScore = (value) => Number.isFinite(value) ? decimal.format(value) : "待批改";
+
+export function workspace(title, description, body) {
+  return `<section class="workspace shell">
+    <header class="page-heading"><h1>${title}</h1><p>${description}</p></header>
+    ${body}
+  </section>`;
+}

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10152e">
+    <meta name="description" content="码帮智编程学习平台，提供课程咨询、助教答疑、自主练习和学情分析。">
+    <title>码帮智 · 编程学习平台</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="wordmark" href="#home"><span class="brand-mark" aria-hidden="true">/&gt;</span><span>码帮智</span></a>
+        <nav class="site-nav" aria-label="主导航">
+          <a href="#home">首页</a>
+          <a href="#teaching">智能助教</a>
+          <a href="#practice">自主练习</a>
+          <a href="#analytics">学情分析</a>
+          <a href="#sales">课程咨询</a>
+        </nav>
+        <button class="connection-button" id="open-settings" type="button" aria-haspopup="dialog">
+          <span class="mode-dot" aria-hidden="true"></span><span id="connection-label">演示模式</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1"></main>
+    <noscript><p class="shell">请启用 JavaScript 后打开学习平台。</p></noscript>
+
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <span>码帮智<span class="footer-description">编程学习平台</span></span>
+        <a href="#sales">课程咨询</a>
+      </div>
+    </footer>
+
+    <dialog id="settings" aria-labelledby="settings-heading">
+      <form id="settings-form">
+        <h2 id="settings-heading">学习环境</h2>
+        <p class="subtle">演示模式使用本地示例数据。联调模式连接你配置的 FastAPI 服务。</p>
+        <label class="field">数据来源
+          <select name="mode">
+            <option value="demo">演示模式</option>
+            <option value="live">联调模式</option>
+          </select>
+        </label>
+        <div id="connection-fields" hidden>
+          <label class="field">后端地址<input name="baseUrl" type="url" placeholder="http://127.0.0.1:8000"></label>
+          <label class="field">学员 ID<input name="studentId" maxlength="128" placeholder="stu_1"></label>
+          <label class="field">课程 ID <span class="subtle">选填，逗号分隔</span>
+            <input name="courseIds" placeholder="c_python, c_frontend">
+          </label>
+        </div>
+        <p class="notice error" id="settings-error" role="alert" hidden></p>
+        <div class="button-row">
+          <button class="button secondary" id="close-settings" type="button">取消</button>
+          <button class="button primary" type="submit">保存设置</button>
+        </div>
+      </form>
+    </dialog>
+
+    <template id="home-view">
+      <section class="hero" aria-labelledby="home-heading">
+        <picture class="hero-art">
+          <source media="(max-width: 620px)" srcset="./assets/learning-hero-mobile.webp">
+          <img src="./assets/learning-hero.webp" alt="" fetchpriority="high">
+        </picture>
+        <div class="shell hero-inner">
+          <div class="hero-copy">
+            <h1 id="home-heading">编程学习<br>从这里进阶<span class="period" aria-hidden="true">.</span></h1>
+            <p>学完一节课，问清一个难点，练会一种解法。</p>
+            <div class="button-row hero-actions">
+              <a class="button primary hero-primary" href="#teaching">开始学习 <span data-icon="arrow"></span></a>
+              <a class="button hero-secondary" href="#sales">咨询课程</a>
+            </div>
+          </div>
+        </div>
+        <div class="hero-rule" aria-hidden="true"></div>
+      </section>
+      <section class="learning-section shell" aria-labelledby="learning-heading">
+        <div class="section-heading">
+          <h2 id="learning-heading">继续你的学习</h2>
+          <p>选一个入口，从当前遇到的问题开始。</p>
+        </div>
+        <div class="learning-links">
+          <a class="learning-link teaching-link" href="#teaching">
+            <span class="feature-icon" data-icon="teaching"></span>
+            <h3>智能助教</h3>
+            <p>带着代码和问题来，找到课件里的解答。</p>
+            <span class="link-caption">向助教提问 <span data-icon="arrow"></span></span>
+          </a>
+          <a class="learning-link practice-link" href="#practice">
+            <span class="feature-icon" data-icon="practice"></span>
+            <h3>自主练习</h3>
+            <p>用已学视频出题，做完就看批改和解析。</p>
+            <span class="link-caption">选择视频 <span data-icon="arrow"></span></span>
+          </a>
+          <a class="learning-link analytics-link" href="#analytics">
+            <span class="feature-icon" data-icon="analytics"></span>
+            <h3>学情分析</h3>
+            <p>回顾掌握趋势，找到值得复习的章节。</p>
+            <span class="link-caption">查看学情 <span data-icon="arrow"></span></span>
+          </a>
+        </div>
+      </section>
+    </template>
+  </body>
+</html>
