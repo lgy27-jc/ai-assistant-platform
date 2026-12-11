@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     chapter_exam_daily_limit: int = 1
     weak_point_threshold: float = 0.6
     weak_point_max: int = 3
+    # 并发提交锁 lease：超过该时长可回收 submit_started_at；不自动重试活跃请求
+    submit_lock_timeout_seconds: int = 600
 
     # ---- 固定 100 分制（组长统一策略，见 shared/common/util/scoring.py）----
     total_score: float = 100.0

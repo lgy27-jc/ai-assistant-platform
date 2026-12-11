@@ -46,7 +46,11 @@ class Chapter(Base):
 
 
 class Video(Base):
-    """章节下的教学视频及其内容片段。"""
+    """章节下的教学视频元数据。
+
+    甲方不提供视频内容/观看进度；`contentMd` 仅作为可选缓存，缺失时由前端
+    `courseDocument` 兜底。`videoId` 仍用于来源/章节关联。
+    """
 
     __tablename__ = "video"
 
@@ -101,7 +105,11 @@ class StudentCourse(Base):
 
 
 class StudentVideoProgress(Base):
-    """学员视频学习进度（completedAt 非空表示已学完）。"""
+    """学员视频学习进度（历史兼容表）。
+
+    甲方不提供观看进度/是否看完，v1.5 起练习可用视频默认视为已看完，
+    不再用本表过滤；保留表仅为旧数据/后台兼容。
+    """
 
     __tablename__ = "student_video_progress"
 

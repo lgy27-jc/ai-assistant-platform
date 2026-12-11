@@ -1,17 +1,17 @@
-# 端口契约（冻结版 v1.4）
+# 端口契约（冻结版 v1.5）
 
-> 所有者：组长。定义方：`contexts/self_practice/domain/ports.py`。
+> 所有者：组长。定义方：`contracts/practice.py`。
 > 使用方：`self_practice`（编排者）、`exam_paper_generation`（出题）、`exam_grading`（批改）。
-> 变更流程：提 issue → 组长确认 → 同步志豪/仕麒 → 改 `ports.py` + 本文件 + 契约测试。
+> 变更流程：提 issue → 组长确认 → 同步志豪/仕麒 → 改 `contracts/practice.py` + 本文件 + 契约测试。
 
 ## 1. 谁定义、谁实现
 
 | 端口 | 定义 | 实现 | 调用方 |
 |---|---|---|---|
-| `QuestionGenerationPort` | self_practice.domain.ports | `exam_paper_generation.infrastructure.adapter.QuestionGenerationAdapter` | self_practice.application |
-| `GradingPort` | self_practice.domain.ports | `exam_grading.infrastructure.adapter.GradingAdapter` | self_practice.application |
+| `QuestionGenerationPort` | contracts.practice | `exam_paper_generation.infrastructure.adapter.QuestionGenerationAdapter` | self_practice.application |
+| `GradingPort` | contracts.practice | `exam_grading.infrastructure.adapter.GradingAdapter` | self_practice.application |
 
-生产者**只允许** import `shared` 与 `contexts.self_practice.domain.ports`，
+生产者**只允许** import `shared` 与 `contracts.practice`，
 不得 import 其他上下文（`lint-imports` 的 `bounded-contexts-are-independent` 契约会拦）。
 
 ## 2. 适配器构造签名（组合根依赖）
@@ -43,7 +43,7 @@ class GradingAdapter:
 | `referenceAnswer` | Any | 选择=0 基下标**升序**数组；代码=逐空答案数组；论述/场景=要点文本 |
 | `explanation` | str | 解析，提交后返回，出题时不返回给前端 |
 | `points` | float | 100 分制下该题满分；出题填 0，由练习编排者用共享分配器赋值 |
-| `videoId` | str \| None | 题目来源视频；学情按视频→章节聚合，练习侧必须能取到 |
+| `videoId` | str \| None | 题目来源视频，可为空；v1.5 不要求按视频并行，也不强制来源 |
 
 ## 4. GradeResult 字段
 
@@ -83,22 +83,30 @@ class GradingAdapter:
 
 | 场景 | 约定 |
 |---|---|
-| 多视频练习 | 练习侧**按视频并行调用** `generate_by_video`；单视频异常记入 `warnings`，其他视频正常出题 |
-| 单个视频内容为空 | 该视频跳过，`warnings` 提示「视频内容缺失，请联系教研补录」 |
-| 章节考试 | 一次调用；摘要全空返回 `BadRequestError("该章节暂无可考内容")` |
+| 多视频练习 | v1.5 起**单次合并调用** `generate_by_video`，不要求逐视频并行；`videos` 仅传元数据 |
+| 出题内容 | 服务端有 `video.contentMd` 缓存则优先，否则用前端 `courseDocument`；两者都缺失则 400 |
+| 单个视频内容为空 | 不单独跳过；在 `warnings` 记「无 contentMd 缓存，使用 courseDocument 兜底」 |
+| 章节考试 | 一次调用，**只支持单章节**；摘要全空返回 `BadRequestError("该章节暂无可考内容")`；题量不足 503 |
 | LLM 返回非 JSON | 生产者内部重试一次；仍失败则该题丢弃并记日志（ACC-012） |
-| 全部视频失败 | 抛 `LLMUnavailableError`，返回 503，不创建 practice 记录 |
+| 全部出题失败 | 抛 `LLMUnavailableError`，返回 503，不创建 practice 记录、不扣配额 |
 
 ## 7. 练习侧（self_practice）必须遵守
 
 1. **配额先于出题**：校验 `PRACTICE_DAILY_LIMIT / CHAPTER_EXAM_DAILY_LIMIT`（`china_today_start_utc()` 边界），超限抛 `QuotaExceededError`，不调用 LLM。
 2. **出题成功才落库**：避免失败请求占用当日次数；失败不扣次数。
 3. **重编号**：收到题目后统一改为 `{practiceId}-{n:02d}`，再写 `practice_question`。
-4. **提交幂等**：`practice_answer` 有 `(practice_id, question_id)` 唯一约束；重复提交返回 `DuplicateSubmitError`（40900）。
+4. **提交幂等**：`practice_answer` 有 `(practice_id, question_id)` 唯一约束；重复提交返回 `DuplicateSubmitError`（40910）。
 5. **批改状态**：`needsManualReview=True` → `grading_status='manual'`，`is_correct=False`，分数置空。
 6. **分值**：落库前用 `allocate_points_for_types` 赋值；校验 `GradeResult.maxScore == Question.points`，
    不一致按 `BadRequestError`/日志告警处理。
 7. **判分结果**：直接使用批改领域返回的 `isCorrect/score`，练习侧不设阈值、不重算。
+8. **提交锁**：并发提交先原子抢占 `in_progress -> submitting`（失败 40910）；
+   成功置 `submitted`，失败/超时回 `in_progress`；`submitting` 不对外暴露。
+   lease 为 `Settings.submit_lock_timeout_seconds`（默认 600 秒）；活跃请求不得被自动重试
+   覆盖，超时回收后旧请求写回前必须再次校验 `submit_started_at`/状态。
+9. **空答**：`answers` 字段必须提供；普通作答至少 1 条；`answers=[]` 或归一化后
+   全部为空（空串/空数组/全空代码填空）均按整卷空答处理，仅在 `confirmBlank=true` 时允许；
+   部分漏答仍正常交卷。
 
 ## 8. 契约测试（组长维护，随交付自动生效）
 
@@ -115,3 +123,4 @@ class GradingAdapter:
 | v1.2 | 对齐需求：明确 `reference` 文本与 `referenceAnswer` 结构化答案并存 |
 | v1.3 | 尝试把分值策略归还批改领域（已废弃） |
 | v1.4 | 固定 100 分制回到 shared：`Settings.total_score/score_weights` + `allocate_points_for_types`；`Question.points` 由 practice 赋值，`GradeResult.maxScore` 必须等于 points |
+| v1.5 | 单次合并出题（不按视频并行）；contentMd→courseDocument 兜底；重复提交统一 40910；新增提交锁/空答规则 |

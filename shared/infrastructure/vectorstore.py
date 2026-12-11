@@ -10,11 +10,15 @@
 不必直接操作 pymilvus。
 """
 
+import threading
 from functools import lru_cache
 from typing import Any
 
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.embeddings import get_embeddings
+
+_loaded_collections: set[tuple[str, str]] = set()
+_loaded_lock = threading.Lock()
 
 
 @lru_cache(maxsize=4)
@@ -46,8 +50,25 @@ def collection_name(base: str, dim: int) -> str:
 
 
 def clear_client_cache() -> None:
-    """清空 MilvusClient 缓存（测试切换临时库路径时调用）。"""
-    get_client.cache_clear()
+    """清空 MilvusClient 与已 load 集合缓存（测试切换临时库路径时调用）。"""
+    cache_clear = getattr(get_client, "cache_clear", None)
+    if callable(cache_clear):
+        cache_clear()
+    with _loaded_lock:
+        _loaded_collections.clear()
+
+
+def _ensure_loaded(client: Any, uri: str, name: str) -> None:
+    """确保集合处于 loaded；进程内按 (uri, collection) 只 load 一次。"""
+    key = (uri, name)
+    if key in _loaded_collections:
+        return
+    with _loaded_lock:
+        if key in _loaded_collections:
+            return
+        # Milvus 进程重启/多副本时集合可能处于 released；search 前必须 load。
+        client.load_collection(collection_name=name)
+        _loaded_collections.add(key)
 
 
 def ensure_collection(client: Any, name: str, dim: int) -> None:
@@ -154,6 +175,7 @@ def search_similar(
     client = get_client(settings.milvus_uri)
     if not client.has_collection(name):
         return []
+    _ensure_loaded(client, settings.milvus_uri, name)
     provider = settings.embedding_provider.strip().lower()
     if score_threshold is not None:
         effective_threshold = score_threshold
@@ -188,4 +210,6 @@ def drop_collection(base: str, *, settings: Settings | None = None) -> bool:
     if not client.has_collection(name):
         return False
     client.drop_collection(collection_name=name)
+    with _loaded_lock:
+        _loaded_collections.discard((settings.milvus_uri, name))
     return True

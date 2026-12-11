@@ -19,7 +19,7 @@ class ErrorCode(IntEnum):
     NOT_FOUND = 40400
     CONTENT_MISSING = 40410  # 视频内容/课件缺失，提示补录
     METHOD_NOT_ALLOWED = 40500
-    CONFLICT = 40900
+    CONFLICT = 40900  # generic 409；练习重复提交用 DUPLICATE_SUBMIT=40910
     DUPLICATE_SUBMIT = 40910  # 重复提交
     GRADING_PENDING = 40920  # 批改未完成/转人工
     UNPROCESSABLE = 42200

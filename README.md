@@ -29,11 +29,11 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 | 能力 | 状态 |
 |---|---|
-| 单元/契约测试 | **87 passed**（conda assistant） |
-| 架构约束 | **4 contracts kept**（`lint-imports`） |
+| 单元/契约测试 | **231 passed / 1 xfail (K01)**（conda assistant） |
+| 架构约束 | **7 contracts kept**（`lint-imports`） |
 | 数据模型 | 12 张表；`practice_question.points` 存 100 分制每题满分 |
 | 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
-| 契约 | API v1.4、端口 v1.4、错误码、联调、领域清单 |
+| 契约 | API v1.5.1、端口 v1.5、错误码、联调、领域清单 |
 | 跨上下文装配 | `composition/`（注入 LLM，测试可 override） |
 | 部署骨架 | Dockerfile / docker-compose / Nginx / Alembic（保留，开发期不启动） |
 
@@ -66,6 +66,7 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 ai-assistant-platform/
 ├── api/               # create_app、异常、健康检查、路由聚合（组长）
 ├── composition/       # 跨上下文组合根：出题/批改适配器 + FastAPI 依赖（组长）
+├── contracts/         # 跨上下文公共契约：题目/批改端口与 DTO（组长）
 ├── contexts/          # 7 个业务上下文（组员各自负责）
 ├── shared/            # 公共能力：config/db/llm/memory/vector/web/http/observability（组长）
 ├── data/              # 课件、FAQ、课程树
@@ -81,7 +82,7 @@ ai-assistant-platform/
 ### 5.1 依赖注入
 
 ```python
-from shared.infrastructure.dependencies import DbSession, LLM, Memory, Embeddings
+from shared.infrastructure.dependencies import DbSession, LLM, LazyLLMDep, Memory, Embeddings
 
 def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory) -> dict:
     ...
@@ -91,6 +92,7 @@ def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory) -> dict:
 |---|---|
 | `DbSession` | 数据库会话（**不自动 commit**） |
 | `LLM` | `LLMPort`，测试 override 成 Fake |
+| `LazyLLMDep` | 按需初始化 LLM；学情无薄弱章/模型不可用时不阻断 |
 | `Memory` | 多轮状态，key 建议加 `sales:` 前缀 |
 | `Embeddings` | BGE-M3 / Fake |
 
@@ -266,7 +268,7 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx
 
 ---
 
-## 12. 本轮变更（v1.4）
+## 12. 历史变更（v1.4；v1.5 公共层见 docs/api-contract.md）
 
 | 类别 | 内容 |
 |---|---|
@@ -275,7 +277,7 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx
 | 分值 | 固定 100 分制回到 shared：`Question.points` + `practice_question.points` + `Settings.total_score/score_weights`；共享分配器保证总和 100 |
 | 范围 | Docker/Alembic/MySQL/Nginx 配置保留；开发期只用 SQLite，上线直接用 |
 | 兼容 | 适配 FastAPI 0.162 的 `_IncludedRouter`（测试改用 OpenAPI/真实请求） |
-| 环境 | 按 conda `assistant`（Python 3.10）验证；87 passed / 4 contracts |
+| 环境 | 按 conda `assistant`（Python 3.10）验证；231 passed / 1 xfail (K01) / 7 contracts |
 
 ---
 

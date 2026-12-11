@@ -1,0 +1,88 @@
+"""通过真实 composition + QuestionGenerationAdapter 走一遍出题链路。
+
+与 test_practice_routes.py 的区别：这里不 override 出题端口，而是让
+``composition.build_question_adapter`` 加载本仓库的适配器，只把 LLM 换成 Fake。
+用于验证端口签名、模块路径和适配器装配是否真的可用。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from composition.dependencies import grading_adapter_dep
+from tests.exam_paper_generation.infrastructure.test_adapter import CONTENT, _responder
+from tests.self_practice.application.test_practice_service import FakeGrading
+from tests.self_practice.interface.test_practice_routes import _seed
+
+
+def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
+    _seed(db_session)
+    fake_llm.responder = _responder
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": CONTENT,
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+    body = response.json()
+    assert body["code"] == 0
+    questions = body["data"]["questions"]
+    assert questions
+    assert sum(question["points"] for question in questions) == pytest.approx(100.0)
+    assert {question["type"] for question in questions} == {
+        "indefinite",
+        "essay",
+        "code",
+        "scenario",
+    }
+
+    # 提交判分：这里注入假批改验证编排链路，真实批改由 GradingAdapter 覆盖。
+    client.app.dependency_overrides[grading_adapter_dep] = lambda: FakeGrading()
+    graded = client.post(
+        "/api/v1/practice/grade",
+        json={
+            "practiceId": body["data"]["practiceId"],
+            "answers": [
+                {
+                    "questionId": question["id"],
+                    "answer": (
+                        [0]
+                        if question["type"] == "indefinite"
+                        else [""]
+                        if question["type"] == "code"
+                        else "作答"
+                    ),
+                }
+                for question in questions
+            ],
+        },
+    ).json()
+    assert graded["code"] == 0
+    assert graded["data"]["fullScore"] == pytest.approx(100.0)
+
+
+def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
+    _seed(db_session)
+    fake_llm.responder = _responder
+
+    response = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_1",
+            "courseId": "c_1",
+            "courseTitle": "Python 基础",
+            "videos": [
+                {"videoId": "v1", "title": "变量", "summary": "变量与类型"},
+                {"videoId": "v2", "title": "函数", "summary": "函数定义"},
+            ],
+        },
+    )
+    body = response.json()
+    assert body["code"] == 0
+    questions = body["data"]["questions"]
+    assert questions
+    assert sum(question["points"] for question in questions) == pytest.approx(100.0)

@@ -13,7 +13,7 @@ def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory):
 """
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Annotated, Any
 
 from fastapi import Depends
@@ -51,6 +51,29 @@ def llm_dep() -> LLMPort:
     return _llm_singleton
 
 
+class LazyLLM:
+    """按需初始化 LLM 的包装器。
+
+    学情等可能不需要模型的用例先拿 LazyLLM，只有真正要解释时才调用
+    get()；模型未配置/初始化失败会在这里抛 LLMUnavailableError，
+    由调用方决定是否降级为模板。不得在 get() 里自动切换 Fake。
+    """
+
+    def __init__(self, loader: Callable[[], LLMPort]) -> None:
+        self._loader = loader
+        self._client: LLMPort | None = None
+
+    def get(self) -> LLMPort:
+        if self._client is None:
+            self._client = self._loader()
+        return self._client
+
+
+def lazy_llm_dep() -> LazyLLM:
+    """懒加载依赖：请求进入时不初始化模型，调用 get() 才初始化。"""
+    return LazyLLM(llm_dep)
+
+
 def memory_dep() -> MemoryPort:
     """进程内共享记忆（售前多轮会话状态）；key 请带上下文前缀。"""
     return _memory_singleton
@@ -77,6 +100,7 @@ def reset_memory() -> None:
 DbSession = Annotated[Session, Depends(db_dep)]
 AppSettings = Annotated[Settings, Depends(settings_dep)]
 LLM = Annotated[LLMPort, Depends(llm_dep)]
+LazyLLMDep = Annotated[LazyLLM, Depends(lazy_llm_dep)]
 Memory = Annotated[MemoryPort, Depends(memory_dep)]
 Embeddings = Annotated[Any, Depends(embeddings_dep)]
 
@@ -84,6 +108,7 @@ __all__ = [
     "settings_dep",
     "db_dep",
     "llm_dep",
+    "lazy_llm_dep",
     "memory_dep",
     "embeddings_dep",
     "reset_llm_cache",
@@ -91,6 +116,8 @@ __all__ = [
     "DbSession",
     "AppSettings",
     "LLM",
+    "LazyLLM",
+    "LazyLLMDep",
     "Memory",
     "Embeddings",
 ]
