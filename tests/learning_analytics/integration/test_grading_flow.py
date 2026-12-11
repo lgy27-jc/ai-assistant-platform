@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from composition.dependencies import question_adapter_dep
 from contracts.practice import Option, Question
+from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.db.models import PracticeAnswer, PracticeQuestion, PracticeSession, Video
 
 PRACTICE = "/api/v1/practice"
@@ -180,3 +181,71 @@ def test_confirmed_blank_paper_does_not_affect_analytics(client, paper, db_sessi
     assert db_session.scalars(select(PracticeAnswer)).all() == []
     assert client.get(REPORT).json()["data"] == before
     assert not fake_llm.calls
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"), [(InternalError, (500, 50000)), (BadRequestError, (400, 40000))]
+)
+def test_error_after_claim_releases_lock_and_allows_retry(
+    client, paper, db_session, fake_llm, error, expected
+):
+    def fail_grading(*args, **kwargs):
+        raise error("模拟判分异常")
+
+    fake_llm.responder = fail_grading
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert (response.status_code, response.json()["code"]) == expected
+    assert len(fake_llm.calls) == 1
+    session = db_session.get(PracticeSession, paper["practiceId"])
+    assert (session.status, session.submitStartedAt, session.submittedAt) == (
+        "in_progress", None, None
+    )
+    assert db_session.scalars(select(PracticeAnswer)).all() == []
+    profile = client.get(REPORT).json()["data"]["profile"]
+    assert profile["lastActiveAt"] is None
+    assert profile["overallAccuracy"] is None
+
+    fake_llm.responder = None
+    fake_llm.set_responses(['{"score":100,"feedback":"达标"}'] * 2)
+    retry = client.post(f"{PRACTICE}/grade", json=paper)
+    assert retry.status_code == 200
+    assert retry.json()["data"]["totalScore"] == 95
+    db_session.refresh(session)
+    assert (session.status, session.submitStartedAt) == ("submitted", None)
+    assert len(db_session.scalars(select(PracticeAnswer)).all()) == 4
+    assert client.get(REPORT).json()["data"]["profile"]["overallAccuracy"] == 0.75
+
+
+def test_unsubmitted_and_foreign_requests_never_expose_or_write_results(
+    client, paper, db_session, fake_llm
+):
+    url = f"{PRACTICE}/{paper['practiceId']}"
+    for response, expected in [
+        (client.get(url, params={"studentId": "flow"}), (400, 40000)),
+        (client.get(url, params={"studentId": "other"}), (403, 40300)),
+        (client.post(f"{PRACTICE}/grade", json={**paper, "studentId": "other"}), (403, 40300)),
+    ]:
+        assert (response.status_code, response.json()["code"]) == expected
+        assert not response.json().get("data")
+        assert "referenceAnswer" not in response.text
+    assert not fake_llm.calls
+    assert db_session.scalars(select(PracticeAnswer)).all() == []
+    assert db_session.get(PracticeSession, paper["practiceId"]).status == "in_progress"
+
+
+def test_wrong_but_nonblank_objective_answers_are_graded_without_inference(
+    client, paper, fake_llm
+):
+    first, _, code, _ = paper["answers"]
+    first["answer"] = [1]
+    code["answer"] = ["wrong", "wrong"]
+    paper["answers"] = [first, code]
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert response.status_code == 200
+    assert response.json()["data"]["totalScore"] == 0
+    assert not fake_llm.calls
+    data = client.get(REPORT).json()["data"]
+    assert data["profile"]["overallAccuracy"] == 0
+    assert data["profile"]["subjectiveAverageScore"] == 0
+    assert data["masteryTrend"][0]["accuracy"] == 0
+    assert data["weakPoints"][0]["chapterId"] == "ch"

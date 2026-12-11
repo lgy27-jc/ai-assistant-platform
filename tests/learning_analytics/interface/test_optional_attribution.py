@@ -11,7 +11,15 @@ URL = "/api/v1/analytics/student/learner"
 
 
 def add_result(
-    db, key, *, status="auto", chapter=None, video=None, correct=False, feedback="复习定义"
+    db,
+    key,
+    *,
+    status="auto",
+    chapter=None,
+    video=None,
+    correct=False,
+    feedback="复习定义",
+    session_type="practice",
 ):
     db.add_all(
         [
@@ -19,7 +27,7 @@ def add_result(
                 practiceId=key,
                 studentId="learner",
                 chapterId=chapter,
-                sessionType="chapter_exam" if chapter else "practice",
+                sessionType=session_type,
                 status="submitted",
                 submittedAt=datetime(2026, 12, 10, 17),
             ),
@@ -80,7 +88,7 @@ def test_report_does_not_load_unneeded_model(client, db_session, case):
 @pytest.mark.parametrize("mode", ["unavailable", "timeout"])
 def test_known_sources_and_chapter_exam_survive_model_failure(client, db_session, fake_llm, mode):
     db_session.add(Video(videoId="v", chapterId="b", title="B"))
-    add_result(db_session, "exam", chapter="a")
+    add_result(db_session, "exam", chapter="a", session_type="chapter_exam")
     add_result(db_session, "practice", video="v")
     add_result(db_session, "unknown", correct=True)
     provider = Mock(return_value=fake_llm)
@@ -100,6 +108,34 @@ def test_known_sources_and_chapter_exam_survive_model_failure(client, db_session
     ]
     assert [p["chapterId"] for p in data["weakPoints"]] == ["a", "b"]
     assert all("建议回顾" in p["reason"] for p in data["weakPoints"])
+
+
+@pytest.mark.parametrize(
+    ("kind", "video", "chapter", "expected"),
+    [
+        ("practice", "known", "session", "source"),
+        ("chapter_exam", None, "session", "session"),
+        ("practice", None, "session", "session"),
+        ("practice", "missing", "session", "session"),
+        ("practice", "missing", None, None),
+        ("practice", None, None, None),
+    ],
+)
+def test_chapter_evidence_does_not_change_global_scores(
+    client, db_session, fake_llm, kind, video, chapter, expected
+):
+    db_session.add(Video(videoId="known", chapterId="source", title="题目来源"))
+    add_result(db_session, "right", correct=True)
+    add_result(db_session, "wrong", chapter=chapter, video=video, session_type=kind)
+    data = client.get(URL).json()["data"]
+    assert data["profile"]["overallAccuracy"] == 0.5
+    assert data["profile"]["subjectiveAverageScore"] == 0.5
+    if expected is None:
+        assert data["masteryTrend"] == data["weakPoints"] == []
+        assert not fake_llm.calls
+    else:
+        for field in ("masteryTrend", "weakPoints"):
+            assert [(row["chapterId"], row["accuracy"]) for row in data[field]] == [(expected, 0)]
 
 
 @pytest.mark.parametrize("submitted", [None, datetime(2026, 12, 9, 12)])

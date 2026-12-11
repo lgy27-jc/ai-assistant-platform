@@ -1,0 +1,73 @@
+"""从组卷到回顾与学情，只有模型输出使用离线样本。"""
+
+import pytest
+from sqlalchemy import select
+
+from shared.infrastructure.db.models import PracticeQuestion, PracticeSession, Video
+from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
+
+PRACTICE = "/api/v1/practice"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "second_chapter", "expected_chapter"),
+    [
+        ("chapter-exam", "ch1", "ch1"),
+        ("generate", "ch1", "ch1"),
+        ("generate", "ch2", None),
+    ],
+)
+def test_sourceless_questions_follow_only_a_known_chapter(
+    client, db_session, fake_llm, endpoint, second_chapter, expected_chapter
+):
+    for video, chapter in [("v1", "ch1"), ("v2", second_chapter)]:
+        db_session.add(Video(videoId=video, chapterId=chapter, courseId="course", title=video))
+    db_session.commit()
+    fake_llm.responder = _chapter_responder
+    payload = {
+        "studentId": "learner",
+        "videos": [{"videoId": video, "summary": "变量的定义"} for video in ("v1", "v2")],
+    }
+    if endpoint == "chapter-exam":
+        payload.update(chapterId="ch1", courseId="course")
+    else:
+        payload["courseDocument"] = "变量的定义与使用"
+    response = client.post(f"{PRACTICE}/{endpoint}", json=payload)
+    assert response.status_code == 200
+    paper = response.json()["data"]
+    pid = paper["practiceId"]
+    questions = paper["questions"]
+    if endpoint == "chapter-exam":
+        assert len(questions) == 26
+    assert db_session.get(PracticeSession, pid).chapterId == expected_chapter
+    sources = db_session.scalars(
+        select(PracticeQuestion.videoId).where(PracticeQuestion.practiceId == pid)
+    ).all()
+    assert sources == [None] * len(questions)
+
+    fake_llm.responder = None
+    fake_llm.set_responses(['{"score":100,"feedback":"达标"}'] * len(questions))
+    answers = [
+        {"questionId": q["id"], "answer": [0] if q["type"] == "indefinite" else "作答"}
+        for q in questions
+    ]
+    response = client.post(
+        f"{PRACTICE}/grade",
+        json={"studentId": "learner", "practiceId": pid, "answers": answers},
+    )
+    assert response.status_code == 200
+    grade = response.json()["data"]
+    detail = client.get(f"{PRACTICE}/{pid}", params={"studentId": "learner"}).json()["data"]
+    assert detail["status"] == "submitted"
+    for view in (grade, detail):
+        assert view["correctCount"] == view["questionCount"] == len(questions)
+        assert view["totalScore"] == view["fullScore"] == 100
+    assert {item["questionId"]: item["score"] for item in detail["items"]} == {
+        q["id"]: q["points"] for q in questions
+    }
+    data = client.get("/api/v1/analytics/student/learner").json()["data"]
+    assert data["profile"]["overallAccuracy"] == 1
+    assert data["profile"]["subjectiveAverageScore"] == 1
+    assert data["weakPoints"] == []
+    chapters = [row["chapterId"] for row in data["masteryTrend"]]
+    assert chapters == ([] if expected_chapter is None else [expected_chapter])
