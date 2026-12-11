@@ -1,18 +1,23 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.pytest_*/
-.import_linter_cache/
-.mypy_cache/
-.ruff_cache/
-.venv/
-venv/
-.env
-*.db
-*.sqlite3
-dist/
-node_modules/
-.coverage
-htmlcov/
-data/uploads/
-data/chunks/
+# __pycache__/
+# *.py[cod]
+# .pytest_cache/
+# .pytest_*/
+# .import_linter_cache/
+# .mypy_cache/
+# .ruff_cache/
+# .venv/
+# venv/
+# .env
+# *.db
+# *.sqlite3
+# dist/
+# node_modules/
+# .coverage
+# htmlcov/
+# data/uploads/
+# data/chunks/
+# *.db-shm
+# *.db-wal
+# *.tsbuildinfo
+# .vite/
+# .npm-cache/
