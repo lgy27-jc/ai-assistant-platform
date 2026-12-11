@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     retrieval_score_threshold: float = 0.5
     # 两个上下文阈值不同（架构明确要求），未显式传参时用全局值
     teaching_score_threshold: float = 0.5
+    # 绝对阈值之上再按最高分比例筛选；仅助教使用，换语料/embedding 需重测
+    teaching_relative_score_floor: float = 0.84
     faq_score_threshold: float = 0.5
 
     # ---- 业务规则（需求 9.1.3 / FR-040 / FR-024）----
@@ -61,6 +63,8 @@ class Settings(BaseSettings):
     chapter_exam_daily_limit: int = 1
     weak_point_threshold: float = 0.6
     weak_point_max: int = 3
+    # 并发提交锁 lease：超过该时长可回收 submit_started_at；不自动重试活跃请求
+    submit_lock_timeout_seconds: int = 600
 
     # ---- 固定 100 分制（组长统一策略，见 shared/common/util/scoring.py）----
     total_score: float = 100.0

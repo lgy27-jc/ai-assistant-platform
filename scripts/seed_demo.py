@@ -640,7 +640,8 @@ def _conversation_records() -> list[Any]:
             message="多态指同一接口在不同类型上有不同实现……",
             source="teaching",
             sources=[
-                {"chapterId": "ch_py_2", "title": "函数、异常与面向对象", "headingPath": "第3章 > 多态"}
+                {"chapterId": "ch_py_2", "chapterTitle": "函数、异常与面向对象",
+                 "headingPath": "第3章 > 多态", "score": 0.82}
             ],
             createTime=now - timedelta(days=1, minutes=9),
         ),

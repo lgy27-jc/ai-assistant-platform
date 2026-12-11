@@ -59,6 +59,12 @@ def test_code_gives_partial_credit_and_preserves_literal_whitespace(adapter):
     [
         ("len(arr)", "len（arr）", True),
         ("len(arr)", "len(arr);", True),
+        ("len(arr);", "len（arr）", True),
+        ("len(arr)；", "len(arr)", True),
+        ("len(arr);;", "len(arr)", False),
+        ("x = 1;", "x = 1", False),
+        ("x # comment;", "x # comment", False),
+        ("print('x');", "print('x')", False),
         ("len(arr)", "len(arr);;", False),
         ("x = 1", "x = 1;", False),
         ("x,", "x", False),
@@ -187,7 +193,7 @@ def test_scenario_failure_is_ungraded_but_blank_is_zero(adapter, fake_llm):
 
 
 @pytest.mark.parametrize("points", [0, -1, float("inf"), float("nan")])
-def test_missing_or_invalid_points_are_contract_errors(adapter, fake_llm, caplog, points):
+def test_missing_or_invalid_points_are_contract_errors(app, adapter, fake_llm, caplog, points):
     question = Question(
         id="p-05",
         type="essay",
@@ -198,5 +204,33 @@ def test_missing_or_invalid_points_are_contract_errors(adapter, fake_llm, caplog
     with pytest.raises(InternalError) as error:
         grade(adapter, question, "我的答案")
     assert error.value.http_status == 500
-    assert "practiceId=practice-1 questionId=p-05 field=points" in caplog.text
+    event = json.loads(caplog.records[-1].getMessage())
+    assert event["practiceId"] == "practice-1"
+    assert event["questionId"] == "p-05"
+    assert event["field"] == "points"
     assert not fake_llm.calls
+
+
+@pytest.mark.parametrize(
+    ("kind", "reference", "blanks"),
+    [("indefinite", [True], 0), ("code", [], 0), ("code", ["x"], 2), ("code", [" "], 1)],
+)
+def test_invalid_snapshot_precedes_blank_answer(adapter, kind, reference, blanks):
+    question = Question(
+        id="bad",
+        type=kind,
+        stem="题目",
+        points=10,
+        options=[Option(label="A", text="a"), Option(label="B", text="b")],
+        referenceAnswer=reference,
+        blanks=blanks,
+    )
+    with pytest.raises(InternalError):
+        grade(adapter, question, None)
+
+
+def test_blank_code_is_zero(adapter):
+    question = Question(
+        id="blank", type="code", stem="填空", points=10, referenceAnswer=["x"], blanks=1
+    )
+    assert grade(adapter, question, []).score == 0

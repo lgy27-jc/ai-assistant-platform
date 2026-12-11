@@ -1,7 +1,6 @@
 """Grading adapter loaded by the shared composition root."""
 
 import json
-import logging
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -20,8 +19,9 @@ from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm.json_chat import chat_json
 from shared.infrastructure.llm.port import LLMPort
+from shared.infrastructure.observability import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class SubjectiveGrade(BaseModel):
@@ -41,10 +41,10 @@ class GradingAdapter:
             raise BadRequestError(str(exc)) from exc
         except InvalidSnapshotError as exc:
             logger.error(
-                "题目快照无效：practiceId=%s questionId=%s field=%s",
-                practiceId,
-                question.id,
-                exc.field,
+                "题目快照无效",
+                practiceId=practiceId,
+                questionId=question.id,
+                field=exc.field,
             )
             raise InternalError("试卷数据异常，请联系工作人员") from exc
 
@@ -113,10 +113,10 @@ class GradingAdapter:
             )
         except Exception as exc:
             logger.warning(
-                "主观题模型调用失败：practiceId=%s questionId=%s exception=%s",
-                practice_id,
-                question.id,
-                type(exc).__name__,
+                "主观题模型调用失败",
+                practiceId=practice_id,
+                questionId=question.id,
+                exception=type(exc).__name__,
             )
             grade = None
 

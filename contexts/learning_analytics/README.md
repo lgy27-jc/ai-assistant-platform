@@ -1,10 +1,22 @@
 # 学情分析
 
-`GET /api/v1/analytics/student/{studentId}` 通过公共路由加载器挂载，使用统一响应结构，`data` 包含 `profile`、`masteryTrend` 和 `weakPoints`。
+`GET /api/v1/analytics/student/{studentId}` 返回 `profile`、`masteryTrend` 和 `weakPoints`，沿用 v1.4 字段。
 
-- `domain` 汇总有效成绩，并定义 `AnalyticsRepositoryPort`。练习草稿、待复核和失败成绩不进入正确率及均分，已判的 0 分照常计入。章节优先取题目来源，趋势按北京时间交卷日聚合。
-- `application` 的 `AnalyticsService` 只依赖仓储端口与可注入 explainer，组装冻结的看板数据。
-- `infrastructure` 实现只读仓储与 LLM 归因适配器；模型不可用时使用模板建议。
-- `interface` 只做参数校验、装配 repository/explainer 并调用 service。
+**访问限制**　当前仅供隔离环境的模拟数据演示。路径中的 studentId 是查询条件，接口尚未校验调用者身份或授权范围。开放真实数据或公网访问前，必须接入统一身份并校验本人或授权教师范围。跨学生数据隔离测试不能替代权限测试。
 
-验证命令：`python -m pytest tests/learning_analytics`。测试使用内存 SQLite 和假模型。
+## 分层和降级
+
+- interface 负责路由和依赖装配。application 的 AnalyticsService 通过 AnalyticsRepositoryPort 读取数据，选择最近活跃时间，再调用统计函数和报告构造函数。
+- domain 计算统计量并排序。infrastructure 提供只读 SQL 查询和可替换的归因回调。
+- 无薄弱章节或缺少有效反馈时不初始化模型。需要解释时才获取共享模型，一次请求至多尝试初始化一次。模型未配置、调用异常或无有效输出时返回 HTTP 200，保留统计并用模板建议。初始化阶段只处理 LLMUnavailableError。数据库错误不转为空画像。生产环境不切换假模型。
+
+## 展示口径
+
+- 只统计已提交会话中属于该学生、状态 auto、分数非空的作答。已判 0 分计入，manual、failed 和草稿排除。无有效样本时比率为 null。
+- overallAccuracy 是有效题目中答对或达标的比例。subjectiveAverageScore 是有效论述和场景题逐题得分率的算术平均。两个字段均按 0～1 返回，页面显示百分比。
+- 趋势按北京时间交卷日和章节汇总。优先采用题目关联的章节，缺失时回退到明确的会话章节。无归属题只计入总体。来源若由上游轮转填入，不能据此验收真实跨章趋势。薄弱章默认低于 60%，最多三章，准确率相同时优先样本多的章节。
+- 真实来源只提供 ID、归属、时长等基础信息。观看记录只存在于演示数据中。为兼容现有契约保留计数字段，接入真实数据时看板应隐藏不可验证的完成情况，不能将缺失记录解释为观看进度 0%。
+
+## 验证
+
+运行 `python -B -m pytest tests/learning_analytics -p no:cacheprovider -ra`。集成用例依赖已合入的练习编排和真实批改适配器，使用固定题目、内存 SQLite 和模拟模型。K01 仅将损坏快照被保存为 manual 的已知行为标为严格预期失败，修复后去掉标记。

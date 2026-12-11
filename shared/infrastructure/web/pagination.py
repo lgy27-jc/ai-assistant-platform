@@ -74,8 +74,9 @@ def paginate_query(
 ) -> tuple[list[Any], int]:
     """对 SQLAlchemy select 分页，返回 `(rows, total)`。
 
-    `statement` 必须是 `select(Model)` 或 `select(col, ...)`；内部用子查询计数，
-    适用于带 join/过滤的列表查询。
+    仅支持 `select(Model)` 单实体查询；内部用 `session.scalars`，因此
+    `select(col1, col2, ...)` 只会返回第一列。聚合/多列分页请在调用方手写
+    `offset/limit`，不要依赖本函数。
     """
     total = int(session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
     rows = session.scalars(
