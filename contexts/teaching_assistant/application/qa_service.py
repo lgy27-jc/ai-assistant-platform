@@ -69,13 +69,13 @@ _FOLLOW_UP_MAX_CHARS = 8
 # 「没有比较速度的资料」但同时又用上了资料，措辞匹配会把这种情况的依据误清空。
 NO_CONTENT_MARKER = "NO_CONTENT"
 
-# 同一问题内的相对下限：低于最高分 84% 的命中视为「顺带被检索出来的噪音」。
-# 为什么需要它：BGE-M3 对中文短文本的相似度底噪偏高，只靠绝对阈值 0.5，
-# 「依据 5 处」里会混进 3~4 处不相干章节，溯源反而不可信。
-# 0.84 来自实测（15 个切片、10 个问题）：无关章节最高 0.832（问「变量要声明类型吗」
-# 命中 OOP 章节），真正相关的邻节最低 0.853（问「列表和元组区别」命中列表节），
-# 取这段分界的中点。换语料或换 embedding 模型必须重新校准。
-RELATIVE_SCORE_FLOOR = 0.84
+# 相对下限的**数值**已移到 `Settings.teaching_relative_score_floor`，由装配层注入
+# （换语料/换模型时改配置即可，不必改代码）。下面保留「为什么需要它」以及当年
+# 定 0.84 的依据，因为重新校准时唯一有用的就是这段实测口径：
+# BGE-M3 对中文短文本的相似度底噪偏高，只靠绝对阈值 0.5，「依据 5 处」里会混进
+# 3~4 处不相干章节，溯源反而不可信。0.84 来自实测（15 个切片、10 个问题）：
+# 无关章节最高 0.832（问「变量要声明类型吗」命中 OOP 章节），真正相关的邻节
+# 最低 0.853（问「列表和元组区别」命中列表节），取这段分界的中点。
 
 
 def _build_contexts(hits: list[RetrievedChunk]) -> str:
@@ -86,7 +86,9 @@ def _build_contexts(hits: list[RetrievedChunk]) -> str:
     return "\n\n".join(blocks)
 
 
-def _drop_low_confidence(hits: list[RetrievedChunk]) -> list[RetrievedChunk]:
+def _drop_low_confidence(
+    hits: list[RetrievedChunk], floor_ratio: float
+) -> list[RetrievedChunk]:
     """去掉与最佳命中差距过大的结果（绝对阈值之上再做一次相对筛选）。"""
     if not hits:
         return hits
@@ -94,7 +96,7 @@ def _drop_low_confidence(hits: list[RetrievedChunk]) -> list[RetrievedChunk]:
     if best <= 0:
         # 假向量/负相似度场景下相对比例没有意义，原样返回
         return hits
-    floor = best * RELATIVE_SCORE_FLOOR
+    floor = best * floor_ratio
     return [hit for hit in hits if hit.score >= floor]
 
 
@@ -167,12 +169,17 @@ class TeachingQaService:
         retriever: ChunkRetrieverPort,
         repository: ConversationRepositoryPort,
         llm: LLMPort,
+        relative_score_floor: float,
         top_k: int = 5,
         score_threshold: float = 0.5,
     ) -> None:
         self._retriever = retriever
         self._repository = repository
         self._llm = llm
+        # 故意不给默认值：`Settings.teaching_relative_score_floor` 已经有默认 0.84，
+        # 这里再来一个就成了两个默认值——别人改配置却没传参时，行为与配置不一致，
+        # 而且这种错极难发现。宁可测试构造多写一个参数。
+        self._relative_score_floor = relative_score_floor
         self._top_k = top_k
         self._score_threshold = score_threshold
 
@@ -192,6 +199,15 @@ class TeachingQaService:
 
         requested = (conversation_id or "").strip()
         conversation = requested or new_id("conv")
+        if requested:
+            # 契约 §2：`conversationId` 由前端生成，只作分组键，归属必须单独校验。
+            # 已存在但属于别人 → 404/40400，且**不检索、不调模型、不写消息**。
+            # 不校验的后果不是「答错」，是 A 的消息被写进 B 的会话：
+            # 之后按会话查询、教师端查看、导出都会串数据。
+            # 报 404 而不是 403，是为了不泄露「这个会话 ID 存在」。
+            owner = self._repository.owner_of(requested)
+            if owner is not None and owner != student_id:
+                raise NotFoundError("会话不存在或无权访问")
         # 新会话不需要查历史（查了也一定是空），少一次数据库往返
         history = self._load_history(requested, student_id)
         prev_question = next(
@@ -209,7 +225,7 @@ class TeachingQaService:
             hits = self._retriever.search(
                 text, top_k=self._top_k, score_threshold=self._score_threshold
             )
-        hits = _drop_low_confidence(hits)
+        hits = _drop_low_confidence(hits, self._relative_score_floor)
 
         sources: list[SourceRef] = []
         if hits:

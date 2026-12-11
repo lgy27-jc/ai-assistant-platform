@@ -36,13 +36,17 @@ class StubRepository:
         messages: tuple[list, int] | None = None,
         deleted: int = 0,
         recent: list | None = None,
+        owners: dict[str, str] | None = None,
     ) -> None:
         self.appended: list = []
         self._page = page or ConversationPage()
         self._messages = messages or ([], 0)
         self._deleted = deleted
         self._recent = recent or []
+        # conversationId → 归属学员；不在表里的表示「这个会话从未被写入过」
+        self._owners = owners or {}
         self.recent_calls: list[tuple[str, str, int]] = []
+        self.owner_calls: list[str] = []
 
     def append(self, messages):
         self.appended.extend(messages)
@@ -60,6 +64,10 @@ class StubRepository:
     def delete_conversation(self, conversation_id, student_id):
         return self._deleted
 
+    def owner_of(self, conversation_id):
+        self.owner_calls.append(conversation_id)
+        return self._owners.get(conversation_id)
+
 
 def _hit(score: float = 0.82) -> RetrievedChunk:
     return RetrievedChunk(
@@ -73,11 +81,18 @@ def _hit(score: float = 0.82) -> RetrievedChunk:
     )
 
 
-def _service(retriever: StubRetriever, repository: StubRepository, llm) -> TeachingQaService:
+def _service(
+    retriever: StubRetriever,
+    repository: StubRepository,
+    llm,
+    *,
+    relative_score_floor: float = 0.84,
+) -> TeachingQaService:
     return TeachingQaService(
         retriever=retriever,
         repository=repository,
         llm=llm,
+        relative_score_floor=relative_score_floor,
         top_k=3,
         score_threshold=0.5,
     )
@@ -146,6 +161,69 @@ def test_keeps_given_conversation_id():
         student_id="stu_1", question="什么是多态？", conversation_id="conv_2"
     )
     assert result.conversation_id == "conv_2"
+
+
+def test_foreign_conversation_id_is_rejected_without_writing():
+    """A 传 B 的 conversationId：404，且不检索、不调模型、不写消息（契约 §2）。"""
+    prompts: list[str] = []
+
+    def responder(prompt: str, **kwargs: str) -> str:
+        prompts.append(prompt)
+        return "答案"
+
+    repository = StubRepository(owners={"conv_b": "stu_2"})
+    retriever = StubRetriever([_hit()])
+    service = _service(retriever, repository, FakeLLMAdapter(responder=responder))
+
+    with pytest.raises(NotFoundError):
+        service.ask(student_id="stu_1", question="什么是多态？", conversation_id="conv_b")
+
+    assert repository.appended == []
+    assert retriever.calls == []
+    assert prompts == []
+
+
+def test_own_conversation_id_appends_to_existing():
+    repository = StubRepository(owners={"conv_a": "stu_1"})
+
+    result = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="什么是多态？", conversation_id="conv_a"
+    )
+
+    assert result.conversation_id == "conv_a"
+    assert len(repository.appended) == 2
+    assert repository.owner_calls == ["conv_a"]
+
+
+def test_unknown_conversation_id_is_treated_as_new_session():
+    """不存在 → 按新会话处理，但仍沿用它当分组键，否则前端拿不到自己的历史。"""
+    repository = StubRepository(owners={})
+
+    result = _service(StubRetriever([]), repository, FakeLLMAdapter()).ask(
+        student_id="stu_1", question="什么是多态？", conversation_id="conv_brand_new"
+    )
+
+    assert result.conversation_id == "conv_brand_new"
+    assert repository.owner_calls == ["conv_brand_new"]
+    assert len(repository.appended) == 2
+
+
+def test_relative_floor_is_read_from_injected_config():
+    """0.84 已移到 Settings；同一组命中用不同比例，证明这个参数真被用上而非仅存着。"""
+    hits = [_hit(0.90), _hit(0.70)]
+
+    def ask_with(floor: float):
+        return _service(
+            StubRetriever(hits),
+            StubRepository(),
+            FakeLLMAdapter(["答案"]),
+            relative_score_floor=floor,
+        ).ask(student_id="stu_1", question="什么是多态？")
+
+    # 0.90 × 0.84 = 0.756 > 0.70，第二条被判为噪音
+    assert len(ask_with(0.84).sources) == 1
+    # 0.90 × 0.50 = 0.45 < 0.70，两条都留
+    assert len(ask_with(0.50).sources) == 2
 
 
 def test_llm_failure_raises_503_and_saves_nothing():

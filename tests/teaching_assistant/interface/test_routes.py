@@ -130,6 +130,34 @@ def test_history_is_isolated_by_student(client, use_retriever, fake_llm):
     assert listed["items"] == []
 
 
+def test_foreign_conversation_id_returns_404(client, use_retriever, fake_llm):
+    """A 的 conversationId 被 B 拿去提问：404/40400，且 A 的会话不受影响（契约 §2）。"""
+    use_retriever([])
+    conversation_id = client.post(
+        "/api/v1/teaching/ask",
+        json={"studentId": "stu_1", "question": "什么是多态？"},
+    ).json()["data"]["conversationId"]
+
+    stolen = client.post(
+        "/api/v1/teaching/ask",
+        json={
+            "studentId": "stu_2",
+            "question": "偷看别人的会话",
+            "conversationId": conversation_id,
+        },
+    )
+
+    assert stolen.status_code == 404
+    assert stolen.json()["code"] == 40400
+
+    detail = client.get(
+        f"/api/v1/teaching/conversations/{conversation_id}",
+        params={"studentId": "stu_1"},
+    ).json()["data"]
+    assert detail["total"] == 2
+    assert [item["message"] for item in detail["items"]][0] == "什么是多态？"
+
+
 def test_delete_conversation_then_404(client, use_retriever, fake_llm):
     use_retriever([])
     conversation_id = client.post(

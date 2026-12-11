@@ -38,6 +38,7 @@ def service_dep(
         retriever=retriever,
         repository=repository,
         llm=llm,
+        relative_score_floor=settings.teaching_relative_score_floor,
         top_k=settings.retrieval_top_k,
         score_threshold=settings.teaching_score_threshold,
     )
