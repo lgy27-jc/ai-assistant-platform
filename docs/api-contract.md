@@ -1,4 +1,4 @@
-# API 契约（冻结版 v1.4）
+# API 契约（冻结版 v1.5）
 
 > 依据：需求规格 §15.1 与 §8.3/§8.7。所有字段 camelCase；时间带时区 ISO 8601（`+08:00`）。
 > 错误码见 `docs/error-codes.md`；前端联调见 `docs/integration.md`。
@@ -21,8 +21,12 @@
 
 - 练习发起 / 章节考试：body 里的 `studentId`；
 - 视频列表 / 历史：query 里的 `studentId`；
-- 回顾详情：query 里的 `studentId`（校验归属）；
+- 提交判分：body 里的 `studentId`（v1.5 必填，校验归属）；
+- 回顾详情：query 里的 `studentId`（v1.5 必填，校验归属）；
 - 助教提问 / 会话：body 或 query 的 `studentId`。
+
+> v1.5 起，提交/详情缺失或空白 `studentId` 返回 400/40000，与登录身份不一致返回
+> 403/40300。客户端自报 ID 只做归属一致性校验；接入真实身份前仅用于模拟数据演示。
 
 ### 0.3 分页
 
@@ -176,7 +180,8 @@
 
 ### 4.1 可选视频 GET /api/v1/practice/available-videos?studentId=stu_1&courseId=c_python
 
-只返回该生**已学完**的视频。
+返回该课程下的视频元数据。甲方不提供观看进度/是否看完，v1.5 起**默认视为已看完**，
+不再用 `student_video_progress` 过滤。
 
 ```json
 {
@@ -187,11 +192,15 @@
       "title": "变量与数据类型",
       "durationSeconds": 1200,
       "contentMd": "# …（该视频的课件片段）",
-      "summary": "Python 变量无需声明类型……"
+      "summary": "Python 变量无需声明类型……",
+      "contentMissing": false
     }
   ]
 }
 ```
+
+- `contentMissing=true` 仅表示**后端没有 `video.contentMd` 缓存**，不表示前端没有 doc；
+- 前端可用 DevTools 的 doc/summary 继续出题；后端不校验观看进度/是否看完。
 
 ### 4.2 发起练习 POST /api/v1/practice/generate
 
@@ -222,11 +231,15 @@
       "videoId": "v_py_1"
     }
   ],
-  "warnings": ["视频 v_py_2 内容缺失，已跳过"]
+  "warnings": ["视频 v_py_2 无 contentMd 缓存，已使用 courseDocument 兜底"]
 }
 ```
 
 - **不返回 `referenceAnswer` / `explanation`**（防止前端提前看到答案）；
+- 出题内容优先级：服务端 `video.contentMd`（若有）→ `courseDocument`；
+  两者都缺失 → 404/40410（内容缺失），不调用 LLM；
+- v1.5 起**单次合并出题，不要求逐视频并行**；`videoId` 仅作来源标记，可为空；
+  单视频内容缺失或模型失败写入 `warnings`，不阻塞整套；
 - 配额超限 → 429 / 42900，不调用 LLM；
 - 时长 45–120 分钟由前端校验（需求 8.3.3），后端不重复校验。
 
@@ -235,11 +248,13 @@
 ```json
 {
   "practiceId": "pr_3f9a1c2b7d4e",
+  "studentId": "stu_1",
   "answers": [
     {"questionId": "pr_3f9a1c2b7d4e-01", "answer": [0, 2]},
     {"questionId": "pr_3f9a1c2b7d4e-02", "answer": "我的作答"},
     {"questionId": "pr_3f9a1c2b7d4e-03", "answer": ["len(arr)"]}
-  ]
+  ],
+  "confirmBlank": false
 }
 ```
 
@@ -268,7 +283,11 @@
 }
 ```
 
+- `studentId` 必填，缺失/空白 → 400/40000；与登录身份不一致 → 403/40300；
+- `answers` 字段必须提供；普通作答至少 1 条；整卷空答仅在 `confirmBlank=true`
+  时允许，否则 → 400/40000；
 - 重复提交 → 409 / 40910；
+- 内部状态 `submitting` 用于并发提交锁，不对外暴露；
 - 批改失败：`needsManualReview: true`、`score: null`，不阻塞其他题；
 - `reference` 是给前端直接展示的参考答案文本；`referenceAnswer` 是结构化答案（选项高亮/逐空对照）。
 
@@ -287,7 +306,12 @@
 }
 ```
 
-响应与 4.2 相同（固定 20/5/1/1，无代码块时少一道 code）。摘要全空 → 40000「该章节暂无可考内容」。
+响应与 4.2 相同：**单章节**，摘要一次融合，不按视频拆分/并行。
+
+- 有合格代码块：20 选择 + 5 论述 + 1 代码 + 1 场景 = 27 题；
+- 无代码块：20 + 5 + 0 + 1 = 26 题，按实际题型重新分配到 100；
+- 补题后仍不足 → 503/50001，不保存残卷、不扣成功配额；
+- 摘要全空 → 400/40000「该章节暂无可考内容」。
 
 ### 4.5 历史记录 GET /api/v1/practice/history?studentId=stu_1&sessionType=practice
 
@@ -354,7 +378,12 @@
 }
 ```
 
-仅本人记录；practiceId 不存在返回 40400。
+仅本人记录；`studentId` 必填（缺失/空白 400/40000，错人 403/40300）；
+practiceId 不存在返回 40400。
+
+- 未交卷（`in_progress` / 内部 `submitting`）不返回题目、参考答案、解析或评分，
+  统一返回 400/40000「尚未交卷，暂不可回顾」；
+- 内部 `submitting` 对外映射为 `in_progress`，不暴露状态名。
 
 ---
 
@@ -385,3 +414,4 @@
 | v1.2 | 对齐需求：generate/grade 为正式路径（无别名）；studentId 回到 body/query；历史返回 `sessions`；补 `reference` |
 | v1.3 | 尝试把分值策略归还批改领域（已废弃） |
 | v1.4 | 固定 100 分制回到 shared；出题响应恢复 points；章节考试 2/8/10/10 |
+| v1.5 | studentId 必填；空答需 confirmBlank；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503 |

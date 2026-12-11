@@ -3,7 +3,7 @@
 出题 / 批改生产者实现这里的端口；练习编排者与生产者只依赖本文件。
 字段名与 API 契约保持一致（camelCase），避免前后端二次映射。
 
-**这是跨人契约**：志豪定义与使用、仕麒实现 `GradingPort`。
+**这是跨人契约**：组长维护，志豪使用 `QuestionGenerationPort`，仕麒实现 `GradingPort`。
 改字段/签名必须组长同意并同步双方；详细语义见 `docs/port-contract.md`。
 
 边界（很重要）：
@@ -12,8 +12,9 @@
    `allocate_points_for_types` 把分值写到 `Question.points`，批改按该分值给 `maxScore`。
 2. 题目 ID：生产者在单次返回内唯一即可，练习侧落库前会重编号为
    `{practiceId}-{序号}`，作答 / 回顾统一使用重编号后的 ID。
-3. 失败语义：练习按视频逐个调用 `generate_by_video`，单视频失败由练习侧跳过并记
-   warnings，不阻塞其他视频。
+3. 出题语义：练习**单次合并调用** `generate_by_video`，不要求逐视频并行；
+   服务端有 `video.contentMd` 缓存则优先，否则用前端 `courseDocument` 兜底。
+   章节考试只支持单章节，摘要一次融合。
 """
 
 from enum import Enum
@@ -56,6 +57,7 @@ class Question(BaseModel):
     explanation: str = ""
     # 由练习编排者用 shared 的 100 分制分配器赋值；出题侧填 0 即可
     points: float = 0.0
+    # 来源追踪，可为空；v1.5 不要求按视频并行
     videoId: str | None = None
 
 
@@ -97,7 +99,7 @@ class GradeResult(BaseModel):
 
 
 class QuestionGenerationPort(Protocol):
-    """出题生产者实现：题量规划、按视频出题、章节考试出题。"""
+    """出题生产者实现：题量规划、单次合并出题、单章节考试。"""
 
     def plan_counts(
         self,
@@ -116,10 +118,10 @@ class QuestionGenerationPort(Protocol):
         courseDocument: str,
         videos: list[VideoRef],
     ) -> list[Question]:
-        """按一份内容出题。
+        """按一份内容出题（单次合并调用，不要求逐视频并行）。
 
-        约定：练习侧**每个视频调用一次**（并行），`videos` 只传当前视频；
-        返回题目的 `videoId` 必须指向该视频，便于学情按章节聚合。
+        内容优先级：服务端 `video.contentMd` 缓存优先，缺失时使用
+        `courseDocument`；`videos` 只作为来源元数据，题目 `videoId` 可为空。
         """
         ...
 
@@ -132,7 +134,10 @@ class QuestionGenerationPort(Protocol):
         courseTitle: str,
         videos: list[VideoSummary],
     ) -> list[Question]:
-        """章节考试：融合各视频摘要，固定 20/5/1/1（无代码块时静默跳过 code）。"""
+        """章节考试：只支持单章节，融合各视频摘要，固定 20/5/1/1（无代码块时 20/5/0/1）。
+
+        补题后仍不足应抛 LLMUnavailableError（503），不返回残卷。
+        """
         ...
 
 
