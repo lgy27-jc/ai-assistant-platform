@@ -1,17 +1,17 @@
 # 端口契约（冻结版 v1.4）
 
-> 所有者：组长。定义方：`contexts/self_practice/domain/ports.py`。
+> 所有者：组长。定义方：`contracts/practice.py`。
 > 使用方：`self_practice`（编排者）、`exam_paper_generation`（出题）、`exam_grading`（批改）。
-> 变更流程：提 issue → 组长确认 → 同步志豪/仕麒 → 改 `ports.py` + 本文件 + 契约测试。
+> 变更流程：提 issue → 组长确认 → 同步志豪/仕麒 → 改 `contracts/practice.py` + 本文件 + 契约测试。
 
 ## 1. 谁定义、谁实现
 
 | 端口 | 定义 | 实现 | 调用方 |
 |---|---|---|---|
-| `QuestionGenerationPort` | self_practice.domain.ports | `exam_paper_generation.infrastructure.adapter.QuestionGenerationAdapter` | self_practice.application |
-| `GradingPort` | self_practice.domain.ports | `exam_grading.infrastructure.adapter.GradingAdapter` | self_practice.application |
+| `QuestionGenerationPort` | contracts.practice | `exam_paper_generation.infrastructure.adapter.QuestionGenerationAdapter` | self_practice.application |
+| `GradingPort` | contracts.practice | `exam_grading.infrastructure.adapter.GradingAdapter` | self_practice.application |
 
-生产者**只允许** import `shared` 与 `contexts.self_practice.domain.ports`，
+生产者**只允许** import `shared` 与 `contracts.practice`，
 不得 import 其他上下文（`lint-imports` 的 `bounded-contexts-are-independent` 契约会拦）。
 
 ## 2. 适配器构造签名（组合根依赖）

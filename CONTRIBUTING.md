@@ -40,7 +40,7 @@ docs(contract): 补充分页约定
 
 ## Review 检查单（reviewer）
 
-1. 依赖方向是否合规（`lint-imports` 是否仍 6 kept）；
+1. 依赖方向是否合规（`lint-imports` 是否仍 7 kept）；
 2. 是否手写响应字典、是否把异常文本暴露给前端；
 3. 是否在路由里写业务逻辑 / 直接 commit；
 4. LLM 输出是否有 JSON 校验 + 降级；
@@ -51,7 +51,7 @@ docs(contract): 补充分页约定
 
 - `shared/`、`api/`、`composition/`、`shared/infrastructure/db/models/` 由组长维护；
 - 发现能力缺口：提 issue（场景 + 期望签名 + 影响领域），不要直接改；
-- 契约（`docs/api-contract.md`、`docs/port-contract.md`、`contexts/self_practice/domain/ports.py`）
+- 契约（`docs/api-contract.md`、`docs/port-contract.md`、`contracts/practice.py`）
   变更需组长同意，并在 PR 描述里 @ 依赖方（尤其 `GradingPort` 的志豪/仕麒）。
 
 ## 完成定义（DoD）

@@ -10,8 +10,8 @@ from fastapi import Depends
 
 from composition.dependencies import grading_adapter_dep, question_adapter_dep
 from contexts.self_practice.application.service import PracticeService
-from contexts.self_practice.domain.ports import GradingPort, QuestionGenerationPort
 from contexts.self_practice.infrastructure.repository import PracticeRepository
+from contracts.practice import GradingPort, QuestionGenerationPort
 from shared.infrastructure.dependencies import AppSettings, DbSession
 
 

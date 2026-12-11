@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
-from contexts.self_practice.domain.ports import Question
+from contracts.practice import Question
 
 
 @dataclass(frozen=True)

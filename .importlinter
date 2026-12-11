@@ -2,6 +2,7 @@
 root_packages =
     api
     composition
+    contracts
     contexts
     shared
 
@@ -13,7 +14,19 @@ source_modules =
 forbidden_modules =
     api
     composition
+    contracts
     contexts
+
+[importlinter:contract:contracts-are-leaf]
+name = contracts-must-not-depend-on-runtime-layers
+type = forbidden
+source_modules =
+    contracts
+forbidden_modules =
+    api
+    composition
+    contexts
+    shared
 
 [importlinter:contract:contexts-independent]
 name = bounded-contexts-are-independent
@@ -26,10 +39,6 @@ modules =
     contexts.admin_console
     contexts.exam_paper_generation
     contexts.exam_grading
-ignore_imports =
-    contexts.exam_paper_generation.** -> contexts.self_practice.domain.ports
-    contexts.exam_grading.** -> contexts.self_practice.domain.ports
-unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:contexts-do-not-import-api]
 name = contexts-must-not-import-api

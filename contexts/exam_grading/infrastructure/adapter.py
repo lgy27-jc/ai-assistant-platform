@@ -15,7 +15,7 @@ from contexts.exam_grading.domain.scoring import (
     subjective_reference_text,
     validate_points,
 )
-from contexts.self_practice.domain.ports import GradeResult, Question, QuestionType
+from contracts.practice import GradeResult, Question, QuestionType
 from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm.json_chat import chat_json

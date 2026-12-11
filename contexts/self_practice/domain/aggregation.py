@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from contexts.self_practice.domain.ports import GradeResult
+from contracts.practice import GradeResult
 
 
 def summarize_grades(results: Sequence[GradeResult]) -> tuple[float, float, int]:

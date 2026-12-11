@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contexts.self_practice.domain.ports import Option, Question, QuestionType
+from contracts.practice import Option, Question, QuestionType
 from shared.infrastructure.db.models.business import PracticeQuestion
 
 

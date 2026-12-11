@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contexts.self_practice.domain.ports import QuestionType
+from contracts.practice import QuestionType
 from shared.common.exception import BadRequestError
 
 

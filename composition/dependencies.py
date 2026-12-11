@@ -11,7 +11,7 @@ self_practice/interface/dependencies.py 直接使用：
 from fastapi import Depends
 
 from composition.producers import build_grading_adapter, build_question_adapter
-from contexts.self_practice.domain.ports import GradingPort, QuestionGenerationPort
+from contracts.practice import GradingPort, QuestionGenerationPort
 from shared.common.exception import LLMUnavailableError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.dependencies import llm_dep, settings_dep

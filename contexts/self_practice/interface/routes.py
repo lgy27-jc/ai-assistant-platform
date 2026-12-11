@@ -15,7 +15,6 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query
 
 from contexts.self_practice.application.service import PracticeService
-from contexts.self_practice.domain.ports import VideoRef, VideoSummary
 from contexts.self_practice.interface.dependencies import (
     get_grading_service,
     get_practice_service,
@@ -25,6 +24,7 @@ from contexts.self_practice.interface.schemas import (
     GeneratePracticeRequest,
     GradeRequest,
 )
+from contracts.practice import VideoRef, VideoSummary
 from shared.infrastructure.web import ok
 
 router = APIRouter()

@@ -7,7 +7,7 @@ import json
 import pytest
 
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter
-from contexts.self_practice.domain.ports import QuestionType, VideoRef, VideoSummary
+from contracts.practice import QuestionType, VideoRef, VideoSummary
 from shared.common.exception import (
     BadRequestError,
     ContentMissingError,

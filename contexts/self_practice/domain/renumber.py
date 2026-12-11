@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from contexts.self_practice.domain.ports import Question
+from contracts.practice import Question
 
 
 def renumber_questions(questions: Sequence[Question], practice_id: str) -> Sequence[Question]:

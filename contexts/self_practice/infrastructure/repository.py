@@ -12,7 +12,6 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from contexts.self_practice.domain.ports import Question
 from contexts.self_practice.domain.repository import (
     AnswerDraft,
     AnswerState,
@@ -24,6 +23,7 @@ from contexts.self_practice.domain.repository import (
     VideoView,
 )
 from contexts.self_practice.infrastructure.mappers import question_content, row_to_question
+from contracts.practice import Question
 from shared.common.exception import NotFoundError
 from shared.common.util.date_util import china_today_start_utc
 from shared.common.util.id_util import new_id

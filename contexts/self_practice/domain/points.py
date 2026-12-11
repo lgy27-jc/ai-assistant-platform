@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from contexts.self_practice.domain.ports import Question
+from contracts.practice import Question
 from shared.common.util.scoring import allocate_points_for_types
 
 

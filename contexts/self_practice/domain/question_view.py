@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 from contexts.self_practice.domain.answers import empty_answer
-from contexts.self_practice.domain.ports import GradeResult, Question, QuestionType
 from contexts.self_practice.domain.repository import AnswerState
+from contracts.practice import GradeResult, Question, QuestionType
 
 
 def question_to_api(question: Question) -> dict[str, Any]:

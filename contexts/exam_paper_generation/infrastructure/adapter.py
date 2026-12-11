@@ -1,4 +1,4 @@
-"""出题生产者：实现 ``self_practice.domain.ports.QuestionGenerationPort``。
+"""出题生产者：实现 ``contracts.practice.QuestionGenerationPort``。
 
 设计要点：
 - 题量、代码块检测、代码挖空全部用确定性代码完成；
@@ -37,7 +37,7 @@ from contexts.exam_paper_generation.infrastructure.schemas import (
     LLMScenarioResponse,
     LLMTextResponse,
 )
-from contexts.self_practice.domain.ports import (
+from contracts.practice import (
     Option,
     Question,
     QuestionCounts,

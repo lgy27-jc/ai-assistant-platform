@@ -22,14 +22,6 @@ from contexts.self_practice.domain.grades import (
     normalize_grade_result,
 )
 from contexts.self_practice.domain.points import assign_points, total_points
-from contexts.self_practice.domain.ports import (
-    GradeResult,
-    GradingPort,
-    Question,
-    QuestionGenerationPort,
-    VideoRef,
-    VideoSummary,
-)
 from contexts.self_practice.domain.question_view import (
     build_detail_item,
     build_grade_item,
@@ -44,6 +36,14 @@ from contexts.self_practice.domain.repository import (
     SessionDraft,
     SessionTotals,
     VideoView,
+)
+from contracts.practice import (
+    GradeResult,
+    GradingPort,
+    Question,
+    QuestionGenerationPort,
+    VideoRef,
+    VideoSummary,
 )
 from shared.common.exception import (
     BadRequestError,

@@ -11,14 +11,14 @@ from contexts.self_practice.domain.answers import (
     normalize_answer,
 )
 from contexts.self_practice.domain.points import assign_points, total_points
-from contexts.self_practice.domain.ports import (
+from contexts.self_practice.domain.question_view import reference_text
+from contexts.self_practice.domain.quota import ensure_daily_quota
+from contracts.practice import (
     GradeResult,
     Option,
     Question,
     QuestionType,
 )
-from contexts.self_practice.domain.question_view import reference_text
-from contexts.self_practice.domain.quota import ensure_daily_quota
 from shared.common.exception import BadRequestError, QuotaExceededError
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from contexts.self_practice.domain.ports import GradeResult, Question
+from contracts.practice import GradeResult, Question
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 # exam_paper_generation · 出题生产者
 
-实现 `contexts.self_practice.domain.ports.QuestionGenerationPort`，只有
+实现 `contracts.practice.QuestionGenerationPort`，只有
 `domain + infrastructure` 两层、不暴露 REST API。
 
 ## 结构
@@ -17,7 +17,7 @@ contexts/exam_paper_generation/
     └── schemas.py         # LLM JSON 输出 schema
 ```
 
-依赖：只允许 `shared` + `contexts.self_practice.domain.ports`。
+依赖：只允许 `shared` + `contracts.practice`。
 
 ## 出题流程
 

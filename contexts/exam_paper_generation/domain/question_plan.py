@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from contexts.self_practice.domain.ports import QuestionCounts
+from contracts.practice import QuestionCounts
 
 
 def plan_question_counts(

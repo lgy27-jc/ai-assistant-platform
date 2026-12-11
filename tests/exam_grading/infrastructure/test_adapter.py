@@ -3,7 +3,7 @@ import json
 import pytest
 
 from composition.producers import build_grading_adapter
-from contexts.self_practice.domain.ports import Option, Question
+from contracts.practice import Option, Question
 from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.config import Settings
 

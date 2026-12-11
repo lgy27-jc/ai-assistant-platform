@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import select
 
 from contexts.self_practice.application.service import PracticeService
-from contexts.self_practice.domain.ports import (
+from contexts.self_practice.infrastructure.repository import PracticeRepository
+from contracts.practice import (
     GradeResult,
     Option,
     Question,
@@ -17,7 +18,6 @@ from contexts.self_practice.domain.ports import (
     VideoRef,
     VideoSummary,
 )
-from contexts.self_practice.infrastructure.repository import PracticeRepository
 from shared.common.exception import (
     BadRequestError,
     DuplicateSubmitError,
