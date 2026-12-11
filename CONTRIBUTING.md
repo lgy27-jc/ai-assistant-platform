@@ -40,7 +40,7 @@ docs(contract): 补充分页约定
 
 ## Review 检查单（reviewer）
 
-1. 依赖方向是否合规（`lint-imports` 是否仍 4 kept）；
+1. 依赖方向是否合规（`lint-imports` 是否仍 6 kept）；
 2. 是否手写响应字典、是否把异常文本暴露给前端；
 3. 是否在路由里写业务逻辑 / 直接 commit；
 4. LLM 输出是否有 JSON 校验 + 降级；

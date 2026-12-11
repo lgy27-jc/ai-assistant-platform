@@ -1,17 +1,15 @@
 """自主练习 / 章节考试的用例编排。
 
 职责边界：
-- 本层只做流程编排、配额、重编号、100 分制赋分、事务与结果汇总；
-- 出题交给 ``QuestionGenerationPort``，判分交给 ``GradingPort``；
-- 不 import 出题/批改的具体实现（由 composition 注入）。
+- 本层只做流程编排、配额、重编号、100 分制赋分、判分与结果汇总；
+- 出题交给 QuestionGenerationPort，判分交给 GradingPort；
+- 持久化只依赖 PracticeRepositoryPort，不 import SQLAlchemy/ORM/具体仓储。
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
-
-from sqlalchemy.exc import IntegrityError
 
 from contexts.self_practice.domain.aggregation import summarize_grades
 from contexts.self_practice.domain.answers import (
@@ -36,11 +34,17 @@ from contexts.self_practice.domain.question_view import (
     build_detail_item,
     build_grade_item,
     question_to_api,
-    row_to_question,
 )
 from contexts.self_practice.domain.quota import ensure_daily_quota
 from contexts.self_practice.domain.renumber import renumber_questions
-from contexts.self_practice.infrastructure.repository import PracticeRepository
+from contexts.self_practice.domain.repository import (
+    AnswerDraft,
+    DuplicatePracticeSubmission,
+    PracticeRepositoryPort,
+    SessionDraft,
+    SessionTotals,
+    VideoView,
+)
 from shared.common.exception import (
     BadRequestError,
     ContentMissingError,
@@ -54,7 +58,6 @@ from shared.common.util.date_util import utcnow
 from shared.common.util.id_util import new_id
 from shared.common.util.time_util import to_api_time
 from shared.infrastructure.config import Settings
-from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -68,9 +71,9 @@ class PracticeService:
     def __init__(
         self,
         *,
-        repository: PracticeRepository,
-        question_gen: QuestionGenerationPort,
+        repository: PracticeRepositoryPort,
         settings: Settings,
+        question_gen: QuestionGenerationPort | None = None,
         grading: GradingPort | None = None,
     ) -> None:
         self._repo = repository
@@ -83,19 +86,7 @@ class PracticeService:
         """只返回该生已学完的视频（需求 7.4.3 / FR-010）。"""
         student_id = _require_student_id(student_id)
         videos = self._repo.list_completed_videos(student_id, course_id)
-        return {
-            "videos": [
-                {
-                    "videoId": video.videoId,
-                    "chapterId": video.chapterId or "",
-                    "title": video.title,
-                    "durationSeconds": int(video.durationSeconds or 0),
-                    "contentMd": video.contentMd or "",
-                    "summary": video.summary or "",
-                }
-                for video in videos
-            ]
-        }
+        return {"videos": [_video_to_api(video) for video in videos]}
 
     # ----------------------------------------------------------- 发起练习
     def generate_practice(
@@ -121,7 +112,7 @@ class PracticeService:
             session_type="practice",
         )
 
-        questions = self._question_gen.generate_by_video(
+        questions = self._generator().generate_by_video(
             studentId=student_id,
             courseDocument=course_document,
             videos=[VideoRef(videoId=video_id) for video_id in video_ids],
@@ -170,11 +161,7 @@ class PracticeService:
             raise BadRequestError("该章节暂无可考内容")
 
         video_ids = _unique_video_ids([video.videoId for video in valid_videos])
-        self._repo.assert_videos_in_chapter(
-            video_ids,
-            chapter_id=chapter_id,
-            course_id=course_id,
-        )
+        self._assert_videos_in_chapter(video_ids, chapter_id=chapter_id, course_id=course_id)
 
         used = self._repo.count_today_sessions(student_id, "chapter_exam")
         ensure_daily_quota(
@@ -184,7 +171,7 @@ class PracticeService:
         )
 
         questions = list(
-            self._question_gen.generate_chapter_exam(
+            self._generator().generate_chapter_exam(
                 studentId=student_id,
                 chapterId=chapter_id,
                 courseId=course_id,
@@ -226,17 +213,16 @@ class PracticeService:
         session = self._repo.get_session(practice_id)
         if session is None:
             raise NotFoundError("练习不存在")
-        if student_id and session.studentId != student_id:
+        if student_id and session.student_id != student_id:
             raise ForbiddenError("无权查看该练习")
         if session.status == "submitted":
             raise DuplicateSubmitError("该练习已提交，请刷新查看结果")
         if self._grading is None:
             raise LLMUnavailableError("批改服务暂未就绪，请稍后重试")
 
-        question_rows = self._repo.get_questions(practice_id)
-        if not question_rows:
+        questions = list(self._repo.get_questions(practice_id))
+        if not questions:
             raise NotFoundError("练习题目不存在")
-        questions = [row_to_question(row) for row in question_rows]
         question_map = {question.id: question for question in questions}
 
         answer_map: dict[str, Any] = {}
@@ -248,7 +234,7 @@ class PracticeService:
             answer_map[question_id] = raw_answer
 
         grade_results: list[GradeResult] = []
-        answer_rows: list[PracticeAnswer] = []
+        answer_drafts: list[AnswerDraft] = []
         for question in questions:
             normalized = normalize_answer(
                 question.type,
@@ -277,40 +263,32 @@ class PracticeService:
                 is_correct = bool(result.isCorrect)
                 score = round(float(result.score), 2)
 
-            answer_rows.append(
-                PracticeAnswer(
-                    answerId=new_id("a"),
-                    practiceId=practice_id,
-                    questionId=question.id,
-                    studentId=session.studentId,
-                    answerContent=normalized,
-                    isCorrect=is_correct,
+            answer_drafts.append(
+                AnswerDraft(
+                    question_id=question.id,
+                    answer=normalized,
+                    is_correct=is_correct,
                     score=score,
-                    maxScore=round(float(question.points), 2),
+                    max_score=round(float(question.points), 2),
                     feedback=result.feedback,
-                    gradingStatus=grading_status,
+                    grading_status=grading_status,
                 )
             )
             grade_results.append(result)
 
         total_score, full_score, correct_count = summarize_grades(grade_results)
-        session.status = "submitted"
-        session.submittedAt = utcnow()
-        session.totalScore = total_score
-        session.fullScore = full_score
-        session.correctCount = correct_count
-        session.questionCount = len(questions)
-
+        totals = SessionTotals(
+            total_score=total_score,
+            full_score=full_score,
+            correct_count=correct_count,
+            question_count=len(questions),
+            submitted_at=utcnow(),
+        )
         try:
-            self._repo.add_answers(answer_rows)
-            self._repo.commit()
-        except IntegrityError as exc:
+            self._repo.complete_session(practice_id, answer_drafts, totals)
+        except DuplicatePracticeSubmission as exc:
             # 并发提交时唯一约束 (practice_id, question_id) 会拦住后到者。
-            self._repo.rollback()
             raise DuplicateSubmitError("该练习已提交，请刷新查看结果") from exc
-        except Exception:
-            self._repo.rollback()
-            raise
 
         return {
             "practiceId": practice_id,
@@ -357,16 +335,16 @@ class PracticeService:
         return {
             "sessions": [
                 {
-                    "practiceId": session.practiceId,
-                    "sessionType": session.sessionType,
+                    "practiceId": session.practice_id,
+                    "sessionType": session.session_type,
                     "status": session.status,
-                    "courseTitle": session.courseTitle or "",
-                    "startedAt": to_api_time(session.startedAt),
-                    "submittedAt": to_api_time(session.submittedAt),
-                    "totalScore": session.totalScore,
-                    "fullScore": session.fullScore,
-                    "correctCount": int(session.correctCount or 0),
-                    "questionCount": int(session.questionCount or 0),
+                    "courseTitle": session.course_title or "",
+                    "startedAt": to_api_time(session.started_at),
+                    "submittedAt": to_api_time(session.submitted_at),
+                    "totalScore": session.total_score,
+                    "fullScore": session.full_score,
+                    "correctCount": int(session.correct_count or 0),
+                    "questionCount": int(session.question_count or 0),
                 }
                 for session in sessions
             ]
@@ -380,38 +358,37 @@ class PracticeService:
         session = self._repo.get_session(practice_id)
         if session is None:
             raise NotFoundError("练习不存在")
-        if student_id and session.studentId != student_id:
+        if student_id and session.student_id != student_id:
             raise ForbiddenError("无权查看该练习")
 
-        question_rows = self._repo.get_questions(practice_id)
-        questions = [row_to_question(row) for row in question_rows]
-        answers = {answer.questionId: answer for answer in self._repo.get_answers(practice_id)}
+        questions = list(self._repo.get_questions(practice_id))
+        answers = self._repo.get_answers(practice_id)
 
         items = [
             build_detail_item(question, answers.get(question.id))
             for question in questions
         ]
         full_score = (
-            float(session.fullScore)
-            if session.fullScore is not None
+            float(session.full_score)
+            if session.full_score is not None
             else total_points(questions)
         )
         correct_count = (
-            int(session.correctCount)
-            if session.correctCount is not None
+            int(session.correct_count)
+            if session.correct_count is not None
             else sum(1 for item in items if item["isCorrect"])
         )
         return {
-            "practiceId": session.practiceId,
-            "studentId": session.studentId,
-            "courseId": session.courseId,
-            "courseTitle": session.courseTitle or "",
-            "chapterId": session.chapterId,
-            "sessionType": session.sessionType,
+            "practiceId": session.practice_id,
+            "studentId": session.student_id,
+            "courseId": session.course_id,
+            "courseTitle": session.course_title or "",
+            "chapterId": session.chapter_id,
+            "sessionType": session.session_type,
             "status": session.status,
-            "startedAt": to_api_time(session.startedAt),
-            "submittedAt": to_api_time(session.submittedAt),
-            "totalScore": session.totalScore,
+            "startedAt": to_api_time(session.started_at),
+            "submittedAt": to_api_time(session.submitted_at),
+            "totalScore": session.total_score,
             "fullScore": full_score,
             "correctCount": correct_count,
             "questionCount": len(questions),
@@ -419,18 +396,40 @@ class PracticeService:
         }
 
     # ----------------------------------------------------------- 内部
+    def _generator(self) -> QuestionGenerationPort:
+        if self._question_gen is None:
+            raise LLMUnavailableError("出题服务暂未就绪，请稍后重试")
+        return self._question_gen
+
     def _resolve_practice_context(
         self,
         video_ids: Sequence[str],
     ) -> tuple[str | None, str | None, str | None]:
         """从本地视频缓存解析课程/章节；多课程时课程置空。"""
         videos = self._repo.get_videos(video_ids)
-        course_ids = {video.courseId for video in videos.values() if video.courseId}
-        chapter_ids = {video.chapterId for video in videos.values() if video.chapterId}
+        course_ids = {video.course_id for video in videos.values() if video.course_id}
+        chapter_ids = {video.chapter_id for video in videos.values() if video.chapter_id}
         course_id = next(iter(course_ids)) if len(course_ids) == 1 else None
         chapter_id = next(iter(chapter_ids)) if len(chapter_ids) == 1 else None
-        course = self._repo.get_course(course_id)
-        return course_id, (course.title if course else None), chapter_id
+        return course_id, self._repo.get_course_title(course_id), chapter_id
+
+    def _assert_videos_in_chapter(
+        self,
+        video_ids: Sequence[str],
+        *,
+        chapter_id: str,
+        course_id: str | None,
+    ) -> None:
+        """章节考试出卷时校验视频归属；本地无缓存时信任前端实时数据。"""
+        check_chapter = bool(chapter_id) and chapter_id != course_id
+        if check_chapter and not self._repo.has_chapter(chapter_id):
+            check_chapter = False
+
+        for video in self._repo.get_videos(video_ids).values():
+            if check_chapter and video.chapter_id and video.chapter_id != chapter_id:
+                raise BadRequestError("视频不属于本次章节考试")
+            if course_id and video.course_id and video.course_id != course_id:
+                raise BadRequestError("视频不属于本次课程的章节考试")
 
     def _persist_session(
         self,
@@ -455,25 +454,31 @@ class PracticeService:
         if abs(allocated - float(self._settings.total_score)) > 0.011:
             raise InternalError("题目分值分配异常")
 
-        session = PracticeSession(
-            practiceId=practice_id,
-            studentId=student_id,
-            courseId=course_id,
-            courseTitle=course_title,
-            chapterId=chapter_id,
-            videoIds=list(video_ids),
-            sessionType=session_type,
-            status="in_progress",
-            startedAt=utcnow(),
+        self._repo.create_session(
+            SessionDraft(
+                practice_id=practice_id,
+                student_id=student_id,
+                course_id=course_id,
+                course_title=course_title,
+                chapter_id=chapter_id,
+                video_ids=list(video_ids),
+                session_type=session_type,
+                started_at=utcnow(),
+            ),
+            questions,
         )
-        try:
-            self._repo.add_session(session)
-            self._repo.add_questions(questions, practice_id)
-            self._repo.commit()
-        except Exception:
-            self._repo.rollback()
-            raise
         return practice_id
+
+
+def _video_to_api(video: VideoView) -> dict[str, Any]:
+    return {
+        "videoId": video.video_id,
+        "chapterId": video.chapter_id or "",
+        "title": video.title,
+        "durationSeconds": int(video.duration_seconds or 0),
+        "contentMd": video.content_md or "",
+        "summary": video.summary or "",
+    }
 
 
 def _require_student_id(student_id: str | None) -> str:

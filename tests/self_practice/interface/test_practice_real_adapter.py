@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from contexts.self_practice.interface.dependencies import grading_port
+from composition.dependencies import grading_adapter_dep
 from tests.exam_paper_generation.infrastructure.test_adapter import CONTENT, _responder
 from tests.self_practice.application.test_practice_service import FakeGrading
 from tests.self_practice.interface.test_practice_routes import _seed
@@ -39,8 +39,8 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         "scenario",
     }
 
-    # 提交判分：批改生产者未交付，这里注入假批改验证编排链路。
-    client.app.dependency_overrides[grading_port] = lambda: FakeGrading()
+    # 提交判分：这里注入假批改验证编排链路，真实批改由 GradingAdapter 覆盖。
+    client.app.dependency_overrides[grading_adapter_dep] = lambda: FakeGrading()
     graded = client.post(
         "/api/v1/practice/grade",
         json={

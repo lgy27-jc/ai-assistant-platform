@@ -9,14 +9,15 @@
 
 ```
 contexts/self_practice/
-├── domain/          # 纯规则：配额、作答归一、100 分制、重编号、汇总、视图映射
-├── application/     # PracticeService：发起练习/章节考试、提交判分、历史、详情
-├── infrastructure/  # PracticeRepository：practice_session/question/answer + 视频缓存查询
+├── domain/          # 纯规则 + PracticeRepositoryPort/DTO：配额、作答、100 分制、视图
+├── application/     # PracticeService：只依赖 domain 端口，不 import ORM/SQLAlchemy
+├── infrastructure/  # PracticeRepository + mappers：SQLAlchemy/ORM 映射与事务
 └── interface/       # FastAPI 路由、请求 schema、composition 依赖装配
 ```
 
-依赖方向：`interface → application → domain ← infrastructure`，只依赖 `shared` 与
-`self_practice.domain.ports`；不 import 生产者具体实现。
+依赖方向：`interface → application → domain ← infrastructure`。
+application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infrastructure 实现仓储/映射；
+`.importlinter` 新增 domain/application 禁止 ORM 的契约。
 
 ## API
 
@@ -48,8 +49,8 @@ contexts/self_practice/
    不阻塞其他题；主观题空答不调用模型，直接 0 分。
 7. **章节考试**：过滤空 `summary`，全空返回 40000「该章节暂无可考内容」；
    若视频在本地缓存中存在，会校验其 `chapterId/courseId` 归属。
-8. **批改生产者未交付**：`interface/dependencies.py::grading_port` 把
-   `RuntimeError` 转成 50001，提交判分返回明确的 503，不影响出题接口启动。
+8. **批改生产者未交付**：`composition.dependencies.grading_adapter_dep` 把
+   `RuntimeError` 转成 50001，提交判分返回明确的 503；判分装配不再依赖出题端口。
 
 ## 与外部课程接口的关系
 

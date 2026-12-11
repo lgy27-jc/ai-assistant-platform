@@ -52,3 +52,26 @@ containers =
     contexts.learning_analytics
     contexts.self_practice
     contexts.admin_console
+
+[importlinter:contract:domain-no-orm]
+name = domain-must-not-depend-on-orm
+type = forbidden
+source_modules =
+    contexts.sales_assistant.domain
+    contexts.teaching_assistant.domain
+    contexts.learning_analytics.domain
+    contexts.self_practice.domain
+    contexts.admin_console.domain
+    contexts.exam_paper_generation.domain
+    contexts.exam_grading.domain
+forbidden_modules =
+    shared.infrastructure.db
+
+[importlinter:contract:application-no-orm]
+name = application-must-not-depend-on-orm
+type = forbidden
+source_modules =
+    contexts.self_practice.application
+    contexts.learning_analytics.application
+forbidden_modules =
+    shared.infrastructure.db

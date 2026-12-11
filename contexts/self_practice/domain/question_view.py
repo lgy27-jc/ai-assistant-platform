@@ -1,7 +1,7 @@
-"""题目在领域对象、数据库快照与 API JSON 之间的映射。
+"""题目在领域对象与 API JSON 之间的纯映射。
 
 保持 camelCase 字段名，避免前端二次映射；出题响应不返回参考答案与解析，
-提交/回顾响应才返回。
+提交/回顾响应才返回。本模块不依赖 ORM/数据库。
 """
 
 from __future__ import annotations
@@ -9,52 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 from contexts.self_practice.domain.answers import empty_answer
-from contexts.self_practice.domain.ports import GradeResult, Option, Question, QuestionType
-from shared.infrastructure.db.models.business import PracticeAnswer, PracticeQuestion
-
-
-def row_to_question(row: PracticeQuestion) -> Question:
-    """把 ``practice_question`` 快照还原成领域 ``Question``。"""
-    content = row.content if isinstance(row.content, dict) else {}
-    options = [
-        Option.model_validate(option)
-        for option in (content.get("options") or [])
-        if isinstance(option, dict)
-    ]
-    return Question(
-        id=row.questionId,
-        type=QuestionType(row.questionType),
-        stem=str(content.get("stem") or ""),
-        options=options,
-        code=content.get("code"),
-        blanks=int(content.get("blanks") or 0),
-        scenario=content.get("scenario"),
-        referenceAnswer=row.referenceAnswer,
-        explanation=row.explanation or "",
-        points=float(row.points or 0.0),
-        videoId=row.videoId,
-    )
-
-
-def question_content(question: Question) -> dict[str, Any]:
-    """领域题目 -> ``practice_question.content`` JSON（不含答案）。"""
-    if question.type is QuestionType.INDEFINITE:
-        return {
-            "stem": question.stem,
-            "options": [option.model_dump() for option in question.options],
-        }
-    if question.type is QuestionType.CODE:
-        return {
-            "stem": question.stem,
-            "code": question.code or "",
-            "blanks": question.blanks,
-        }
-    if question.type is QuestionType.SCENARIO:
-        return {
-            "scenario": question.scenario or "",
-            "stem": question.stem,
-        }
-    return {"stem": question.stem}
+from contexts.self_practice.domain.ports import GradeResult, Question, QuestionType
+from contexts.self_practice.domain.repository import AnswerState
 
 
 def question_to_api(question: Question) -> dict[str, Any]:
@@ -84,6 +40,7 @@ def reference_text(question: Question) -> str:
             for index in answer:
                 if (
                     isinstance(index, int)
+                    and not isinstance(index, bool)
                     and 0 <= index < len(question.options)
                 ):
                     labels.append(question.options[index].label)
@@ -121,11 +78,11 @@ def build_grade_item(question: Question, grade: GradeResult) -> dict[str, Any]:
 
 def build_detail_item(
     question: Question,
-    answer_row: PracticeAnswer | None,
+    answer_row: AnswerState | None,
 ) -> dict[str, Any]:
     """回顾详情的单题结构：题目快照 + 学生作答 + 判分结果。"""
     answer = (
-        answer_row.answerContent
+        answer_row.answer
         if answer_row is not None
         else empty_answer(question.type, blanks=question.blanks)
     )
@@ -140,16 +97,16 @@ def build_detail_item(
         "points": round(float(question.points), 2),
         "videoId": question.videoId,
         "answer": answer,
-        "isCorrect": bool(answer_row.isCorrect) if answer_row is not None else False,
+        "isCorrect": bool(answer_row.is_correct) if answer_row is not None else False,
         "score": answer_row.score if answer_row is not None else None,
         "maxScore": (
-            answer_row.maxScore
-            if answer_row is not None and answer_row.maxScore is not None
+            answer_row.max_score
+            if answer_row is not None and answer_row.max_score is not None
             else round(float(question.points), 2)
         ),
         "feedback": (answer_row.feedback or "") if answer_row is not None else "",
         "needsManualReview": (
-            answer_row.gradingStatus == "manual" if answer_row is not None else False
+            answer_row.grading_status == "manual" if answer_row is not None else False
         ),
         "reference": reference_text(question),
         "referenceAnswer": question.referenceAnswer,

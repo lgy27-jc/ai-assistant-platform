@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from composition.dependencies import question_adapter_dep
-from contexts.self_practice.interface.dependencies import grading_port
+from composition.dependencies import grading_adapter_dep, question_adapter_dep
 from shared.common.util.date_util import utcnow
 from shared.infrastructure.db.models.business import PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
@@ -57,7 +56,7 @@ def _seed(db_session) -> None:
 
 def _override(client, generator: FakeQuestionGen, grading: FakeGrading) -> None:
     client.app.dependency_overrides[question_adapter_dep] = lambda: generator
-    client.app.dependency_overrides[grading_port] = lambda: grading
+    client.app.dependency_overrides[grading_adapter_dep] = lambda: grading
 
 
 def test_available_videos_route(client, db_session):
@@ -190,12 +189,20 @@ def test_generate_quota_returns_429_and_skips_generator(client, db_session):
     assert generator.calls == []
 
 
-def test_grade_without_grading_adapter_returns_503(client, db_session):
-    """批改生产者未交付时，提交判分返回明确的 503，而不是 500。"""
+def test_grade_without_grading_adapter_returns_503(client, db_session, monkeypatch):
+    """批改生产者异常时，提交判分返回明确的 503，而不是 500。"""
+
+    def missing_grading_adapter(**kwargs):
+        raise RuntimeError("exam_grading not delivered")
+
     _seed(db_session)
     generator = FakeQuestionGen()
     client.app.dependency_overrides[question_adapter_dep] = lambda: generator
-    # 不 override grading_port，走真实的 composition 装配（exam_grading 未交付）。
+    # 不 override grading_adapter_dep，只让 composition 里的生产者工厂失败。
+    monkeypatch.setattr(
+        "composition.dependencies.build_grading_adapter",
+        missing_grading_adapter,
+    )
 
     generated = client.post(
         "/api/v1/practice/generate",

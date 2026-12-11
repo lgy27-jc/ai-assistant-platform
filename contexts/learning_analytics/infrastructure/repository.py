@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy import and_, distinct, func, select
 from sqlalchemy.orm import Session
 
+from contexts.learning_analytics.domain.repository import AnalyticsRepositoryPort
 from contexts.learning_analytics.domain.statistics import AnswerFact
 from shared.common.util.time_util import to_date_str
 from shared.infrastructure.db.models import (
@@ -19,7 +20,7 @@ from shared.infrastructure.db.models import (
 )
 
 
-class AnalyticsRepository:
+class AnalyticsRepository(AnalyticsRepositoryPort):
     def __init__(self, db: Session) -> None:
         self._db = db
 
