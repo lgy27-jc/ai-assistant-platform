@@ -158,8 +158,8 @@
 {
   "profile": {
     "courseCount": 2,
-    "completedVideoCount": 8,
     "totalVideoCount": 20,
+    "completedVideoCount": null,
     "overallAccuracy": 0.62,
     "subjectiveAverageScore": 0.64,
     "lastActiveAt": "2026-12-09T20:00:00+08:00"
@@ -174,10 +174,20 @@
 ```
 
 - 无数据：计数 0、比率/均分 `null`、列表 `[]`；
-- `overallAccuracy` 只统计已判分作答（`score IS NOT NULL` 且 `gradingStatus != 'failed'`）；
-- 主观题均分只统计 `essay/scenario` 且已评分项（0~1）；
-- `weakPoints`：正确率 < `WEAK_POINT_THRESHOLD`（0.6），升序取前 `WEAK_POINT_MAX`（3）；
-- `lastActiveAt` 取「最近完成视频」与「最近作答」的较晚者。
+- `courseCount`：学生关联课程去重计数；`totalVideoCount`：课程目录视频元数据总数，
+  不读取观看记录，不能据此推断完成率；
+- `completedVideoCount`：v1.5 起固定返回 `null`（已看完数量不可验证），
+  前端应隐藏完成率/进度条；v1.6 删除该字段；
+- `overallAccuracy`：只统计 `gradingStatus == 'auto' AND score IS NOT NULL` 的作答；
+  `manual`（含旧数据 manual+score）、`failed` 一律不纳入；
+- `subjectiveAverageScore`：在同一有效作答范围内，只取 `essay/scenario` 且已评分项，
+  按逐题得分率算术平均（0~1）；无样本为 `null`；
+- `weakPoints`：与正确率共用同一有效作答范围；正确率 < `WEAK_POINT_THRESHOLD`（0.6），
+  升序取前 `WEAK_POINT_MAX`（3）；章节优先取可信会话/题目来源，无法确认章节的题目只计入
+  总体，不猜测章节；
+- `lastActiveAt`：只取本人**已交卷**练习/章节考试的 `answeredAt` 与 `submittedAt`
+  中最晚者；仅有其一取该值；两者都无、草稿、提交中、视频观看记录均为 `null`。
+- 本轮不新增 `gradedCount/gradedFullScore/pendingReviewCount/sampleSize`。
 
 ---
 
@@ -246,7 +256,9 @@
 - 出题内容优先级：服务端 `video.contentMd`（若有）→ `courseDocument`；
   两者都缺失 → 404/40410（内容缺失），不调用 LLM；
 - v1.5 起**单次合并出题，不要求逐视频并行**；`videoId` 仅作来源标记，可为空；
-  单视频内容缺失或模型失败写入 `warnings`，不阻塞整套；
+  不得按顺序轮转伪造来源；单视频内容缺失或模型失败写入 `warnings`，不阻塞整套；
+- `chapterId` 落库：练习仅当所有来源属于同一章节时写入，否则为 null；章节考试使用请求中的
+  `chapterId`；学情对无可靠章节的题目只计入总体，不猜测章节；
 - 配额超限 → 429 / 42900，不调用 LLM；
 - 时长 45–120 分钟由前端校验（需求 8.3.3），后端不重复校验。
 
@@ -291,10 +303,16 @@
 ```
 
 - `studentId` 必填，缺失/空白 → 400/40000；与登录身份不一致 → 403/40300；
-- `answers` 字段必须提供；普通作答至少 1 条；整卷空答仅在 `confirmBlank=true`
-  时允许，否则 → 400/40000；
+- `answers` 字段必须提供；普通作答至少 1 条；`answers=[]` 或归一化后全部为空
+  （空串/空数组/全空代码填空）都算整卷空答，只有 `confirmBlank=true` 时才允许提交，
+  否则 → 400/40000；部分漏答仍可正常交卷；
 - 重复提交 → 409 / 40910；
-- 内部状态 `submitting` 用于并发提交锁，不对外暴露；
+- `manual` 只表示自动批改未完成，落库 `score=null`、`isCorrect=false`；
+  历史 `manual` 带非空分数也不计入学情，不允许新写入 `manual + 非空分数`；
+- 题目快照/分值非法 → 500/50000，会话保持 `in_progress`，不写入作答、不转人工；
+- 内部状态 `submitting` 用于并发提交锁，不对外暴露；lease 为
+  `Settings.submit_lock_timeout_seconds`（默认 600 秒），活跃请求不自动重试，超时回收后
+  旧请求写回前必须再次校验锁/状态；
 - 批改失败：`needsManualReview: true`、`score: null`，不阻塞其他题；
 - `reference` 是给前端直接展示的参考答案文本；`referenceAnswer` 是结构化答案（选项高亮/逐空对照）。
 
@@ -313,7 +331,8 @@
 }
 ```
 
-响应与 4.2 相同：**单章节**，摘要一次融合，不按视频拆分/并行。
+响应与 4.2 相同：**单章节**，摘要一次融合，不按视频拆分/并行；会话 `chapterId`
+使用请求值，供学情可靠归章。
 
 - 有合格代码块：20 选择 + 5 论述 + 1 代码 + 1 场景 = 27 题；
 - 无代码块：20 + 5 + 0 + 1 = 26 题，按实际题型重新分配到 100；
@@ -421,4 +440,4 @@ practiceId 不存在返回 40400。
 | v1.2 | 对齐需求：generate/grade 为正式路径（无别名）；studentId 回到 body/query；历史返回 `sessions`；补 `reference` |
 | v1.3 | 尝试把分值策略归还批改领域（已废弃） |
 | v1.4 | 固定 100 分制回到 shared；出题响应恢复 points；章节考试 2/8/10/10 |
-| v1.5 | studentId 必填；空答需 confirmBlank；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503 |
+| v1.5 | studentId 必填；空答需 confirmBlank；available-videos 默认已看完；generate 单次合并/内容兜底；章节考试 27/26 与 503；学情去掉可验证的完成数，仅 auto 计分 |

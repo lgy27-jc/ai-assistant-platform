@@ -102,8 +102,11 @@ class GradingAdapter:
 7. **判分结果**：直接使用批改领域返回的 `isCorrect/score`，练习侧不设阈值、不重算。
 8. **提交锁**：并发提交先原子抢占 `in_progress -> submitting`（失败 40910）；
    成功置 `submitted`，失败/超时回 `in_progress`；`submitting` 不对外暴露。
-9. **空答**：`answers` 字段必须提供；普通作答至少 1 条；整卷空答仅在
-   `confirmBlank=true` 时允许。
+   lease 为 `Settings.submit_lock_timeout_seconds`（默认 600 秒）；活跃请求不得被自动重试
+   覆盖，超时回收后旧请求写回前必须再次校验 `submit_started_at`/状态。
+9. **空答**：`answers` 字段必须提供；普通作答至少 1 条；`answers=[]` 或归一化后
+   全部为空（空串/空数组/全空代码填空）均按整卷空答处理，仅在 `confirmBlank=true` 时允许；
+   部分漏答仍正常交卷。
 
 ## 8. 契约测试（组长维护，随交付自动生效）
 
