@@ -17,17 +17,12 @@ class AnalyticsService:
     weak_limit: int
 
     def get_student_report(self, student_id: str) -> dict[str, Any]:
-        courses, total, completed, last_completed = self.repository.catalog_stats(student_id)
-        last_answered = self.repository.last_answered_at(student_id)
-        last_activity = max(
-            (t for t in (last_completed, last_answered) if t is not None), default=None
-        )
+        courses, total = self.repository.catalog_stats(student_id)
         return build_report(
             summarize(self.repository.graded_answers(student_id)),
             course_count=courses,
             total_videos=total,
-            completed_videos=completed,
-            last_activity=last_activity,
+            last_activity=self.repository.last_activity_at(student_id),
             weak_threshold=self.weak_threshold,
             weak_limit=self.weak_limit,
             explain=self.explain,

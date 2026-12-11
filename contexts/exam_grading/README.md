@@ -15,7 +15,7 @@
 ## 联调边界
 
 - 只有模型调用和结构化输出校验处做单题降级。快照校验和换分错误不在这段捕获范围内。请求日志通过 `traceId`、`practiceId`、`questionId` 关联，不打印原始作答。
-- 模型异常沿用空分标记，人工补分延期。练习层吞掉无效快照异常的已知问题见 `tests/learning_analytics/integration/test_grading_flow.py` 的 K01。
+- 模型异常沿用空分标记，人工补分延期。K01 回归测试验证损坏快照返回 500/50000、会话仍可作答且没有写入作答记录。
 - 练习侧使用原始快照生成展示文本。保留完整参考要点，不在判分前裁剪。
 
 验证命令：`python -m pytest tests/exam_grading`。

@@ -1,6 +1,6 @@
 # 学情分析
 
-`GET /api/v1/analytics/student/{studentId}` 返回 `profile`、`masteryTrend` 和 `weakPoints`，沿用 v1.4 字段。
+`GET /api/v1/analytics/student/{studentId}` 返回 `profile`、`masteryTrend` 和 `weakPoints`，遵循 v1.5 学情契约。
 
 **访问限制**　当前仅供隔离环境的模拟数据演示。路径中的 studentId 是查询条件，接口尚未校验调用者身份或授权范围。开放真实数据或公网访问前，必须接入统一身份并校验本人或授权教师范围。跨学生数据隔离测试不能替代权限测试。
 
@@ -15,8 +15,9 @@
 - 只统计已提交会话中属于该学生、状态 auto、分数非空的作答。已判 0 分计入，manual、failed 和草稿排除。无有效样本时比率为 null。
 - overallAccuracy 是有效题目中答对或达标的比例。subjectiveAverageScore 是有效论述和场景题逐题得分率的算术平均。两个字段均按 0～1 返回，页面显示百分比。
 - 趋势按北京时间交卷日和章节汇总。优先采用题目关联的章节，缺失时回退到明确的会话章节。无归属题只计入总体。来源若由上游轮转填入，不能据此验收真实跨章趋势。薄弱章默认低于 60%，最多三章，准确率相同时优先样本多的章节。
-- 真实来源只提供 ID、归属、时长等基础信息。观看记录只存在于演示数据中。为兼容现有契约保留计数字段，接入真实数据时看板应隐藏不可验证的完成情况，不能将缺失记录解释为观看进度 0%。
+- courseCount 和 totalVideoCount 按关联课程与目录视频去重。学情不查询观看进度，completedVideoCount 在 v1.5 固定为 null，不展示完成率。
+- lastActiveAt 取本人已交卷会话中最近作答与交卷时间的较晚者。仅有一项时取该项，两者都缺失时返回 null。待复核作答可更新活跃时间，但不计入成绩。
 
 ## 验证
 
-运行 `python -B -m pytest tests/learning_analytics -p no:cacheprovider -ra`。集成用例依赖已合入的练习编排和真实批改适配器，使用固定题目、内存 SQLite 和模拟模型。K01 仅将损坏快照被保存为 manual 的已知行为标为严格预期失败，修复后去掉标记。
+运行 `python -B -m pytest tests/learning_analytics -p no:cacheprovider -ra`。集成用例依赖已合入的练习编排和真实批改适配器，使用固定题目、内存 SQLite 和模拟模型。K01 验证损坏快照返回 500/50000，会话仍可作答且没有写入作答记录。
