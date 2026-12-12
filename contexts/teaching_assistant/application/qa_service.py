@@ -258,16 +258,34 @@ class TeachingQaService:
             question=question,
         )
         try:
-            # 温度 0：答疑要的是同一问题同一答案，0.2 会让「能不能答」的判定在两次调用间摇摆
-            result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
-        except Exception as exc:  # noqa: BLE001 - 上游实现各异，统一转 503
-            logger.exception("teaching llm call failed", extra={"question": question[:50]})
-            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from exc
+            return self._chat_once(prompt)
+        except Exception as first:  # noqa: BLE001 - 上游实现各异，重试后统一转 503
+            logger.warning(
+                "teaching llm call failed, retrying once",
+                extra={"error": type(first).__name__, "question": question[:50]},
+            )
+        try:
+            return self._chat_once(prompt)
+        except Exception as second:  # noqa: BLE001
+            logger.exception(
+                "teaching llm retry failed", extra={"question": question[:50]}
+            )
+            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from second
 
+    def _chat_once(self, prompt: str) -> str:
+        """单次调用并取非空正文；空回复也算失败，让外层重试。
+
+        需求 §11.1 要求「尝试备用方案（重试一次）」。**只重试、不做降级**：
+        契约没有定义助教模型失败时的响应文案，自己编一句降级话术，会让
+        「服务暂时不可用」和「课件里没写」在用户眼里变成同一件事。
+        """
+        # 温度 0：答疑要的是同一问题同一答案，0.2 会让「能不能答」的判定在两次调用间摇摆
+        result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
         answer = (result.content or "").strip()
         if not answer:
-            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工")
+            raise ValueError("empty completion")
         return answer
+
 
     def _save(
         self,

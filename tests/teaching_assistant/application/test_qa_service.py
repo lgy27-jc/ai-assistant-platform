@@ -231,11 +231,50 @@ def test_llm_failure_raises_503_and_saves_nothing():
         raise RuntimeError("upstream timeout")
 
     repository = StubRepository()
-    service = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=boom))
+    llm = FakeLLMAdapter(responder=boom)
+    service = _service(StubRetriever([_hit()]), repository, llm)
 
     with pytest.raises(LLMUnavailableError):
         service.ask(student_id="stu_1", question="什么是多态？")
     assert repository.appended == []
+    # 需求 §11.1 要求「重试一次」：失败路径也应该是两次调用，而不是一次就放弃
+    assert len(llm.calls) == 2
+
+
+def test_llm_failure_is_retried_once_then_succeeds():
+    """第一次超时、第二次成功：用户拿到正常回答，且不因重试多写消息。"""
+    attempts: list[int] = []
+
+    def flaky(prompt: str, **kwargs: str) -> str:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("upstream timeout")
+        return "多态指同一接口在不同类型上有不同实现。"
+
+    repository = StubRepository()
+    result = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=flaky)).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert len(attempts) == 2
+    assert result.answer.startswith("多态")
+    assert len(repository.appended) == 2  # 用户 + 助手各一条
+
+
+def test_empty_completion_also_triggers_retry():
+    """空正文同样算失败：模型偶发空响应时重试，而不是直接 503。"""
+    answers = iter(["", "多态指同一接口在不同类型上有不同实现。"])
+
+    def empty_then_ok(prompt: str, **kwargs: str) -> str:
+        return next(answers)
+
+    repository = StubRepository()
+    result = _service(
+        StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=empty_then_ok)
+    ).ask(student_id="stu_1", question="什么是多态？")
+
+    assert result.answer.startswith("多态")
+    assert len(repository.appended) == 2
 
 
 def test_blank_question_is_rejected():
