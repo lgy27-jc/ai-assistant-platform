@@ -16,14 +16,8 @@
         <a class="wordmark" href="#home"><span class="brand-mark" aria-hidden="true">/&gt;</span><span>码帮智</span></a>
         <nav class="site-nav" aria-label="主导航">
           <a href="#home">首页</a>
-          <a href="#teaching">智能助教</a>
-          <a href="#practice">自主练习</a>
-          <a href="#analytics">学情分析</a>
-          <a href="#sales">课程咨询</a>
+          <a href="#center">个人中心</a>
         </nav>
-        <button class="connection-button" id="open-settings" type="button" aria-haspopup="dialog">
-          <span class="mode-dot" aria-hidden="true"></span><span id="connection-label">演示模式</span>
-        </button>
       </div>
     </header>
 
@@ -33,14 +27,19 @@
     <footer class="site-footer">
       <div class="shell footer-inner">
         <span>码帮智<span class="footer-description">编程学习平台</span></span>
-        <a href="#sales">课程咨询</a>
       </div>
     </footer>
 
+    <button class="consult-launcher" id="consult-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="consultation" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
+      <img src="./assets/course-robot.webp" width="232" height="232" alt="" draggable="false">
+      <span>课程咨询</span>
+    </button>
+    <section class="consultation" id="consultation" role="dialog" aria-labelledby="consultation-heading" hidden></section>
+
     <dialog id="settings" aria-labelledby="settings-heading">
       <form id="settings-form">
-        <h2 id="settings-heading">学习环境</h2>
-        <p class="subtle">演示模式使用本地示例数据。联调模式连接你配置的 FastAPI 服务。</p>
+        <h2 id="settings-heading">接口设置</h2>
+        <p class="subtle">演示模式使用学员 stu_1 和本地示例数据。联调模式连接你配置的 FastAPI 服务。</p>
         <label class="field">数据来源
           <select name="mode">
             <option value="demo">演示模式</option>
@@ -73,34 +72,53 @@
             <h1 id="home-heading">编程学习<br>从这里进阶<span class="period" aria-hidden="true">.</span></h1>
             <p>学完一节课，问清一个难点，练会一种解法。</p>
             <div class="button-row hero-actions">
-              <a class="button primary hero-primary" href="#teaching">开始学习 <span data-icon="arrow"></span></a>
-              <a class="button hero-secondary" href="#sales">咨询课程</a>
+              <a class="button primary hero-primary" href="#center">进入个人中心 <span data-icon="arrow"></span></a>
             </div>
           </div>
         </div>
         <div class="hero-rule" aria-hidden="true"></div>
       </section>
-      <section class="learning-section shell" aria-labelledby="learning-heading">
+    </template>
+
+    <template id="center-frame">
+      <section class="center shell" aria-label="个人中心">
+        <header class="center-header">
+          <div><a href="#center" class="center-title">个人中心</a><p class="center-identity"></p></div>
+          <button class="connection-button" type="button" data-open-settings aria-haspopup="dialog">接口设置</button>
+        </header>
+        <div class="center-layout">
+          <nav class="center-nav" aria-label="个人中心导航">
+            <a href="#center">概览</a>
+            <a href="#center/teaching"><span data-icon="teaching"></span>智能助教</a>
+            <a href="#center/practice"><span data-icon="practice"></span>自主练习</a>
+            <a href="#center/analytics"><span data-icon="analytics"></span>学情分析</a>
+          </nav>
+          <div class="center-content"></div>
+        </div>
+      </section>
+    </template>
+
+    <template id="center-overview">
+      <section class="learning-section" aria-labelledby="learning-heading">
         <div class="section-heading">
-          <h2 id="learning-heading">继续你的学习</h2>
-          <p>选一个入口，从当前遇到的问题开始。</p>
+          <h1 id="learning-heading">学习工作台</h1>
         </div>
         <div class="learning-links">
-          <a class="learning-link teaching-link" href="#teaching">
+          <a class="learning-link teaching-link" href="#center/teaching">
             <span class="feature-icon" data-icon="teaching"></span>
-            <h3>智能助教</h3>
+            <h2>智能助教</h2>
             <p>带着代码和问题来，找到课件里的解答。</p>
             <span class="link-caption">向助教提问 <span data-icon="arrow"></span></span>
           </a>
-          <a class="learning-link practice-link" href="#practice">
+          <a class="learning-link practice-link" href="#center/practice">
             <span class="feature-icon" data-icon="practice"></span>
-            <h3>自主练习</h3>
+            <h2>自主练习</h2>
             <p>用已学视频出题，做完就看批改和解析。</p>
             <span class="link-caption">选择视频 <span data-icon="arrow"></span></span>
           </a>
-          <a class="learning-link analytics-link" href="#analytics">
+          <a class="learning-link analytics-link" href="#center/analytics">
             <span class="feature-icon" data-icon="analytics"></span>
-            <h3>学情分析</h3>
+            <h2>学情分析</h2>
             <p>回顾掌握趋势，找到值得复习的章节。</p>
             <span class="link-caption">查看学情 <span data-icon="arrow"></span></span>
           </a>

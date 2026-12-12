@@ -1,4 +1,5 @@
 const iconPaths = {
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   teaching: '<path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="m9 9-2 2 2 2m6-4 2 2-2 2"/>',
   practice: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 7h7M9 11h7m-7 5 2 2 4-4"/>',

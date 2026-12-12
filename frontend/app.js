@@ -1,62 +1,87 @@
 import { createClient } from "./api.js";
 import { mountAnalytics } from "./analytics.js";
 import { createChatView } from "./chat.js";
+import { setupConsultation } from "./consultation.js";
 import { defaultSettings, readLocal, writeLocal } from "./config.js";
 import { createPracticeView } from "./practice.js";
 import { icon } from "./ui.js";
 
 const pageNames = new Map([
   ["home", "编程学习平台"],
-  ["teaching", "智能助教"],
-  ["practice", "自主练习"],
-  ["analytics", "学情分析"],
-  ["sales", "课程咨询"],
+  ["center", "个人中心"],
+  ["center/teaching", "智能助教"],
+  ["center/practice", "自主练习"],
+  ["center/analytics", "学情分析"],
 ]);
 const main = document.querySelector("main");
 const settingsDialog = document.querySelector("#settings");
 const settingsForm = document.querySelector("#settings-form");
-const connectionButton = document.querySelector("#open-settings");
 const connectionFields = document.querySelector("#connection-fields");
 const settingsError = document.querySelector("#settings-error");
 const navigation = document.querySelectorAll(".site-nav a");
+const consultation = setupConsultation();
 let settings = { ...defaultSettings, ...readLocal("settings", {}) };
 let views;
 let currentPage;
 
 function resetViews() {
-  const api = createClient(settings);
+  const api = createClient(settings.mode === "demo" ? defaultSettings : settings);
   const visitorId = readLocal("visitor", null) || crypto.randomUUID();
   writeLocal("visitor", visitorId);
   views = {
-    teaching: createChatView("teaching", api, visitorId),
-    sales: createChatView("sales", api, visitorId),
-    practice: createPracticeView(api, settings),
-    analytics: (container) => mountAnalytics(container, api),
+    "center/teaching": createChatView("teaching", api, visitorId),
+    "center/practice": createPracticeView(api, settings),
+    "center/analytics": (container) => mountAnalytics(container, api),
   };
-  connectionButton.dataset.mode = settings.mode;
-  document.querySelector("#connection-label").textContent = settings.mode === "live" ? "联调模式" : "演示模式";
+  consultation.mount(createChatView("sales", api, visitorId));
+}
+
+function renderCenter(page) {
+  const previousFrame = main.querySelector(".center");
+  if (!previousFrame) main.replaceChildren(document.querySelector("#center-frame").content.cloneNode(true));
+  const mode = settings.mode === "demo" ? "演示学员" : "联调学员";
+  const studentId = settings.mode === "demo" ? defaultSettings.studentId : settings.studentId;
+  main.querySelector(".center-identity").textContent = `${mode} · ${studentId}`;
+  for (const link of main.querySelectorAll(".center-nav a")) {
+    if (link.hash === `#${page}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const content = main.querySelector(".center-content");
+  if (page === "center") {
+    content.replaceChildren(document.querySelector("#center-overview").content.cloneNode(true));
+  } else {
+    views[page](content);
+  }
 }
 
 function showPage(moveFocus = true) {
   const requested = location.hash.slice(1);
-  const page = pageNames.has(requested) ? requested : "home";
+  const legacyCenterPages = ["teaching", "practice", "analytics"];
+  const page = legacyCenterPages.includes(requested)
+    ? `center/${requested}`
+    : pageNames.has(requested) ? requested : "home";
+  if (requested && requested !== page) history.replaceState(null, "", `#${page}`);
   const changed = page !== currentPage;
   document.title = `码帮智 · ${pageNames.get(page)}`;
   for (const link of navigation) {
-    if (link.hash === `#${page}`) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (link.hash === (page === "home" ? "#home" : "#center")) {
+      link.setAttribute("aria-current", page === "home" || page === "center" ? "page" : "location");
+    } else {
+      link.removeAttribute("aria-current");
+    }
   }
   if (page === "home") {
     main.replaceChildren(document.querySelector("#home-view").content.cloneNode(true));
-    main.querySelectorAll("[data-icon]").forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
   } else {
-    views[page](main);
+    renderCenter(page);
   }
+  main.querySelectorAll("[data-icon]:empty").forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
   currentPage = page;
   if (moveFocus && changed) {
     main.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
+  if (requested === "sales") consultation.open();
 }
 
 function updateConnectionFields() {
@@ -69,7 +94,8 @@ function updateConnectionFields() {
   settingsForm.elements.studentId.required = live;
 }
 
-connectionButton.addEventListener("click", () => {
+main.addEventListener("click", ({ target }) => {
+  if (!target.closest("[data-open-settings]")) return;
   for (const [key, value] of Object.entries(settings)) {
     if (settingsForm.elements.namedItem(key)) settingsForm.elements[key].value = value;
   }

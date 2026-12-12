@@ -191,7 +191,7 @@ export function createPracticeView(api, settings) {
       <div class="button-row result-actions">
         <button type="button" class="button primary" data-action="reset">再做一套</button>
         <button type="button" class="button secondary" data-action="history">查看作答历史</button>
-        <a href="#analytics" class="button secondary">查看学情</a>
+        <a href="#center/analytics" class="button secondary">查看学情</a>
       </div>` : `
       ${(attempt.warnings ?? []).map((warning) => notice(warning)).join("")}
       <form class="answer-form">

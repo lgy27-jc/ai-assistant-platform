@@ -56,7 +56,7 @@ export function mountAnalytics(container, api) {
           <section class="panel analytics-panel" aria-labelledby="weak-heading">
             <h2 id="weak-heading">建议复习</h2>
             ${weakMarkup(weakPoints ?? [])}
-            <a class="button secondary" href="#practice">开始练习</a>
+            <a class="button secondary" href="#center/practice">开始练习</a>
           </section>
         </div>`;
     } catch (failure) {

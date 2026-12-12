@@ -10,7 +10,6 @@ const chatContent = {
   },
   sales: {
     title: "课程咨询",
-    description: "告诉我你的基础和目标，一起找适合的编程课程。",
     label: "你的学习目标",
     placeholder: "例如，我想从零开始做一个网站。",
     prompts: ["零基础应该学什么？", "我想学 Web 前端", "有哪些 Java 后端课程？"],
@@ -66,8 +65,7 @@ export function createChatView(kind, api, userId) {
       ${messages.length ? `<ol class="message-list">${messages.map(messageMarkup).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages && !error
         ? `<div class="chat-welcome">
-          <span class="feature-icon">${icon("teaching")}</span>
-          <h2>${teaching ? "今天想弄懂什么？" : "想从哪个方向学起？"}</h2>
+          ${teaching ? `<span class="feature-icon">${icon("teaching")}</span><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
           <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}</button>`).join("")}</div>
         </div>` : ""}
       ${loadingMessages ? notice("正在加载会话…") : ""}
@@ -219,33 +217,37 @@ export function createChatView(kind, api, userId) {
   }
 
   return function mount(container) {
-    container.innerHTML = workspace(content.title, content.description, `
-      <div class="chat-layout ${teaching ? "" : "chat-solo"}">
-        <section class="panel chat-panel" aria-label="${content.title}对话">
-          <header class="panel-header">
-            <span>${icon("teaching")} ${content.title}</span>
-            <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
-          </header>
-          <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
-          <div class="chat-error"></div>
-          <form class="chat-form">
-            <label class="sr-only" for="chat-input">${content.label}</label>
-            <textarea id="chat-input" maxlength="2000" rows="2" required placeholder="${content.placeholder}"></textarea>
-            <button class="button primary" type="submit">发送 ${icon("arrow")}</button>
+    const panel = `<section class="panel chat-panel ${teaching ? "" : "consult-chat"}" aria-label="${content.title}对话">
+      <header class="panel-header ${teaching ? "" : "consult-drag-handle"}">
+        ${teaching ? `<span>${icon("teaching")} ${content.title}</span>` : '<h2 id="consultation-heading">课程咨询</h2>'}
+        <div class="chat-header-actions">
+          <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
+          ${teaching ? "" : `<button class="button secondary close-consultation" type="button" data-close-consultation aria-label="关闭咨询">${icon("close")}</button>`}
+        </div>
+      </header>
+      <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
+      <div class="chat-error"></div>
+      <form class="chat-form">
+        <label class="sr-only" for="${kind}-input">${content.label}</label>
+        <textarea id="${kind}-input" maxlength="2000" rows="2" required placeholder="${content.placeholder}"></textarea>
+        <button class="button primary" type="submit">发送 ${icon("arrow")}</button>
+      </form>
+    </section>`;
+    container.innerHTML = teaching ? workspace(content.title, content.description, `
+      <div class="chat-layout">
+        ${panel}
+        <aside class="panel chat-history" aria-label="会话历史"></aside>
+        <dialog class="remove-dialog" aria-labelledby="remove-heading">
+          <form>
+            <h2 id="remove-heading">删除当前会话？</h2>
+            <p class="subtle">该会话及其消息将从历史记录中删除。</p>
+            <div class="button-row">
+              <button type="button" class="button secondary" data-action="cancel-remove" autofocus>取消</button>
+              <button type="submit" class="button danger">删除会话</button>
+            </div>
           </form>
-        </section>
-        ${teaching ? `<aside class="panel chat-history" aria-label="会话历史"></aside>
-          <dialog class="remove-dialog" aria-labelledby="remove-heading">
-            <form>
-              <h2 id="remove-heading">删除当前会话？</h2>
-              <p class="subtle">该会话及其消息将从历史记录中删除。</p>
-              <div class="button-row">
-                <button type="button" class="button secondary" data-action="cancel-remove" autofocus>取消</button>
-                <button type="submit" class="button danger">删除会话</button>
-              </div>
-            </form>
-          </dialog>` : ""}
-      </div>`);
+        </dialog>
+      </div>`) : panel;
     root = container.firstElementChild;
     const input = root.querySelector("textarea");
     const form = root.querySelector(".chat-form");

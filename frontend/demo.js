@@ -121,18 +121,40 @@ function teachingReply(question) {
   return ["演示课件里暂时没有匹配的内容。试着问「什么是多态？」或「Python 列表和元组有什么区别？」。"];
 }
 
-function consult(data) {
-  let ids = [];
-  if (/前端|网页|html/i.test(data.message)) ids = ["c_frontend"];
-  else if (/后端|java/i.test(data.message)) ids = ["c_java"];
-  else if (/数据库|sql/i.test(data.message)) ids = ["c_db"];
-  else if (/入门|零基础|python|人工智能/i.test(data.message)) ids = ["c_python"];
+const demoCourseDescriptions = {
+  c_frontend: "用 HTML、CSS 和 JavaScript 搭建一个可以交互的网页。",
+  c_python: "从变量、列表和循环入手，再练习函数及异常处理。",
+  c_java: "从 Java 语法与面向对象入手，再了解后端服务如何处理请求。",
+  c_db: "用 SQL 查询、筛选和汇总表格数据。",
+};
+const salesTopics = new Map();
+
+function consult({ conversationId, userId, message }) {
+  const key = `${userId}/${conversationId}`;
+  let courseId = salesTopics.get(key);
+  let suggested;
+  if (/前端|网页|html/i.test(message)) suggested = "c_frontend";
+  else if (/数据库|sql/i.test(message)) suggested = "c_db";
+  else if (/python|人工智能|数据分析/i.test(message)) suggested = "c_python";
+  else if (/后端|java/i.test(message)) suggested = "c_java";
+
+  if (suggested) courseId = suggested;
+  let answer;
+  if (/费用|学费|价格|报名|多久|多长时间|时长/.test(message)) {
+    answer = "演示中没有实时费用、开课时间和课表。可以告诉我你每周能学多久，我会帮你安排入门顺序。";
+  } else if (/零基础|初学|入门|适合我/.test(message)) {
+    courseId ??= "c_python";
+    answer = `零基础可以先学「${courses[courseId]}」。${demoCourseDescriptions[courseId]}每次先做一个小练习，能独立完成后再往下学。`;
+  } else if (courseId) {
+    answer = `可以从「${courses[courseId]}」开始。${demoCourseDescriptions[courseId]}你是想了解入门顺序，还是有一个想完成的项目？`;
+  } else {
+    answer = "你想做网页、开发后端服务，还是处理数据？也可以说说你已有的编程基础。";
+  }
+  if (courseId) salesTopics.set(key, courseId);
   return {
-    conversationId: data.conversationId,
-    answer: ids.length
-      ? `可以从「${courses[ids[0]]}」开始。你可以继续介绍自己的基础和学习目标，方便缩小选课范围。`
-      : "你对 Web 前端、Java 后端、Python 入门或数据库哪个方向更感兴趣？",
-    courses: ids.map((courseId) => ({ courseId, title: courses[courseId] })),
+    conversationId,
+    answer,
+    courses: courseId ? [{ courseId, title: courses[courseId], description: demoCourseDescriptions[courseId] }] : [],
     leadCaptured: false,
   };
 }
