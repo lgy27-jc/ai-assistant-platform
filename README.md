@@ -205,11 +205,20 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 
 ### 5.12 外部课程与销售配置
 
-- 自主练习的 `GET /practice/courses` 依赖 MBZ 账号/token：
-  `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD`，或 `MBZ_TOKEN`；
-- 未配置时返回 502，本地缓存只兜底视频，不兜底已购课程；
+- **默认（无需凭据）**：组长在 `api/main.py` 注入公共课程目录适配器
+  `composition/course_catalog.py`，走 `getFrontCourseList` + `getFrontCourseInfo`
+  两个免登录接口，拉真实课程与视频 `duration`（秒）、`summary`、`courseDocument`，
+  练习出题（FR-012）与章节考试（FR-036）可直接用真实课件内容。
+  30 分钟 TTL 缓存 + 一次快照供 courses/videos 两端复用，避免每次请求打 32 次详情。
+- **真实已购语义**：配置 `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD` 或 `MBZ_TOKEN` 后，
+  公共目录自动让位给组员交付的 `MbzCourseClient`（`getUsersCourseList`），
+  保持"已购"边界；未配置公共目录时返回 502。
+- 开关：`MBZ_PUBLIC_CATALOG_ENABLED=false` 可关闭公共目录；
+  `COURSE_API_BASE_URL` 留空回落到 `https://www.mbz-edu.cn`；
+  `MBZ_PUBLIC_CATALOG_CACHE_MINUTES` 控制缓存时长。
 - 销售本地演示建议 `SALES_FAQ_MODE=markdown`；生产用 DenseFaq 时保持为空；
-- 完整变量见 [.env.example](.env.example)。
+- 完整变量见 [.env.example](.env.example)。真实数据冒烟：
+  `MBZ_LIVE_SMOKE=1 pytest tests/composition/test_live_mbz_smoke.py -q`。
 
 ---
 

@@ -34,6 +34,8 @@ def isolated_runtime(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_PROVIDER", "fake")
     monkeypatch.setenv("EMBEDDING_PROVIDER", "fake")
     monkeypatch.setenv("MILVUS_URI", str(tmp_path / "milvus.db"))
+    # 组长注入的公共课程目录会触网；所有测试统一关闭，需要时用 MockTransport 显式测。
+    monkeypatch.setenv("MBZ_PUBLIC_CATALOG_ENABLED", "false")
     monkeypatch.setenv("DEBUG", "false")
     reset_all()
     yield

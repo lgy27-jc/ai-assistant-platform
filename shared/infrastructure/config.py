@@ -80,9 +80,13 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
 
     # ---- 外部系统 ----
+    # 既有课程系统地址：留空时公共目录适配器回落到 https://www.mbz-edu.cn
     course_api_base_url: str = ""
     course_api_timeout: float = 10.0
     course_api_retries: int = 1
+    # 未配置 MBZ 凭据时是否注入免登录公共目录（已购语义仍走组员客户端）
+    mbz_public_catalog_enabled: bool = True
+    mbz_public_catalog_cache_minutes: int = 30
     vip_report_url: str = ""
 
     # ---- Web ----

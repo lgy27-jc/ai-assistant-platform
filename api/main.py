@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.handlers import register_exception_handlers
 from api.routes import include_domain_routers
 from api.routes.health import router as health_router
+from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.db.session import create_all
 from shared.infrastructure.observability import (
@@ -65,6 +66,38 @@ def check_llm_configuration(settings: Settings) -> None:
         logger.error(f"不支持的 LLM_PROVIDER={provider!r}：只能是 deepseek 或 fake（测试）")
 
 
+def has_mbz_purchased_credentials() -> bool:
+    """组员的已购客户端可用凭据（token 或账号密码）是否已配置。"""
+    import os
+
+    return bool(
+        (os.getenv("MBZ_TOKEN") or "").strip()
+        or ((os.getenv("MBZ_MEMBER_MOBILE") or "").strip()
+            and (os.getenv("MBZ_MEMBER_PASSWORD") or "").strip())
+    )
+
+
+def install_course_catalog(app: FastAPI, settings: Settings) -> bool:
+    """未配置已购凭据时注入免登录公共目录，让练习/考试拿到真实课件数据。
+
+    这是组长侧装配：不修改组员代码，仅覆盖 FastAPI 依赖。
+    配置了凭据时保持组员的已购客户端，不改变"已购"语义。
+    """
+    if not settings.mbz_public_catalog_enabled or has_mbz_purchased_credentials():
+        return False
+    from composition.course_catalog import PublicMbzCourseCatalog
+
+    catalog = PublicMbzCourseCatalog(
+        settings, cache_ttl=settings.mbz_public_catalog_cache_minutes * 60
+    )
+    app.dependency_overrides[get_course_client] = lambda: catalog
+    logger.info(
+        "public MBZ course catalog injected",
+        base_url=settings.course_api_base_url or "https://www.mbz-edu.cn",
+    )
+    return True
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(logging.DEBUG if settings.debug else logging.INFO)
@@ -92,6 +125,7 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+    install_course_catalog(app, settings)
 
     app.include_router(health_router)
     app.include_router(health_router, prefix="/api/v1")
