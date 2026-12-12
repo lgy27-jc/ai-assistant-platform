@@ -1,11 +1,31 @@
-import { demoRequest } from "./demo.js";
+import { courses } from "./config.js";
+import { salesCourses } from "./sales-courses.js";
+
+const publicTitles = new Map(salesCourses.map(({ id, title }) => [id, title]));
+
+function normalizePurchasedCourses(data) {
+  if (!Array.isArray(data?.courses)) throw new Error("暂时无法获取已购课程，请稍后重试。");
+  const result = new Map();
+  for (const course of data.courses) {
+    // Never coerce the platform's long course IDs to JavaScript numbers.
+    const id = course.courseId;
+    if (!id || result.has(id)) continue;
+    const title = course.title?.trim() || publicTitles.get(id)
+      || (Object.hasOwn(courses, id) ? courses[id] : `课程 ${id}`);
+    result.set(id, { ...course, title });
+  }
+  return { courses: [...result.values()] };
+}
 
 export function createClient(settings) {
   const { baseUrl, mode, studentId } = settings;
   const studentQuery = { studentId };
 
   async function request(path, { method = "GET", data, query = {} } = {}) {
-    if (mode === "demo") return demoRequest(path, { method, data, query });
+    if (mode === "demo") {
+      const { demoRequest } = await import("./demo.js");
+      return demoRequest(path, { method, data, query });
+    }
 
     const params = new URLSearchParams(query);
     const url = `${baseUrl}/api/v1${path}${params.size ? `?${params}` : ""}`;
@@ -17,7 +37,7 @@ export function createClient(settings) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         }),
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(method === "POST" ? 300_000 : 120_000),
       });
     } catch (error) {
       if (error.name === "TimeoutError") throw new Error("请求超时，请稍后重试。");
@@ -25,11 +45,11 @@ export function createClient(settings) {
     }
 
     const envelope = await response.json().catch(() => null);
-    if (response.ok && envelope?.code === 0) return envelope.data;
+    if (response.ok && envelope?.code === 0 && envelope.data != null) return envelope.data;
     const traceId = envelope?.traceId ?? response.headers.get("X-Trace-Id");
-    const reason = envelope?.code
-      ? envelope.message
-      : `后端未返回业务响应（HTTP ${response.status}），请确认已挂载对应接口。`;
+    const reason = path === "/sales/chat" ? "暂时无法完成咨询，请稍后重试。"
+      : envelope?.code && envelope.message ? envelope.message
+        : `后端未返回业务响应（HTTP ${response.status}），请确认已挂载对应接口。`;
     throw new Error(traceId ? `${reason} 请求编号 ${traceId}` : reason);
   }
 
@@ -37,8 +57,8 @@ export function createClient(settings) {
     ask: (conversationId, question) => request("/teaching/ask", {
       method: "POST", data: { conversationId, studentId, question },
     }),
-    consult: (conversationId, userId, message) => request("/sales/chat", {
-      method: "POST", data: { conversationId, userId, message },
+    consult: (conversationId, userId, { message, clientMessageId, selection }) => request("/sales/chat", {
+      method: "POST", data: { conversationId, userId, message, clientMessageId, selection },
     }),
     conversations: (page) => request("/teaching/conversations", {
       query: { ...studentQuery, page, pageSize: 20 },
@@ -50,7 +70,7 @@ export function createClient(settings) {
       method: "DELETE", query: studentQuery,
     }),
     analytics: () => request(`/analytics/student/${encodeURIComponent(studentId)}`),
-    purchasedCourses: () => request("/practice/courses", { query: studentQuery }),
+    purchasedCourses: () => request("/practice/courses", { query: studentQuery }).then(normalizePurchasedCourses),
     availableVideos: (courseId, scope) => request("/practice/available-videos", {
       query: { ...studentQuery, courseId, scope },
     }),
@@ -58,7 +78,9 @@ export function createClient(settings) {
       method: "POST",
       data: {
         studentId,
-        courseDocument: videos.map((video) => video.contentMd || video.summary).filter(Boolean).join("\n\n"),
+        // A partial document would bypass server-side retrieval and missing-content warnings.
+        courseDocument: videos.every((video) => video.contentMd?.trim())
+          ? videos.map((video) => video.contentMd).join("\n\n") : "",
         videos: videos.map(({ videoId }) => ({ videoId })),
       },
     }),

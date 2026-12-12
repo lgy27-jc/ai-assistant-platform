@@ -371,6 +371,21 @@ dialog .button-row { justify-content: flex-end; }
 .consult-chat .chat-log { flex: 1; height: auto; min-height: 70px; padding: 13px; }
 .consult-chat .chat-welcome { padding: 6px 4px; }
 .consult-chat .prompts { margin-top: 12px; }
+.consult-chat .sales-options button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 0;
+  text-align: left;
+  color: var(--blue-dark);
+  background: transparent;
+  border: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.consult-chat .sales-options button:enabled:hover strong { text-decoration: underline; }
+.consult-chat .sales-options button:disabled { color: var(--muted); opacity: 1; cursor: default; }
+.consult-chat .sales-options small { font-size: 12px; color: var(--muted); }
 .consult-chat .chat-error { flex: none; }
 .consult-chat .chat-error .notice { margin-inline: 10px; }
 .consult-chat .chat-form { flex: none; padding: 9px 10px; }

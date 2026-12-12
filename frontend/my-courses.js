@@ -1,10 +1,5 @@
-import { courses } from "./config.js";
 import { courseCatalog } from "./course-catalog.js";
 import { empty, escape, icon, notice, retry, workspace } from "./ui.js";
-
-function courseTitle({ courseId, title }) {
-  return title?.trim() || (Object.hasOwn(courses, courseId) ? courses[courseId] : `课程 ${courseId}`);
-}
 
 function duration(seconds) {
   if (!(seconds > 0)) return "";
@@ -40,7 +35,7 @@ function courseCard(course, index, baseUrl) {
         ${cover ? `<img class="owned-cover" src="${escape(cover)}" alt="" loading="${loading}" referrerpolicy="no-referrer">` : ""}
       </span>
       <span class="owned-copy">
-        <strong>${escape(courseTitle(course))}</strong>
+        <strong>${escape(course.title)}</strong>
         ${details.length ? `<span class="owned-meta">${details.map((text) => `<span>${escape(text)}</span>`).join(" · ")}</span>` : ""}
         <span class="owned-open">查看目录 ${icon("arrow")}</span>
       </span>
@@ -98,7 +93,6 @@ export function mountMyCourses(container, api, baseUrl) {
     try {
       const result = await api.purchasedCourses();
       if (!list.isConnected) return;
-      if (!Array.isArray(result?.courses)) throw new Error("暂时无法获取已购课程，请稍后重试。");
       purchased = result.courses;
       count.textContent = `${purchased.length} 门`;
       list.innerHTML = purchased.length
@@ -113,7 +107,7 @@ export function mountMyCourses(container, api, baseUrl) {
   async function openDirectory(course) {
     current = course;
     const id = ++request;
-    dialog.querySelector("h2").textContent = courseTitle(course);
+    dialog.querySelector("h2").textContent = course.title;
     lessons.innerHTML = notice("正在加载课时…");
     if (!dialog.open) dialog.showModal();
     lessons.scrollTop = 0;

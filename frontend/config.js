@@ -1,8 +1,9 @@
+// Local static previews use FastAPI directly. Deployed sites proxy /api on the same origin.
+const site = globalThis.location;
 export const defaultSettings = {
-  mode: "demo",
-  baseUrl: "http://127.0.0.1:8000",
+  mode: "live",
+  baseUrl: site?.port === "5173" ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
   studentId: "stu_1",
-  courseIds: "",
 };
 
 export const courses = {

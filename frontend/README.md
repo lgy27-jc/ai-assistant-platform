@@ -1,22 +1,25 @@
 # 码聪学前端
 
-在仓库根目录启动静态服务。前端使用浏览器原生模块，无需安装 npm 依赖。
+前端使用浏览器原生模块，无需安装 npm 依赖。在仓库根目录用已安装项目依赖的 Python 环境启动后端，另开终端启动前端。
+
+```bash
+uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
 
 ```bash
 python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ```
 
-访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。默认使用演示学员 `stu_1`。在个人中心可离线查看已购课程，体验助教答疑、自主练习、章节练习、批改回顾及学情分析。助教历史和已完成练习保存在当前浏览器中。在首页或课程展示页，点击右下角的「小聪助手」可打开课程咨询，可拖动机器人或窗口标题栏。演示对话和评分使用本地示例。
+访问 [码聪学](http://127.0.0.1:5173)。首页和课程页可通过右下角的「小聪助手」咨询，个人中心提供我的课程、智能助教、两种练习和学情分析。
 
 ## 联调
 
-1. 按仓库根目录的说明启动已挂载业务路由的 FastAPI 服务。
-2. 在 [config.js](config.js) 的 `defaultSettings` 中将 `mode` 设为 `"live"`，填写后端地址 `baseUrl`（例如 `http://127.0.0.1:8000`，无需添加 `/api/v1`）及测试学员 ID `studentId`，然后刷新页面。
-3. 练习页默认使用演示课程 ID。可在 `courseIds` 中填写联调环境的课程 ID，多个 ID 用逗号分隔。这不会改变「我的课程」的已购列表。
-
-个人中心已移除连接配置表单。浏览器此前保存的联调配置仍优先使用。需要恢复默认值时，在开发者工具中移除本地存储项 `mabangzhi:settings` 并刷新。
-
-网络层遵循 [API 契约](../docs/api-contract.md) 并识别更新后的批改学员 ID 字段。联调模式直接发请求并显示接口错误与请求编号。若 FastAPI 限制跨域，需要允许前端服务的来源（例如 `http://127.0.0.1:5173`）。学员 ID 是本地联调输入，正式环境需接入平台登录态。
+- [config.js](config.js) 默认使用 `live` 模式。静态服务端口为 `5173` 时请求同一主机的 `8000` 端口，其他端口通过当前站点的 `/api/v1` 路径请求，适配仓库的 Nginx 代理。跨域开发时，后端的 `CORS_ORIGINS` 需允许前端来源。
+- 默认联调学员为 `stu_1`。浏览器已有的 `mabangzhi:settings` 仅在 `mode` 为 `live` 时读取 `baseUrl` 和 `studentId`，地址不带 `/api/v1`。清除此项并刷新可恢复默认值。当前后端没有登录和用户资料接口，用户信息根据学员标识和学情接口展示。
+- 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端需要配置 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD`。课程归属由后端的课程系统账号决定，切换学员 ID 不会切换该账号。凭据仅放在后端。未配置时显示服务端错误和请求编号，可在配置后重试。
+- 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
+- 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
+- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理。使用 Node.js 22.13 或更新版本，无需启动后端。
 
 ## 首页与课程展示
 
@@ -24,7 +27,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 ### 更新公开课程目录
 
-页面读取 [sales-courses.js](sales-courses.js) 静态快照，独立于个人中心的演示课和已购列表。使用 Node.js 22.13 或更新版本在仓库根目录执行以下命令，仅导出指定 SQLite 数据库中 `course` 表的公开字段。数据库位于其他工作树时，最后一个参数可使用绝对路径。
+页面读取 [sales-courses.js](sales-courses.js) 静态快照，用于公开课程展示，也在已购课程缺失标题时按编号补充课名。使用 Node.js 22.13 或更新版本在仓库根目录执行以下命令，仅导出指定 SQLite 数据库中 `course` 表的公开字段。数据库位于其他工作树时，最后一个参数可使用绝对路径。
 
 ```sh
 node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db

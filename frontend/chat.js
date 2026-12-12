@@ -17,7 +17,19 @@ const chatContent = {
   },
 };
 
-function messageMarkup({ role, message, sources, courses }, assistantName) {
+function salesOptions(table, active) {
+  if (!table?.rows?.length) return "";
+  return `<ul class="course-suggestions sales-options">
+    ${table.rows.map((row, index) => `<li>
+      <button type="button" data-action="select-option" data-index="${index}" ${active ? "" : "disabled"}>
+        <strong>${escape(row.number)}. ${escape(row.name)}</strong>
+        ${row.description ? `<small>${escape(row.description)}</small>` : ""}
+      </button>
+    </li>`).join("")}
+  </ul>`;
+}
+
+function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded }, assistantName, active) {
   const isUser = role === "user";
   return `<li class="message ${isUser ? "message-user" : ""}">
     <span class="message-author">${isUser ? "你" : assistantName}</span>
@@ -26,12 +38,16 @@ function messageMarkup({ role, message, sources, courses }, assistantName) {
       ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
-      ${courses?.length ? `<ul class="course-suggestions">
+      ${salesOptions(table, active)}
+      ${courses?.length && table?.kind !== "course" ? `<ul class="course-suggestions">
         ${courses.map((course) => `<li><strong>${escape(course.title)}</strong>
           ${course.description ? `<p>${escape(course.description)}</p>` : ""}
           ${course.durationMinutes ? `<p>${escape(course.durationMinutes)} 分钟</p>` : ""}
         </li>`).join("")}
       </ul>` : ""}
+      ${faqSources?.length ? `<p class="sources">参考资料 · ${escape(faqSources.join("、"))}</p>` : ""}
+      ${leadCaptured ? '<p class="sources">联系方式已登记</p>' : ""}
+      ${handoffRecorded ? '<p class="sources">已记录人工咨询需求</p>' : ""}
     </div>
   </li>`;
 }
@@ -45,6 +61,7 @@ export function createChatView(kind, api, userId) {
   let draft = "";
   let error = "";
   let awaitingReply = false;
+  let pendingTurn;
   let loadingMessages = false;
   let messagePage = 1;
   let moreMessages = false;
@@ -63,7 +80,7 @@ export function createChatView(kind, api, userId) {
 
     root.querySelector(".message-region").innerHTML = `
       ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
-      ${messages.length ? `<ol class="message-list">${messages.map((message) => messageMarkup(message, teaching ? "码聪学" : content.title)).join("")}</ol>` : ""}
+      ${messages.length ? `<ol class="message-list">${messages.map((message, index) => messageMarkup(message, teaching ? "码聪学" : content.title, !busy && index === messages.length - 1)).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages && !error
         ? `<div class="chat-welcome">
           ${teaching ? `<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
@@ -133,6 +150,7 @@ export function createChatView(kind, api, userId) {
   function newConversation() {
     conversationId = newId();
     messages = [];
+    pendingTurn = undefined;
     draft = "";
     error = "";
     messagePage = 1;
@@ -174,24 +192,38 @@ export function createChatView(kind, api, userId) {
     }
   }
 
-  async function send() {
-    const question = draft.trim();
-    if (!question || awaitingReply || loadingMessages || confirming) return;
-    const outgoing = { role: "user", message: question };
+  async function send(optionIndex) {
+    if (awaitingReply || loadingMessages || confirming) return;
+    const table = messages.at(-1)?.table;
+    const row = table?.rows?.[optionIndex];
+    if (optionIndex !== undefined && !row) return;
+    const question = row ? row.name : draft.trim();
+    if (!question) return;
     const id = conversationId;
-    messages.push(outgoing);
-    draft = "";
+    if (!teaching) {
+      const selection = row ? { tableId: table.tableId, itemId: row.itemId } : undefined;
+      // Reuse the idempotency key only when retrying the same text and option.
+      if (!pendingTurn || pendingTurn.message !== question
+          || pendingTurn.selection?.tableId !== selection?.tableId
+          || pendingTurn.selection?.itemId !== selection?.itemId) {
+        pendingTurn = { message: question, selection, clientMessageId: newId() };
+      }
+    }
+    const message = teaching ? question : question.replace(/(^|\D)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g, "$1$2****$3");
+    messages.push({ role: "user", message });
+    if (!row) draft = "";
     error = "";
     awaitingReply = true;
     showConversation(true);
     showHistory();
     try {
-      const result = await (teaching ? api.ask(id, question) : api.consult(id, userId, question));
+      const result = await (teaching ? api.ask(id, question) : api.consult(id, userId, pendingTurn));
+      pendingTurn = undefined;
       conversationId = result.conversationId ?? id;
-      messages.push({ role: "assistant", message: result.answer, sources: result.sources, courses: result.courses });
+      messages.push({ ...result, role: "assistant", message: result.answer });
     } catch (failure) {
       messages.pop();
-      draft = question;
+      if (!row) draft = question;
       error = failure.message;
     } finally {
       awaitingReply = false;
@@ -284,6 +316,7 @@ export function createChatView(kind, api, userId) {
       }
       switch (button?.dataset.action) {
         case "new": newConversation(); break;
+        case "select-option": void send(Number(button.dataset.index)); break;
         case "earlier": void loadMessages(conversationId, true); break;
         case "reload-history": void loadHistory(); break;
         case "history-prev": void loadHistory(historyPage - 1); break;

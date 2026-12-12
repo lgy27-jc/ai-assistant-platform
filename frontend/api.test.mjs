@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createClient } from "./api.js";
+import { defaultSettings } from "./config.js";
+import { salesCourses } from "./sales-courses.js";
+
+const studentId = "学员 + 1";
+const courseId = "1947866074820304898";
+const api = createClient({ ...defaultSettings, baseUrl: "https://app.test", studentId });
+
+function capture(t, data = {}) {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
+    requests.push({ url: new URL(url), method, data: body && JSON.parse(body) });
+    return Response.json({ code: 0, data });
+  });
+  return requests;
+}
+
+test("已购课程来自服务端，按原始 ID 补名、去重并拉取视频", async (t) => {
+  const requests = capture(t, { courses: [
+    { courseId, title: "" }, { courseId, title: "" }, { courseId: "live", title: "接口课程" },
+  ] });
+  const { courses } = await api.purchasedCourses();
+  assert.equal(courses.length, 2);
+  assert.equal(courses[0].courseId, courseId);
+  assert.equal(courses[0].title, salesCourses.find(item => item.id === courseId)?.title ?? "课程 " + courseId);
+  assert.equal(courses[1].title, "接口课程");
+  assert.equal(requests[0].url.pathname, "/api/v1/practice/courses");
+  assert.equal(requests[0].url.searchParams.get("studentId"), studentId);
+  for (const scope of ["completed", "course"]) {
+    await api.availableVideos(courses[0].courseId, scope);
+    const { url } = requests.at(-1);
+    assert.equal(url.pathname, "/api/v1/practice/available-videos");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { studentId, courseId, scope });
+  }
+});
+
+test("无已购课程时不补演示数据，后端错误保留请求编号", async (t) => {
+  const requests = capture(t, { courses: [] });
+  assert.deepEqual(await api.purchasedCourses(), { courses: [] });
+  assert.equal(requests.length, 1);
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 50200, message: "课程接口未配置", traceId: "test-trace" }, { status: 502 },
+  ));
+  await assert.rejects(api.purchasedCourses(), /课程接口未配置.*test-trace/);
+});
+
+test("自主练习仅发送完整课件，缺页时由服务端按视频编号补全", async (t) => {
+  const requests = capture(t);
+  const videos = [
+    { videoId: "a", contentMd: "第一节" }, { videoId: "b", contentMd: "", summary: "只有摘要" },
+  ];
+  await api.generatePractice(videos);
+  assert.deepEqual(requests[0].data, { studentId, courseDocument: "", videos: [{ videoId: "a" }, { videoId: "b" }] });
+  videos[1].contentMd = "第二节";
+  await api.generatePractice(videos);
+  assert.equal(requests[1].data.courseDocument, "第一节\n\n第二节");
+});
+
+test("章节练习只提交本章摘要，批改和回顾使用同一学员", async (t) => {
+  const requests = capture(t);
+  const video = { videoId: "v", title: "课程介绍", summary: "摘要" };
+  await api.generateExam(courseId, "课程", "ch", [{ ...video, contentMd: "正文" }]);
+  assert.deepEqual(requests[0].data, { studentId, courseId, courseTitle: "课程", chapterId: "ch", videos: [video] });
+  const answers = [{ questionId: "q", answer: [0, 2] }];
+  await api.grade("pr", answers);
+  assert.deepEqual(requests[1].data, { studentId, practiceId: "pr", answers });
+  await api.history("chapter_exam");
+  assert.deepEqual(Object.fromEntries(requests[2].url.searchParams), { studentId, sessionType: "chapter_exam" });
+  await api.review("pr");
+  assert.equal(requests[3].url.searchParams.get("studentId"), studentId);
+});
+
+test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
+  const requests = capture(t);
+  const turn = { message: "前端开发", clientMessageId: "msg", selection: { tableId: "table", itemId: "frontend" } };
+  await api.consult("c", "visitor", turn);
+  assert.equal(requests[0].url.pathname, "/api/v1/sales/chat");
+  assert.deepEqual(requests[0].data, { conversationId: "c", userId: "visitor", ...turn });
+  await api.ask("t", "什么是多态？");
+  assert.deepEqual(requests[1].data, { conversationId: "t", studentId, question: "什么是多态？" });
+  await api.conversations(1);
+  assert.equal(requests.at(-1).url.pathname, "/api/v1/teaching/conversations");
+  assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId, page: "1", pageSize: "20" });
+  await api.messages("会话 #1", 2);
+  assert.equal(requests.at(-1).url.pathname, "/api/v1/teaching/conversations/" + encodeURIComponent("会话 #1"));
+  assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId, page: "2", pageSize: "20" });
+  await api.removeConversation("会话 #1");
+  assert.equal(requests.at(-1).method, "DELETE");
+  assert.equal(requests.at(-1).url.searchParams.get("studentId"), studentId);
+  await api.analytics();
+  assert.equal(requests.at(-1).url.pathname, "/api/v1/analytics/student/" + encodeURIComponent(studentId));
+});

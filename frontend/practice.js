@@ -1,4 +1,3 @@
-import { courses } from "./config.js";
 import { courseCatalog } from "./course-catalog.js";
 import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
@@ -93,17 +92,14 @@ function resultMarkup(result, questions, active) {
   </div>`;
 }
 
-export function createPracticeView(api, settings, sessionType) {
+export function createPracticeView(api, sessionType) {
   const byChapter = sessionType === "chapter_exam";
   const title = byChapter ? "章节练习" : "自主练习";
   const description = byChapter ? "选择课程和章节，围绕本章内容练习。" : "选几节学过的视频，练习想巩固的知识点。";
-  const configuredIds = settings.mode === "live" ? settings.courseIds : "";
-  const courseIds = [...new Set(configuredIds.split(/[,，]/).map((value) => value.trim()).filter(Boolean))];
-  const courseList = courseIds.length ? courseIds : Object.keys(courses);
-  const titleFor = (id) => Object.hasOwn(courses, id) ? courses[id] : id;
+  let courseList = [];
   let root;
   let tab = "practice";
-  let courseId = courseList[0];
+  let courseId = "";
   let videos = [];
   let checked = new Set();
   let chapters = new Map();
@@ -137,11 +133,12 @@ export function createPracticeView(api, settings, sessionType) {
   }
 
   function picker(label, name, options, artwork) {
+    const placeholder = videoStatus === "loading" ? "正在加载…" : name === "courseId" ? "暂无课程" : "暂无章节";
     return `<label class="field">${label}
       <span class="practice-picker">
         ${artwork}
         <select name="${name}" ${options.length ? "" : "disabled"}>
-          ${options.join("") || `<option value="">${videoStatus === "loading" ? "正在加载…" : "暂无章节"}</option>`}
+          ${options.join("") || `<option value="">${placeholder}</option>`}
         </select>
         ${icon("next")}
       </span>
@@ -150,8 +147,8 @@ export function createPracticeView(api, settings, sessionType) {
 
   function courseField() {
     const portrait = courseCatalog.find(({ id }) => courseId === id)?.portrait;
-    const options = courseList.map((id) =>
-      `<option value="${escape(id)}" ${courseId === id ? "selected" : ""}>${escape(titleFor(id))}</option>`);
+    const options = courseList.map(({ courseId: id, title }) =>
+      `<option value="${escape(id)}" ${courseId === id ? "selected" : ""}>${escape(title)}</option>`);
     return picker("学习课程", "courseId", options, portrait
       ? `<img src="./assets/${portrait}" width="28" height="28" alt="">` : icon("library"));
   }
@@ -209,7 +206,7 @@ export function createPracticeView(api, settings, sessionType) {
     const selected = selectedVideos();
     const seconds = selected.reduce((sum, video) => sum + (Number(video.durationSeconds) || 0), 0);
     const valid = byChapter
-      ? selected.some(({ summary }) => summary?.trim())
+      ? selected.length > 0
       : seconds >= 2700 && seconds <= 7200;
     return { selected, seconds, valid };
   }
@@ -222,8 +219,8 @@ export function createPracticeView(api, settings, sessionType) {
     const status = form.querySelector(".selection-status");
     status.textContent = !byChapter
       ? `已选 ${selected.length} 节，共 ${length} 分钟`
-      : selected.length ? `本章有 ${selected.length} 节视频${valid ? "" : "，暂无可用摘要"}` : "暂无可练习的章节";
-    if (videoStatus !== "ready") status.textContent = "";
+      : selected.length ? `本章有 ${selected.length} 节视频` : "暂无可练习的章节";
+    if (videoStatus !== "ready" || !courseId) status.textContent = "";
     status.classList.toggle("valid", valid);
     const preview = form.querySelector(".chapter-videos");
     if (preview) {
@@ -241,9 +238,11 @@ export function createPracticeView(api, settings, sessionType) {
     const searchable = hasVideos && videos.length > 8;
     let choices;
     if (videoStatus === "loading") {
-      choices = notice("正在加载视频…");
+      choices = notice(courseId ? "正在加载视频…" : "正在加载已购课程…");
     } else if (videoStatus === "error") {
       choices = notice(videoError, "error") + retry("reload-videos");
+    } else if (!courseId) {
+      choices = '<p class="empty-state">还没有购买课程，<a href="#courses">去选课</a></p>';
     } else if (byChapter) {
       choices = chapters.size
         ? '<ul class="chapter-videos" aria-label="本章视频"></ul>'
@@ -416,9 +415,18 @@ export function createPracticeView(api, settings, sessionType) {
     taskError = "";
     render();
     try {
-      const response = await api.availableVideos(courseId, byChapter ? "course" : "completed");
-      if (request !== videoRequest) return;
-      videos = response.videos ?? [];
+      if (!courseList.length) {
+        const result = await api.purchasedCourses();
+        if (request !== videoRequest) return;
+        courseList = result.courses;
+        courseId = courseList[0]?.courseId ?? "";
+        render();
+      }
+      if (courseId) {
+        const response = await api.availableVideos(courseId, byChapter ? "course" : "completed");
+        if (request !== videoRequest) return;
+        videos = response.videos ?? [];
+      }
       if (byChapter) {
         chapters = groupChapters(videos);
         chapterId = chapters.keys().next().value ?? "";
@@ -439,7 +447,7 @@ export function createPracticeView(api, settings, sessionType) {
     taskError = "";
     render();
     try {
-      const courseTitle = titleFor(courseId);
+      const courseTitle = courseList.find((course) => course.courseId === courseId).title;
       const result = byChapter
         ? await api.generateExam(courseId, courseTitle, chapterId, selected)
         : await api.generatePractice(selected);
@@ -611,6 +619,6 @@ export function createPracticeView(api, settings, sessionType) {
     });
     render();
     if (tab === "history" && !review) void loadHistory();
-    else if (!videoRequest) void loadVideos();
+    else if (!videoRequest || videoStatus === "error" || (!courseId && videoStatus === "ready")) void loadVideos();
   };
 }

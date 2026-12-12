@@ -25,15 +25,20 @@ const navigation = document.querySelectorAll(".site-nav a");
 const consultation = setupConsultation();
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const savedSettings = readLocal("settings", null);
-const settings = savedSettings?.mode === "live" ? { ...defaultSettings, ...savedSettings } : defaultSettings;
+const settings = { ...defaultSettings };
+if (settings.mode === "live" && savedSettings?.mode === "live") {
+  const { baseUrl, studentId } = savedSettings;
+  if (typeof baseUrl === "string") settings.baseUrl = baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
+  if (typeof studentId === "string" && studentId.trim()) settings.studentId = studentId.trim();
+}
 const api = createClient(settings);
 const visitorId = readLocal("visitor", null) || newId();
 writeLocal("visitor", visitorId);
 const views = {
   "center/courses": (container) => mountMyCourses(container, api, settings.baseUrl),
   "center/teaching": createChatView("teaching", api, visitorId),
-  "center/practice": createPracticeView(api, settings, "practice"),
-  "center/chapter": createPracticeView(api, settings, "chapter_exam"),
+  "center/practice": createPracticeView(api, "practice"),
+  "center/chapter": createPracticeView(api, "chapter_exam"),
   "center/analytics": (container) => mountAnalytics(container, api),
 };
 consultation.mount(createChatView("sales", api, visitorId));
