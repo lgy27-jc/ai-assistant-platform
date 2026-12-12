@@ -22,36 +22,59 @@ from shared.infrastructure.vectorstore import build_collection, drop_collection
 
 from ..domain.chunking import split_markdown
 from ..domain.models import Chunk
+from .catalog import Course, collection_base, course_for, folder_of
 
 logger = logging.getLogger(__name__)
 
 _CHAPTER_PREFIX = re.compile(r"^(\d+)[-_]")
 
 
-def chapter_id_for(path: Path, fallback_index: int) -> str:
+def chapter_id_for(path: Path, fallback_index: int, prefix: str = "py") -> str:
     """`01-python-basics.md` -> `ch_py_1`；无法解析时用顺序号兜底。"""
     matched = _CHAPTER_PREFIX.match(path.stem)
     number = int(matched.group(1)) if matched else fallback_index
-    return f"ch_py_{number}"
+    return f"ch_{prefix}_{number}"
+
+
+def load_course_chunks(docs_dir: str | Path) -> dict[Course, list[Chunk]]:
+    """按课程分组切块：根目录是 Python 基础，每个子目录各是一门课。
+
+    顺序固定（课程按目录名、文件按文件名），因为 chunk id 是按写入顺序生成的——
+    顺序一变，重建后旧的 id 就指向别的段落。
+    """
+    root = Path(docs_dir)
+    if not root.is_dir():
+        raise FileNotFoundError(f"课件目录不存在：{root.resolve()}")
+
+    groups: list[tuple[Course, list[Path]]] = []
+    root_files = sorted(root.glob("*.md"))
+    if root_files:
+        groups.append((course_for("python"), root_files))
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        files = sorted(folder.glob("*.md"))
+        if files:
+            groups.append((course_for(folder.name), files))
+
+    resolved: dict[Course, list[Chunk]] = {}
+    for course, files in groups:
+        chunks: list[Chunk] = []
+        for index, path in enumerate(files, 1):
+            text = path.read_text(encoding="utf-8")
+            chunks.extend(
+                split_markdown(text, chapter_id=chapter_id_for(path, index, course.prefix))
+            )
+        resolved[course] = chunks
+
+    if not resolved:
+        raise FileNotFoundError(f"课件目录下没有 .md 文件：{root.resolve()}")
+    return resolved
 
 
 def load_chunks(docs_dir: str | Path) -> list[Chunk]:
-    """读取目录下全部 Markdown 并切块（按文件名排序，保证 id 稳定）。"""
-    directory = Path(docs_dir)
-    if not directory.is_dir():
-        raise FileNotFoundError(f"课件目录不存在：{directory.resolve()}")
+    """读取全部课程的 Markdown 并切块（顺序同 `load_course_chunks`）。"""
+    grouped = load_course_chunks(docs_dir)
+    return [chunk for chunks in grouped.values() for chunk in chunks]
 
-    files = sorted(directory.glob("*.md"))
-    if not files:
-        raise FileNotFoundError(f"课件目录下没有 .md 文件：{directory.resolve()}")
-
-    chunks: list[Chunk] = []
-    for index, path in enumerate(files, 1):
-        text = path.read_text(encoding="utf-8")
-        chunks.extend(
-            split_markdown(text, chapter_id=chapter_id_for(path, index))
-        )
-    return chunks
 
 
 def ingest(
@@ -60,29 +83,44 @@ def ingest(
     docs_dir: str | Path | None = None,
     rebuild: bool = True,
 ) -> dict[str, object]:
-    """切块并写入向量库，返回统计信息。"""
+    """按课程分别切块入库（一门课一个集合），返回统计信息。"""
     settings = settings or get_settings()
-    directory = docs_dir or settings.docs_dir
+    directory = Path(docs_dir or settings.docs_dir)
 
-    chunks = load_chunks(directory)
-    if not chunks:
+    grouped = load_course_chunks(directory)
+    total = sum(len(chunks) for chunks in grouped.values())
+    if not total:
         raise ValueError("没有切出任何块，请检查课件内容是否为空")
 
-    if rebuild:
-        drop_collection(settings.teaching_collection, settings=settings)
-
-    collection = build_collection(
-        settings.teaching_collection,
-        [chunk.text for chunk in chunks],
-        settings=settings,
-        metadatas=[chunk.metadata() for chunk in chunks],
-    )
+    per_course: list[dict[str, object]] = []
+    for course, chunks in grouped.items():
+        base = collection_base(course, settings)
+        if rebuild:
+            drop_collection(base, settings=settings)
+        collection = build_collection(
+            base,
+            [chunk.text for chunk in chunks],
+            settings=settings,
+            metadatas=[chunk.metadata() for chunk in chunks],
+        )
+        per_course.append(
+            {
+                "course": course.slug,
+                "title": course.title,
+                "collection": collection,
+                "docsDir": str(folder_of(course, directory)),
+                "chunks": len(chunks),
+                "chapters": len({chunk.chapter_id for chunk in chunks}),
+            }
+        )
 
     stats = {
-        "collection": collection,
         "docsDir": str(directory),
-        "chunks": len(chunks),
-        "chapters": len({chunk.chapter_id for chunk in chunks}),
+        "chunks": total,
+        "chapters": sum(
+            len({chunk.chapter_id for chunk in chunks}) for chunks in grouped.values()
+        ),
+        "courses": per_course,
         "embeddingProvider": settings.embedding_provider,
     }
     logger.info("teaching knowledge ingested", extra=stats)
@@ -99,21 +137,23 @@ def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
 
     if args.check:
-        chunks = load_chunks(args.docs_dir or settings.docs_dir)
-        by_chapter: dict[str, int] = {}
-        for chunk in chunks:
-            by_chapter[chunk.chapter_id] = by_chapter.get(chunk.chapter_id, 0) + 1
-        print(f"共 {len(chunks)} 个切片：")
-        for chapter_id, count in sorted(by_chapter.items()):
-            print(f"  {chapter_id}: {count}")
+        grouped = load_course_chunks(args.docs_dir or settings.docs_dir)
+        total = sum(len(chunks) for chunks in grouped.values())
+        print(f"共 {total} 个切片：")
+        for course, chunks in grouped.items():
+            by_chapter: dict[str, int] = {}
+            for chunk in chunks:
+                by_chapter[chunk.chapter_id] = by_chapter.get(chunk.chapter_id, 0) + 1
+            print(f"[{course.slug}] {course.title}：{len(by_chapter)} 章 / {len(chunks)} 块")
+            for chapter_id, count in sorted(by_chapter.items()):
+                print(f"  {chapter_id}: {count}")
         return 0
 
     stats = ingest(settings, docs_dir=args.docs_dir)
-    print(
-        f"入库完成：集合 {stats['collection']}，"
-        f"{stats['chapters']} 章 / {stats['chunks']} 个切片，"
-        f"embedding={stats['embeddingProvider']}"
-    )
+    print(f"入库完成：{stats['chapters']} 章 / {stats['chunks']} 个切片，"
+          f"embedding={stats['embeddingProvider']}")
+    for row in stats["courses"]:
+        print(f"  {row['collection']}: {row['chapters']} 章 / {row['chunks']} 块")
     return 0
 
 

@@ -14,13 +14,14 @@ from shared.infrastructure.dependencies import LLM, AppSettings, DbSession
 
 from ..application.qa_service import TeachingQaService
 from ..domain.ports import ChunkRetrieverPort, ConversationRepositoryPort
+from ..infrastructure.catalog import collection_bases
 from ..infrastructure.conversation_repository import SqlConversationRepository
 from ..infrastructure.retriever import VectorChunkRetriever
 
 
 def retriever_dep(settings: AppSettings) -> ChunkRetrieverPort:
     return VectorChunkRetriever(
-        collection=settings.teaching_collection, settings=settings
+        collections=collection_bases(settings), settings=settings
     )
 
 
