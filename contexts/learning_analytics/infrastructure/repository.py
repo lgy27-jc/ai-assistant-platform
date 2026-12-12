@@ -64,8 +64,8 @@ class AnalyticsRepository(AnalyticsRepositoryPort):
             select(
                 Video.chapterId.label("source_id"),
                 Chapter.title.label("source_title"),
-                PracticeSession.chapterId.label("session_id"),
-                session_chapter.title.label("session_title"),
+                PracticeSession.chapterId.label("session_chapter_id"),
+                session_chapter.title.label("session_chapter_title"),
                 activity.label("activity"),
                 PracticeQuestion.questionType,
                 PracticeAnswer.score,
@@ -98,7 +98,7 @@ class AnalyticsRepository(AnalyticsRepositoryPort):
                 # SQLite 和 MySQL 的 TRIM 不能统一识别所有空白字符。ID 和标题必须同源。
                 chapter_id, title = row.source_id, row.source_title
                 if not chapter_id or chapter_id.isspace():
-                    chapter_id, title = row.session_id, row.session_title
+                    chapter_id, title = row.session_chapter_id, row.session_chapter_title
                 if not chapter_id or chapter_id.isspace():
                     chapter_id, title = None, None
                 yield AnswerFact(
