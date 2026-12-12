@@ -124,6 +124,24 @@ def test_hit_generates_answer_with_sources():
     assert "只能依据" in llm.calls[0]["system"]
 
 
+def test_prompt_forbids_treating_examples_as_facts():
+    """课件里的示例/模拟数据不得当成事实。
+
+    踩过的坑：问「期末考试什么时候」，模型拿 `04-LangGraph.md` 里 demo 的固定返回
+    「教务系统：本课程考试时间为 11 月 15 日」当了真实答案。语料本身没错——那是教学
+    示例，错在 prompt 没区分「举例」和「事实」。这条测试锁住该约束不被顺手删掉。
+    """
+    llm = FakeLLMAdapter(["资料里只有示例数据，不是真实答案。"])
+    _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
+        student_id="stu_1", question="我们期末考试什么时候？"
+    )
+
+    prompt = llm.calls[0]["prompt"]
+    assert "不是事实" in prompt
+    # 光说「别把示例当事实」不够，必须点名日期/分数这类最容易误导的取值
+    assert "日期" in prompt
+
+
 def test_saves_user_then_assistant_messages():
     llm = FakeLLMAdapter(["多态的说明。"])
     repository = StubRepository()
