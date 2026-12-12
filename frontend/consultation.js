@@ -165,6 +165,17 @@ export function setupConsultation() {
     dialog.querySelector("[data-close-consultation]").focus({ preventScroll: true });
   }
 
+  function consultAbout(question) {
+    open();
+    const input = dialog.querySelector("textarea");
+    if (!input || input.readOnly) return;
+    if (!input.value.trim()) {
+      input.value = question;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    input.focus({ preventScroll: true });
+  }
+
   function close() {
     dialog.hidden = true;
     launcher.setAttribute("aria-expanded", "false");
@@ -238,6 +249,7 @@ export function setupConsultation() {
   return {
     introduce,
     open,
+    consultAbout,
     mount: (mountChat) => {
       mountChat(dialog);
       placeDialog();

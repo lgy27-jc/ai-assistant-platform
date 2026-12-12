@@ -16,6 +16,7 @@
         <a class="wordmark" href="#home"><span class="brand-mark" aria-hidden="true">/&gt;</span><span>码帮智</span></a>
         <nav class="site-nav" aria-label="主导航">
           <a href="#home">首页</a>
+          <a href="#courses">课程</a>
           <a href="#center">个人中心</a>
         </nav>
       </div>
@@ -76,14 +77,31 @@
         </picture>
         <div class="shell hero-inner">
           <div class="hero-copy">
-            <h1 id="home-heading">编程学习<br>从这里进阶<span class="period" aria-hidden="true">.</span></h1>
+            <h1 id="home-heading" aria-label="编程学习，从这里进阶">
+              <span class="hero-line"><span>编程学习</span></span>
+              <span class="hero-line"><span>从这里进阶<span class="period" aria-hidden="true">.</span></span></span>
+            </h1>
             <p>学完一节课，问清一个难点，练会一种解法。</p>
             <div class="button-row hero-actions">
-              <a class="button primary hero-primary" href="#center">进入个人中心 <span data-icon="arrow"></span></a>
+              <a class="button hero-primary" href="#courses">浏览课程 <span class="down-icon" data-icon="arrow"></span></a>
+              <a class="button hero-secondary" href="#center">进入个人中心 <span data-icon="arrow"></span></a>
             </div>
           </div>
         </div>
         <div class="hero-rule" aria-hidden="true"></div>
+      </section>
+      <section class="course-showcase" id="course-showcase" aria-labelledby="courses-heading">
+        <div class="shell course-shell">
+          <header class="course-header">
+            <h2 id="courses-heading" tabindex="-1">课程展示</h2>
+            <div class="course-controls">
+              <button class="button secondary" type="button" data-course-prev aria-label="上一门课程"></button>
+              <button class="button secondary" type="button" data-course-next aria-label="下一门课程"></button>
+            </div>
+          </header>
+          <div class="course-tabs" role="tablist" aria-label="课程方向"></div>
+          <div class="course-stage"></div>
+        </div>
       </section>
     </template>
 

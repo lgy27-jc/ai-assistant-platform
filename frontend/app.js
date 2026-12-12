@@ -2,12 +2,14 @@ import { createClient } from "./api.js";
 import { mountAnalytics } from "./analytics.js";
 import { createChatView } from "./chat.js";
 import { setupConsultation } from "./consultation.js";
+import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
 import { defaultSettings, readLocal, writeLocal } from "./config.js";
 import { createPracticeView } from "./practice.js";
 import { icon } from "./ui.js";
 
 const pageNames = new Map([
   ["home", "编程学习平台"],
+  ["courses", "课程展示"],
   ["center", "个人中心"],
   ["center/teaching", "智能助教"],
   ["center/practice", "自主练习"],
@@ -20,9 +22,12 @@ const connectionFields = document.querySelector("#connection-fields");
 const settingsError = document.querySelector("#settings-error");
 const navigation = document.querySelectorAll(".site-nav a");
 const consultation = setupConsultation();
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let settings = { ...defaultSettings, ...readLocal("settings", {}) };
 let views;
 let currentPage;
+let landing;
+let scrollFrame;
 
 function resetViews() {
   const api = createClient(settings.mode === "demo" ? defaultSettings : settings);
@@ -54,6 +59,38 @@ function renderCenter(page) {
   }
 }
 
+const isLanding = (page) => page === "home" || page === "courses";
+
+function highlightNavigation(page) {
+  const section = isLanding(page) ? page : "center";
+  for (const link of navigation) {
+    if (link.hash === `#${section}`) link.setAttribute("aria-current", section === page ? "page" : "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+
+function renderLanding() {
+  if (!landing) {
+    landing = document.createElement("div");
+    landing.append(document.querySelector("#home-view").content.cloneNode(true));
+    const courseSection = landing.querySelector(".course-showcase");
+    mountCourseShowcase(courseSection, consultation.consultAbout);
+    enableParallax(landing.querySelector(".hero"));
+  }
+  if (landing.parentNode === main) return;
+  main.replaceChildren(landing);
+}
+
+function trackLandingScroll() {
+  if (landing?.parentNode !== main || scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = undefined;
+    if (landing.parentNode !== main) return;
+    const coursesTop = landing.querySelector(".course-showcase").getBoundingClientRect().top;
+    highlightNavigation(coursesTop <= window.innerHeight * 0.4 ? "courses" : "home");
+  });
+}
+
 function showPage(moveFocus = true) {
   const requested = location.hash.slice(1);
   const legacyCenterPages = ["teaching", "practice", "analytics"];
@@ -61,25 +98,31 @@ function showPage(moveFocus = true) {
     ? `center/${requested}`
     : pageNames.has(requested) ? requested : "home";
   if (requested && requested !== page) history.replaceState(null, "", `#${page}`);
-  const changed = page !== currentPage;
+  const previous = currentPage;
+  const changed = page !== previous;
+  currentPage = page;
   document.title = `码帮智 · ${pageNames.get(page)}`;
-  for (const link of navigation) {
-    if (link.hash === (page === "home" ? "#home" : "#center")) {
-      link.setAttribute("aria-current", page === "home" || page === "center" ? "page" : "location");
-    } else {
-      link.removeAttribute("aria-current");
-    }
-  }
-  if (page === "home") {
-    main.replaceChildren(document.querySelector("#home-view").content.cloneNode(true));
+  highlightNavigation(page);
+  if (isLanding(page)) {
+    renderLanding();
   } else {
     renderCenter(page);
+    if (moveFocus && changed && !reducedMotion.matches) {
+      main.querySelector(".center-content").animate?.(
+        [{ opacity: 0.5, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }],
+        { duration: 260, easing: "ease-out" },
+      );
+    }
   }
   main.querySelectorAll("[data-icon]:empty").forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
-  currentPage = page;
-  if (moveFocus && changed) {
-    main.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+
+  const smooth = moveFocus && !reducedMotion.matches && isLanding(previous);
+  if (page === "courses") {
+    if (moveFocus) main.querySelector("#courses-heading").focus({ preventScroll: true });
+    main.querySelector(".course-showcase").scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+  } else if (moveFocus && (changed || page === "home")) {
+    if (changed) main.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: smooth && page === "home" ? "smooth" : "auto" });
   }
   if (requested === "sales") consultation.open();
 }
@@ -138,7 +181,15 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
   event.preventDefault();
   main.focus();
 });
+document.addEventListener("click", (event) => {
+  const jump = event.target.closest('a[href="#home"], a[href="#courses"]');
+  if (!jump || jump.hash !== location.hash || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  showPage();
+});
 window.addEventListener("hashchange", () => showPage());
+window.addEventListener("scroll", trackLandingScroll, { passive: true });
+window.addEventListener("resize", trackLandingScroll);
 resetViews();
 showPage(false);
 void consultation.introduce();

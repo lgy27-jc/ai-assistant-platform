@@ -1,3 +1,4 @@
+import { courseCatalog } from "./course-catalog.js";
 import { courses, readLocal, writeLocal } from "./config.js";
 
 const videosByCourse = {
@@ -121,12 +122,7 @@ function teachingReply(question) {
   return ["演示课件里暂时没有匹配的内容。试着问「什么是多态？」或「Python 列表和元组有什么区别？」。"];
 }
 
-const demoCourseDescriptions = {
-  c_frontend: "用 HTML、CSS 和 JavaScript 搭建一个可以交互的网页。",
-  c_python: "从变量、列表和循环入手，再练习函数及异常处理。",
-  c_java: "从 Java 语法与面向对象入手，再了解后端服务如何处理请求。",
-  c_db: "用 SQL 查询、筛选和汇总表格数据。",
-};
+const demoCourseDescriptions = Object.fromEntries(courseCatalog.map(({ id, description }) => [id, description]));
 const salesTopics = new Map();
 
 function consult({ conversationId, userId, message }) {
