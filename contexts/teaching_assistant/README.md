@@ -89,6 +89,28 @@ python -m pytest -q
 覆盖：切块规则（含代码围栏）、用例（命中/兜底/LLM 失败/参数校验）、仓储（聚合/分页/归属隔离/删除）、
 接口（四个端点的响应形状与错误码）、检索适配器（metadata 映射）。
 
+## 需求追踪
+
+接口字段以 `docs/api-contract.md` §2 为准。需求文档（码帮智 v1.0）只写到功能级，**§15.1 没有给助教接口路径**，
+下表是功能条目到实现的对应关系，验收时按此核对。
+
+| 需求 | 要求 | 实现位置 | 用例 |
+|---|---|---|---|
+| FR-008 | 基于课件/视频 RAG 回答，溯源到课件位置 | `qa_service.ask` → `retriever.search`，响应 `sources` 4 字段 | `test_hit_generates_answer_with_sources`、`test_ask_returns_answer_and_sources` |
+| FR-009 | 每次答疑落两条消息（role 区分），assistant 带 sources | `_save` 写 user/assistant 各一条，`sources` 存 JSON 列 | `test_saves_user_then_assistant_messages` |
+| FR-009 | `conversationId` 前端生成、按学员标识归属 | 前端值优先，未传时 `new_id("conv")` 兜底；`owner_of` 校验归属 | `test_keeps_given_conversation_id`、`test_unknown_conversation_id_is_treated_as_new_session` |
+| §9.3 / §11.2 | 无依据不编造，明确提示 | prompt 约定 `NO_CONTENT` → 清空 sources + 固定文案 | `test_sources_cleared_when_model_says_no_content`、`test_no_hit_returns_fixed_fallback_without_calling_llm` |
+| §11.1 | LLM 失败「尝试备用方案（重试一次）」 | `_generate` 重试一次，仍失败 503 且不落库 | `test_llm_failure_is_retried_once_then_succeeds`、`test_llm_failure_raises_503_and_saves_nothing` |
+| §12.1 / §12.2 | 不得跨学员读写 | 归属校验 404/40400，不检索、不写消息 | `test_foreign_conversation_id_is_rejected_without_writing`、`test_history_is_isolated_by_student` |
+| ACC-005 | 能基于课件回答并定位到课件位置 | `sources` 给 `chapterId/chapterTitle/headingPath`，定位到章节而非页码 | 同上 |
+
+**需求与实现不一致、已按契约执行的三处**：
+
+- `sources` 存在 `ConversationMessage` 上，但需求 §14.2.7 字段表没列这一列（FR-009 明确要求 assistant 带溯源）。
+  以 FR-009 和契约为准，字段表缺行。
+- 越权 `conversationId` 返回 404/40400：需求只写「以学员 id 标识归属」，没写越权行为；契约 §2 补了规则，按契约执行。
+- 模型失败不降级：契约未定义助教的失败响应，维持 503 并重试一次。
+
 ## 已知限制
 
 - **会话表没有独立主键**：一个会话的消息靠 `conversation_id` 聚合，没有 `conversation` 表，
@@ -117,4 +139,6 @@ python -m pytest -q
   `_ensure_loaded` 会在集合存在时先 `load_collection`，并按 `(milvus_uri, collection)` 进程内只 load 一次。
   本模块曾经在 `infrastructure/retriever.py` 里自己补过一份 workaround，公共层修好后已删除——
   两处都 load 只会多一次 RPC，还会让「谁负责 load」这件事没有唯一答案。
-  会话表没有独立主键、多轮/阈值这些限制照旧见上。
+- **模型失败只重试、不降级**：需求 §11.1 后半条要求「返回降级结果并提示用户」，这里只做了重试。
+  原因：契约没有定义助教失败响应的文案，自己编一句降级话术，会让「服务暂时不可用」和
+  「课件里没写」在用户眼里变成同一件事。代价：模型持续故障时用户拿到 503，而不是一个听上去像答案的兜底。
