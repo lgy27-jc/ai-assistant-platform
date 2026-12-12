@@ -10,6 +10,12 @@
   --blue-dark: #1237a2;
   --ice: #a9eeff;
   --danger: #8e263a;
+  --button-tint: #edf3ff;
+  --button-hover: #e1eaff;
+  --button-border: #748bc0;
+  --danger-tint: #fff3f5;
+  --danger-hover: #ffe6ec;
+  --danger-border: #b86a78;
   --radius: 5px;
   --body: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --display: "Barlow", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
@@ -62,13 +68,13 @@ img, svg { display: block; }
 
 .button-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 8px 17px; border: 1px solid transparent; border-radius: var(--radius); text-decoration: none; font-weight: 700; font-size: 14px; }
-.primary { background: var(--blue); color: var(--white); }
-.primary:hover { background: var(--blue-dark); }
-.secondary { background: var(--white); border-color: var(--line); color: var(--ink); }
-.secondary:hover { border-color: var(--blue); color: var(--blue); }
+.primary { background: var(--button-tint); border-color: var(--button-border); color: var(--blue-dark); }
+.primary:hover { background: var(--button-hover); border-color: var(--blue); }
+.secondary { background: transparent; border-color: var(--line); color: var(--ink); }
+.secondary:hover { background: var(--button-tint); border-color: var(--button-border); color: var(--blue-dark); }
 .hero .button { min-height: 48px; padding-inline: 22px; }
-.hero .hero-primary { background: var(--ice); color: var(--night); border-color: var(--ice); }
-.hero .hero-primary:hover { background: var(--white); border-color: var(--white); }
+.hero .hero-primary { background: transparent; color: var(--white); border-color: #a7c9f4; }
+.hero .hero-primary:hover { background: rgb(255 255 255 / .10); border-color: var(--white); }
 
 .learning-section { padding-bottom: 32px; }
 .section-heading { margin-bottom: 22px; }
@@ -120,9 +126,10 @@ dialog::backdrop { background: #10152ea8; }
 dialog h2 { font-size: 24px; }
 dialog p, dialog .field, dialog .button-row { margin-top: 14px; }
 dialog .button-row { justify-content: flex-end; }
-.danger { background: var(--danger); color: var(--white); }
-.danger:hover { background: #701a2b; }
+.danger { background: var(--danger-tint); border-color: var(--danger-border); color: var(--danger); }
+.danger:hover { background: var(--danger-hover); border-color: var(--danger); }
 .danger-link { color: var(--danger); background: transparent; }
+.danger-link:hover { background: var(--danger-tint); }
 
 .chat-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 30%); align-items: start; gap: 16px; }
 .chat-log { height: clamp(286px, 40vh, 490px); padding: 19px; overflow: auto; }
@@ -358,15 +365,15 @@ meter::-moz-meter-bar { background: var(--blue); }
 }
 .consult-label {
   padding: 3px 10px;
-  border: 1px solid #768ccd;
+  border: 1px solid var(--button-border);
   border-radius: 20px;
-  color: var(--white);
-  background: var(--night);
+  color: var(--blue-dark);
+  background: var(--button-tint);
   font-size: 12px;
   font-weight: 750;
   white-space: nowrap;
 }
-.consult-launcher:hover .consult-label, .consult-launcher[aria-expanded="true"] .consult-label { background: var(--blue); border-color: var(--blue); }
+.consult-launcher:hover .consult-label, .consult-launcher[aria-expanded="true"] .consult-label { background: var(--button-hover); border-color: var(--blue); }
 .consult-launcher.has-intro img:not(.greeting) { animation: none; }
 .consult-launcher img.greeting { animation: robot-greeting .64s ease-in-out; }
 .consult-launcher.is-dragging { cursor: grabbing; }
@@ -487,7 +494,7 @@ meter::-moz-meter-bar { background: var(--blue); }
   color: var(--white);
   font-size: 12px;
 }
-.consult-drag-handle .button:hover { background: #2d3b65; }
+.consult-drag-handle .button:hover { background: transparent; border-color: #a7c9f4; color: var(--ice); }
 .consult-drag-handle :focus-visible { outline-color: var(--ice); outline-offset: -2px; }
 .consult-drag-handle .icon { width: 16px; height: 16px; }
 .consult-drag-handle .close-consultation { min-width: 44px; }
