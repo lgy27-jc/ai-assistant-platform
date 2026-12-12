@@ -9,7 +9,8 @@ def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory):
     ...
 ```
 
-测试统一覆盖 `llm_dep` / `db_dep`（见 `tests/conftest.py`），领域代码不要 new 具体实现。
+测试统一覆盖 `db_dep` / `llm_dep` / `lazy_llm_dep`（见 `tests/conftest.py`）。
+批改走 `LazyLLMDep`；只覆盖 `llm_dep` 不会影响它，领域代码不要 new 具体实现。
 """
 
 import threading

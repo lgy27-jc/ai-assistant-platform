@@ -26,11 +26,22 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_API_BASE: ${DEEPSEEK_API_BASE:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
       EMBEDDING_DEVICE: cpu
       MILVUS_URI: /data/milvus.db
       CORS_ORIGINS: "*"
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      SUBMIT_LOCK_TIMEOUT_SECONDS: ${SUBMIT_LOCK_TIMEOUT_SECONDS:-600}
+      TEACHING_RELATIVE_SCORE_FLOOR: ${TEACHING_RELATIVE_SCORE_FLOOR:-0.84}
+      MBZ_BASE_URL: ${MBZ_BASE_URL:-https://www.mbz-edu.cn}
+      MBZ_MEMBER_MOBILE: ${MBZ_MEMBER_MOBILE:-}
+      MBZ_MEMBER_PASSWORD: ${MBZ_MEMBER_PASSWORD:-}
+      MBZ_TOKEN: ${MBZ_TOKEN:-}
+      MBZ_TOKEN_HEADER: ${MBZ_TOKEN_HEADER:-token}
+      MBZ_PAGE_SIZE: ${MBZ_PAGE_SIZE:-8}
+      SALES_FAQ_MODE: ${SALES_FAQ_MODE:-}
+      SALES_SUPPORT_PHONE: ${SALES_SUPPORT_PHONE:-}
     volumes:
       - backend_data:/data
       - ./data:/app/data
@@ -47,7 +58,7 @@ services:
       - "80:80"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./contexts/sales_assistant/frontend/dist:/usr/share/nginx/html:ro
     depends_on:
       - backend
     restart: unless-stopped

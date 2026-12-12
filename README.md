@@ -158,9 +158,12 @@ def test_xxx(client, db_session, fake_llm):
     assert body["code"] == 0
 ```
 
+> 批改使用 `LazyLLMDep`：测试若只 override `llm_dep`，不会影响延迟加载；
+> 需要同时 override `lazy_llm_dep`（`tests/conftest.py` 已这样做）。
+
 ### 5.10 固定 100 分制分配
 
-§python
+```python
 from shared.common.util.scoring import allocate_points_for_types
 
 points = allocate_points_for_types(
@@ -169,7 +172,7 @@ points = allocate_points_for_types(
     weights=settings.score_weights,      # 40/40/10/10
 )
 # 章节考试 20/5/1/1 -> 2/8/10/10；缺 code 时权重自动重分配，总和仍 100
-§
+```
 
 ### 5.11 跨上下文装配（只给 self_practice）
 
@@ -178,6 +181,14 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 ```
 
 **不要**自己 import `exam_paper_generation` / `exam_grading`。
+
+### 5.12 外部课程与销售配置
+
+- 自主练习的 `GET /practice/courses` 依赖 MBZ 账号/token：
+  `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD`，或 `MBZ_TOKEN`；
+- 未配置时返回 502，本地缓存只兜底视频，不兜底已购课程；
+- 销售本地演示建议 `SALES_FAQ_MODE=markdown`；生产用 DenseFaq 时保持为空；
+- 完整变量见 [.env.example](.env.example)。
 
 ---
 
@@ -227,9 +238,11 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 
 开发期只用 SQLite；上线阶段直接用仓库里的现成配置，不需要重做：
 
-§bash
+```bash
+# 先构建售前前端（nginx 挂载 contexts/sales_assistant/frontend/dist）
+cd contexts/sales_assistant/frontend && npm ci && npm run build && cd ../../..
 docker compose up -d --build          # backend + MySQL 8 + Nginx
-§
+```
 
 - `backend` 启动前执行 `alembic upgrade head`（Dockerfile 里已写）；
 - 切库只改 `DATABASE_URL` 为 `mysql+pymysql://...?charset=utf8mb4`；
