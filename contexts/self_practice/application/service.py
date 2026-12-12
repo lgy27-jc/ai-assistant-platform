@@ -51,6 +51,7 @@ from contracts.practice import (
     VideoRef,
     VideoSummary,
 )
+from contracts.question_snapshot import SUBJECTIVE_TYPES, derive_rubric, validate_question_reference
 from shared.common.exception import (
     BadRequestError,
     ContentMissingError,
@@ -335,6 +336,11 @@ class PracticeService:
         for question in questions:
             # K01：任何题（包括漏答）都必须先校验快照分值，不能绕过。
             validate_question_points(question)
+            try:
+                validate_question_reference(question)
+            except ValueError as exc:
+                logger.error("题目快照无效", practiceId=practice_id, questionId=question.id, reason=str(exc))
+                raise InternalError("试卷数据异常，请联系工作人员") from exc
             normalized_answers[question.id] = normalize_answer(
                 question.type,
                 answer_map.get(question.id),
@@ -370,6 +376,15 @@ class PracticeService:
                 if is_blank_answer(question.type, normalized):
                     # 整题漏答/主观题空答：直接 0 分，不调用模型。
                     result = blank_grade(question)
+                    if question.gradingRubric is not None:
+                        result.rubricResult = {
+                            "source": "rubric", "version": question.gradingRubric.version,
+                            "outcome": "blank", "attempts": [],
+                            "items": [
+                                {"id": item.id, "weight": item.weight, "satisfied": False, "quote": None}
+                                for item in question.gradingRubric.items
+                            ],
+                        }
                 else:
                     result = self._grade_one(practice_id, question, normalized)
                 result = normalize_grade_result(result, question)
@@ -396,6 +411,7 @@ class PracticeService:
                         max_score=round(float(question.points), 2),
                         feedback=result.feedback,
                         grading_status=grading_status,
+                        rubric_result=result.rubricResult,
                     )
                 )
                 grade_results.append(result)
@@ -449,7 +465,7 @@ class PracticeService:
             )
         except (LLMUnavailableError, TimeoutError, ConnectionError):
             logger.warning("grading unavailable", questionId=question.id)
-            return manual_grade(question, "批改服务暂时不可用，已转人工复核")
+            return manual_grade(question, "批改服务暂时不可用，本题自动批改未完成")
 
     # ----------------------------------------------------------- 历史/详情
     def history(
@@ -709,6 +725,16 @@ class PracticeService:
         allocated = total_points(questions)
         if abs(allocated - float(self._settings.total_score)) > 0.011:
             raise InternalError("题目分值分配异常")
+
+        for question in questions:
+            validate_question_points(question)
+            try:
+                if self._settings.grading_rubric_pilot and question.type in SUBJECTIVE_TYPES:
+                    question.gradingRubric = derive_rubric(question.referenceAnswer)
+                validate_question_reference(question)
+            except ValueError as exc:
+                logger.warning("生成题目快照无效", questionId=question.id, reason=str(exc))
+                raise LLMUnavailableError("出题结果校验失败，请重新出题") from exc
 
         self._repo.create_session(
             SessionDraft(

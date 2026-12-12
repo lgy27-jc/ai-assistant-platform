@@ -38,7 +38,7 @@ def blank_grade(question: Question, feedback: str = "未作答") -> GradeResult:
 
 def manual_grade(
     question: Question,
-    feedback: str = "批改异常，已转人工复核",
+    feedback: str = "本题自动批改未完成",
 ) -> GradeResult:
     """批改失败/超时：转人工，分数留空，不阻塞其他题。"""
     return GradeResult(
@@ -86,7 +86,7 @@ def normalize_grade_result(result: GradeResult, question: Question) -> GradeResu
         updates["isCorrect"] = False
         updates["score"] = None
         if not (result.feedback or "").strip():
-            updates["feedback"] = "批改异常，已转人工复核"
+            updates["feedback"] = "本题自动批改未完成"
     elif result.score is None:
         # 端口异常返回空分却未标复核：统一落 failed，不能当作答对。
         updates["isCorrect"] = False

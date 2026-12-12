@@ -65,6 +65,8 @@ class DeepSeekAdapter:
             total_tokens=int(getattr(usage, "total_tokens", prompt_tokens + completion_tokens) or 0),
             model=self._model_name,
             raw=response,
+            response_model=getattr(response, "model", None),
+            response_id=getattr(response, "id", None),
         )
 
     def stream(

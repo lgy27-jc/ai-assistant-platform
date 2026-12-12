@@ -4,6 +4,7 @@ import pytest
 
 from composition.producers import build_grading_adapter
 from contracts.practice import Option, Question
+from contracts.question_snapshot import derive_rubric
 from shared.common.exception import BadRequestError, InternalError, LLMUnavailableError
 from shared.infrastructure.config import Settings
 
@@ -15,6 +16,23 @@ def adapter(fake_llm):
 
 def grade(adapter, question, answer):
     return adapter.grade(practiceId="practice-1", question=question, answer=answer)
+
+
+def test_rubric_applies_pass_threshold_before_rounding_display_score(adapter, fake_llm):
+    reference = ["一", "二", "三", "四", "五"]
+    question = Question(
+        id="essay", type="essay", stem="给出五个要点", points=2.22,
+        referenceAnswer=reference, gradingRubric=derive_rubric(reference),
+    )
+    fake_llm.set_responses([json.dumps({
+        "verdicts": [
+            {"id": f"p{index}", "satisfied": index <= 3, "evidence": point if index <= 3 else None}
+            for index, point in enumerate(reference, 1)
+        ],
+    })])
+    result = grade(adapter, question, "一、二、三")
+    assert result.score == 1.33
+    assert result.isCorrect
 
 
 def test_selection_requires_entire_correct_set(adapter, fake_llm):
@@ -203,7 +221,7 @@ def test_scenario_failure_is_ungraded_but_blank_is_zero(adapter, fake_llm):
     pending = grade(adapter, question, "我的处理方案")
     assert (pending.score, pending.isCorrect, pending.needsManualReview) == (None, False, True)
     assert pending.maxScore == 10
-    assert "待复核" in pending.feedback
+    assert "自动批改未完成" in pending.feedback
 
 
 @pytest.mark.parametrize("points", [0, -1, float("inf"), float("nan")])

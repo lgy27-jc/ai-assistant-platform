@@ -37,6 +37,17 @@ class Option(BaseModel):
     text: str
 
 
+class RubricItem(BaseModel):
+    id: str
+    criterion: str
+    weight: int = Field(strict=True, gt=0)
+
+
+class GradingRubric(BaseModel):
+    version: str
+    items: list[RubricItem]
+
+
 class Question(BaseModel):
     """一道题（含参考答案）。
 
@@ -54,6 +65,7 @@ class Question(BaseModel):
     blanks: int = 0
     scenario: str | None = None
     referenceAnswer: Any = None
+    gradingRubric: GradingRubric | None = None
     explanation: str = ""
     # 由练习编排者用 shared 的 100 分制分配器赋值；出题侧填 0 即可
     points: float = 0.0
@@ -96,6 +108,7 @@ class GradeResult(BaseModel):
     feedback: str = ""
     needsManualReview: bool = False
     reference: Any | None = None
+    rubricResult: dict[str, Any] | None = None
 
 
 class QuestionGenerationPort(Protocol):

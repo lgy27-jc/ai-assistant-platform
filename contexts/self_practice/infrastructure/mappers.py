@@ -12,7 +12,7 @@ from shared.infrastructure.db.models.business import PracticeQuestion
 
 
 def question_content(question: Question) -> dict[str, Any]:
-    """领域题目 -> `practice_question.content` JSON（不含答案）。"""
+    """领域题目 -> 内部快照 JSON，API 使用独立白名单投影。"""
     if question.type is QuestionType.INDEFINITE:
         return {
             "stem": question.stem,
@@ -24,12 +24,12 @@ def question_content(question: Question) -> dict[str, Any]:
             "code": question.code or "",
             "blanks": question.blanks,
         }
+    content: dict[str, Any] = {"stem": question.stem}
     if question.type is QuestionType.SCENARIO:
-        return {
-            "scenario": question.scenario or "",
-            "stem": question.stem,
-        }
-    return {"stem": question.stem}
+        content["scenario"] = question.scenario or ""
+    if question.gradingRubric is not None:
+        content["gradingRubric"] = question.gradingRubric.model_dump()
+    return content
 
 
 def row_to_question(row: PracticeQuestion) -> Question:
@@ -49,6 +49,7 @@ def row_to_question(row: PracticeQuestion) -> Question:
         blanks=int(content.get("blanks") or 0),
         scenario=content.get("scenario"),
         referenceAnswer=row.referenceAnswer,
+        gradingRubric=content.get("gradingRubric"),
         explanation=row.explanation or "",
         points=float(row.points or 0.0),
         videoId=row.videoId,

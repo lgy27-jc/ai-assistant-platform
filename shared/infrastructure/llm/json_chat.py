@@ -19,6 +19,7 @@ if data is None:
 """
 
 import logging
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -58,17 +59,47 @@ def chat_json(
     :param schema: 可选 Pydantic 模型，校验通过时返回模型实例。
     :param retries: 额外重试次数（默认 1，符合 ACC-012「重试一次」）。
     """
+    value, _ = chat_json_meta(
+        llm, prompt, system=system, schema=schema, retries=retries,
+        temperature=temperature, logger_=logger_, **kwargs,
+    )
+    return value
+
+
+def chat_json_meta(
+    llm: LLMPort,
+    prompt: str,
+    *,
+    system: str | None = None,
+    schema: type[T] | None = None,
+    retries: int = 1,
+    temperature: float | None = None,
+    logger_: logging.Logger | None = None,
+    validate: Callable[[Any], str | None] | None = None,
+    on_attempt: Callable[[dict[str, Any]], None] | None = None,
+    **kwargs: Any,
+) -> tuple[T | Any | None, list[dict[str, Any]]]:
+    """记录每次尝试，跨字段校验也使用同一个重试预算。"""
     log = logger_ or logger
     system_prompt = _compose_system(system)
     current_prompt = prompt
+    attempts: list[dict[str, Any]] = []
+
+    def record(meta: dict[str, Any]) -> None:
+        attempts.append(meta)
+        if on_attempt is not None:
+            on_attempt(meta)
 
     for attempt in range(retries + 1):
-        result = llm.chat(
-            current_prompt,
-            system=system_prompt,
-            temperature=temperature,
-            **kwargs,
-        )
+        try:
+            result = llm.chat(
+                current_prompt, system=system_prompt, temperature=temperature, **kwargs,
+            )
+        except Exception as exc:
+            record({
+                "attempt": attempt + 1, "status": "call_failed", "error": type(exc).__name__,
+            })
+            raise
         value = extract_json(result.content)
         error: str | None = None
 
@@ -80,23 +111,36 @@ def chat_json(
             except ValidationError as exc:
                 error = f"JSON 字段不符合约定（{exc.error_count()} 处）"
 
+        if error is None and validate is not None:
+            error = validate(value)
+
+        meta: dict[str, Any] = {
+            "attempt": attempt + 1,
+            "status": "accepted" if error is None else "invalid",
+            "modelRequested": result.model or None,
+            "modelResponse": result.response_model,
+            "responseId": result.response_id,
+        }
+        if error is not None:
+            meta["reason"] = error
+        record(meta)
         if error is None:
             log.debug(
                 "llm json ok",
-                extra={"attempt": attempt + 1, "tokens": result.usage},
+                extra={**meta, "tokens": result.usage},
             )
-            return value
+            return value, attempts
 
         log.warning(
             "llm json parse failed, retrying",
-            extra={"attempt": attempt + 1, "reason": error},
+            extra=meta,
         )
         current_prompt = (
             f"{prompt}\n\n【纠正】你上一次的输出{error}。"
             "请严格只输出一个合法 JSON 对象，不要任何解释。"
         )
 
-    return None
+    return None, attempts
 
 
 def chat_json_required(
