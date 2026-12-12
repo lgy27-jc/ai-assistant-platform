@@ -10,17 +10,17 @@ const chatContent = {
     prompts: ["什么是多态？", "Python 列表和元组有什么区别？", "如何处理 Python 异常？"],
   },
   sales: {
-    title: "课程咨询",
+    title: "小聪助手",
     label: "你的学习目标",
     placeholder: "例如，我想从零开始做一个网站。",
     prompts: ["零基础应该学什么？", "我想学 Web 前端", "有哪些 Java 后端课程？"],
   },
 };
 
-function messageMarkup({ role, message, sources, courses }) {
+function messageMarkup({ role, message, sources, courses }, assistantName) {
   const isUser = role === "user";
   return `<li class="message ${isUser ? "message-user" : ""}">
-    <span class="message-author">${isUser ? "你" : "码帮智"}</span>
+    <span class="message-author">${isUser ? "你" : assistantName}</span>
     <div class="message-body">
       <p class="preserve-lines">${escape(message)}</p>
       ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
@@ -63,7 +63,7 @@ export function createChatView(kind, api, userId) {
 
     root.querySelector(".message-region").innerHTML = `
       ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
-      ${messages.length ? `<ol class="message-list">${messages.map(messageMarkup).join("")}</ol>` : ""}
+      ${messages.length ? `<ol class="message-list">${messages.map((message) => messageMarkup(message, teaching ? "码聪学" : content.title)).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages && !error
         ? `<div class="chat-welcome">
           ${teaching ? `<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
@@ -220,10 +220,10 @@ export function createChatView(kind, api, userId) {
   return function mount(container) {
     const panel = `<section class="panel chat-panel ${teaching ? "" : "consult-chat"}" aria-label="${content.title}对话">
       <header class="panel-header ${teaching ? "" : "consult-drag-handle"}">
-        ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : '<h2 id="consultation-heading">课程咨询</h2>'}
+        ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : `<h2 id="consultation-heading">${content.title}</h2>`}
         <div class="chat-header-actions">
           <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
-          ${teaching ? "" : `<button class="button secondary close-consultation" type="button" data-close-consultation aria-label="关闭咨询">${icon("close")}</button>`}
+          ${teaching ? "" : `<button class="button secondary close-consultation" type="button" data-close-consultation aria-label="关闭${content.title}">${icon("close")}</button>`}
         </div>
       </header>
       <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>

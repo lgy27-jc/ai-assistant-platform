@@ -1,3 +1,4 @@
+import { salesCourses } from "./sales-courses.js";
 import { courseCatalog } from "./course-catalog.js";
 import { courses, defaultSettings, newId, readLocal, writeLocal } from "./config.js";
 
@@ -144,15 +145,22 @@ function consult({ conversationId, userId, message }) {
   const key = `${userId}/${conversationId}`;
   let courseId = salesTopics.get(key);
   let suggested;
-  if (/前端|网页|html/i.test(message)) suggested = "c_frontend";
+  const named = salesCourses.find(course => message.includes(course.title));
+  if (named) suggested = named.id;
+  else if (/前端|网页|html/i.test(message)) suggested = "c_frontend";
   else if (/数据库|sql/i.test(message)) suggested = "c_db";
   else if (/python|人工智能|数据分析/i.test(message)) suggested = "c_python";
   else if (/后端|java/i.test(message)) suggested = "c_java";
 
   if (suggested) courseId = suggested;
+  const selected = salesCourses.find(course => course.id === courseId);
   let answer;
-  if (/费用|学费|价格|报名|多久|多长时间|时长/.test(message)) {
+  if (selected && /多久|多长时间|时长/.test(message)) {
+    answer = selected.minutes ? `《${selected.title}》的课程时长为 ${selected.minutes} 分钟。` : "这门课暂未标注时长。";
+  } else if (/费用|学费|价格|报名|多久|多长时间|时长/.test(message)) {
     answer = "演示中没有实时费用、开课时间和课表。可以告诉我你每周能学多久，我会帮你安排入门顺序。";
+  } else if (selected) {
+    answer = `《${selected.title}》${selected.job ? "属于" + selected.job + "方向" : "已收录在课程目录中"}。你想了解课程内容，还是学习时长？`;
   } else if (/零基础|初学|入门|适合我/.test(message)) {
     courseId ??= "c_python";
     answer = `零基础可以先学「${courses[courseId]}」。${demoCourseDescriptions[courseId]}每次先做一个小练习，能独立完成后再往下学。`;
@@ -165,7 +173,8 @@ function consult({ conversationId, userId, message }) {
   return {
     conversationId,
     answer,
-    courses: courseId ? [{ courseId, title: courses[courseId], description: demoCourseDescriptions[courseId] }] : [],
+    courses: selected ? [{ courseId, title: selected.title, description: selected.description, durationMinutes: selected.minutes }]
+      : courseId ? [{ courseId, title: courses[courseId], description: demoCourseDescriptions[courseId] }] : [],
     leadCaptured: false,
   };
 }

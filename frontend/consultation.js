@@ -64,6 +64,7 @@ function enableDrag(element, canStart, onMove, onFinish) {
 }
 
 export function setupConsultation() {
+  const header = document.querySelector(".site-header");
   const launcher = document.querySelector("#consult-launcher");
   const dialog = document.querySelector("#consultation");
   const welcome = document.querySelector("#consult-welcome");
@@ -76,11 +77,15 @@ export function setupConsultation() {
   let windowPosition;
   let draggedClick = false;
   let welcomeScrollY;
+  let suggestedQuestion;
 
   function placeDialog() {
     if (dialog.hidden) return;
     const view = viewport();
-    dialog.style.setProperty("--available-height", `${view.height}px`);
+    // Keep navigation reachable when the default window would cover it.
+    const topLimit = Math.max(view.top, header.getBoundingClientRect().bottom);
+    const bottomLimit = view.top + view.height;
+    dialog.style.setProperty("--available-height", `${bottomLimit - topLimit}px`);
     dialog.style.setProperty("--available-width", `${view.width}px`);
     if (windowPosition) {
       position(dialog, windowPosition.left, windowPosition.top);
@@ -90,8 +95,8 @@ export function setupConsultation() {
     const box = dialog.getBoundingClientRect();
     const above = anchor.top - box.height - edge;
     const below = anchor.bottom + edge;
-    const top = above >= view.top + edge || below + box.height > view.top + view.height - edge
-      ? above : below;
+    const top = above >= topLimit + edge || below + box.height > bottomLimit - edge
+      ? Math.max(above, topLimit + edge) : below;
     position(dialog, anchor.right - box.width, top);
   }
 
@@ -101,21 +106,16 @@ export function setupConsultation() {
     welcome.style.setProperty("--available-width", `${view.width}px`);
     const anchor = launcher.getBoundingClientRect();
     // Leave room for both the invitation and the robot on narrow screens.
-    welcome.style.setProperty("--beside-width", `${anchor.left - view.left - edge - 12}px`);
+    const picker = document.querySelector(".course-picker")?.getBoundingClientRect();
+    const nearPicker = picker && picker.top < anchor.bottom && picker.bottom > anchor.top;
+    const boundary = nearPicker ? picker.right : view.left;
+    welcome.style.setProperty("--beside-width", `${anchor.left - boundary - edge - 12}px`);
     const box = welcome.getBoundingClientRect();
     const left = anchor.left - box.width - 12;
     const beside = left >= view.left + edge;
     welcome.dataset.side = beside ? "left" : "above";
     let top = beside ? anchor.top + (anchor.height - box.height) / 2 : anchor.top - box.height - 12;
-    // Leave the dock and the send/submit controls usable on a direct visit.
-    if (document.body.classList.contains("in-center")) {
-      const controls = document.querySelector(".chat-layout .chat-form, .practice-actions, .analytics-actions, .analytics-empty a")
-        ?? document.querySelector(".center-nav");
-      const rect = controls?.getBoundingClientRect();
-      if (rect && rect.right > left && rect.top > view.top + box.height + edge) {
-        top = Math.min(top, rect.top - box.height - edge);
-      }
-    }
+    if (nearPicker && left < picker.right + edge) top = picker.top - box.height - edge;
     position(welcome, beside ? left : anchor.right - box.width, top);
   }
 
@@ -134,7 +134,7 @@ export function setupConsultation() {
       welcomeScrollY = window.scrollY;
       welcome.hidden = false;
       placeWelcome();
-      if (document.body.classList.contains("in-center")) {
+      if (location.hash.startsWith("#courses")) {
         requestAnimationFrame(placeWelcome);
         setTimeout(() => {
           if (!welcome.matches(":focus-within, :hover")) dismissWelcome();
@@ -144,7 +144,7 @@ export function setupConsultation() {
   }
 
   async function introduce() {
-    if (!dialog.hidden) return;
+    if (launcher.hidden || !dialog.hidden) return;
     introActive = true;
     launcher.classList.add("has-intro");
     if (!motion.matches && typeof sprite.animate === "function" && typeof image.decode === "function") {
@@ -161,6 +161,7 @@ export function setupConsultation() {
   }
 
   function reposition() {
+    if (launcher.hidden) return;
     if (flight) finishIntro(true);
     if (launcherPosition) position(launcher, launcherPosition.left, launcherPosition.top);
     placeWelcome();
@@ -168,7 +169,7 @@ export function setupConsultation() {
   }
 
   function open() {
-    if (!dialog.hidden) return;
+    if (launcher.hidden || !dialog.hidden) return;
     finishIntro(false);
     dismissWelcome();
     dialog.hidden = false;
@@ -185,7 +186,8 @@ export function setupConsultation() {
     open();
     const input = dialog.querySelector("textarea");
     if (!input || input.readOnly) return;
-    if (!input.value.trim()) {
+    if (!input.value.trim() || input.value === suggestedQuestion) {
+      suggestedQuestion = question;
       input.value = question;
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }
@@ -195,7 +197,20 @@ export function setupConsultation() {
   function close() {
     dialog.hidden = true;
     launcher.setAttribute("aria-expanded", "false");
-    launcher.focus({ preventScroll: true });
+    if (!launcher.hidden) launcher.focus({ preventScroll: true });
+  }
+
+  function setVisible(visible) {
+    if (launcher.hidden === !visible) return;
+    launcher.hidden = !visible;
+    if (visible) {
+      reposition();
+      return;
+    }
+    finishIntro(false);
+    dismissWelcome();
+    close();
+    image.classList.remove("greeting");
   }
 
   enableDrag(launcher, () => true, (point) => {
@@ -269,9 +284,9 @@ export function setupConsultation() {
   window.addEventListener("resize", reposition);
   window.visualViewport?.addEventListener("resize", reposition);
   window.visualViewport?.addEventListener("scroll", reposition);
-  reposition();
 
   return {
+    setVisible,
     introduce,
     open,
     consultAbout,

@@ -98,7 +98,7 @@ export function mountMyCourses(container, api, baseUrl) {
     try {
       const result = await api.purchasedCourses();
       if (!list.isConnected) return;
-      if (!Array.isArray(result?.courses)) throw new Error("未收到已购课程列表，请检查接口设置。");
+      if (!Array.isArray(result?.courses)) throw new Error("暂时无法获取已购课程，请稍后重试。");
       purchased = result.courses;
       count.textContent = `${purchased.length} 门`;
       list.innerHTML = purchased.length
