@@ -91,17 +91,26 @@
         <div class="hero-rule" aria-hidden="true"></div>
       </section>
       <section class="course-showcase" id="course-showcase" aria-labelledby="courses-heading">
-        <div class="shell course-shell">
-          <header class="course-header">
-            <h2 id="courses-heading" tabindex="-1">课程展示</h2>
-            <div class="course-controls">
+        <h2 class="sr-only" id="courses-heading" tabindex="-1">课程展示</h2>
+        <div class="course-layout">
+          <div class="course-visual">
+            <div class="course-stage" aria-hidden="true"></div>
+            <div class="course-picker">
               <button class="button secondary" type="button" data-course-prev aria-label="上一门课程"></button>
+              <div class="course-tabs" role="tablist" aria-label="课程分类"></div>
               <button class="button secondary" type="button" data-course-next aria-label="下一门课程"></button>
             </div>
-          </header>
-          <div class="course-tabs" role="tablist" aria-label="课程方向"></div>
-          <div class="course-stage"></div>
+          </div>
+          <div class="course-details"></div>
         </div>
+        <dialog class="course-outline" aria-labelledby="course-outline-title">
+          <h2 id="course-outline-title" tabindex="-1"></h2>
+          <p class="subtle"></p>
+          <ol aria-label="大纲"></ol>
+          <form method="dialog" class="button-row">
+            <button class="button secondary" type="submit">关闭大纲</button>
+          </form>
+        </dialog>
       </section>
     </template>
 

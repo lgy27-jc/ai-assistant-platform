@@ -2,6 +2,7 @@ import { createClient } from "./api.js";
 import { mountAnalytics } from "./analytics.js";
 import { createChatView } from "./chat.js";
 import { setupConsultation } from "./consultation.js";
+import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
 import { defaultSettings, readLocal, writeLocal } from "./config.js";
 import { createPracticeView } from "./practice.js";
@@ -27,6 +28,7 @@ let settings = { ...defaultSettings, ...readLocal("settings", {}) };
 let views;
 let currentPage;
 let landing;
+let courseShowcase;
 let scrollFrame;
 
 function resetViews() {
@@ -74,7 +76,12 @@ function renderLanding() {
     landing = document.createElement("div");
     landing.append(document.querySelector("#home-view").content.cloneNode(true));
     const courseSection = landing.querySelector(".course-showcase");
-    mountCourseShowcase(courseSection, consultation.consultAbout);
+    courseShowcase = mountCourseShowcase(courseSection, {
+      consultAbout: consultation.consultAbout,
+      onOutlineClose() {
+        if (location.hash.startsWith("#courses/")) history.replaceState(null, "", "#courses");
+      },
+    });
     enableParallax(landing.querySelector(".hero"));
   }
   if (landing.parentNode === main) return;
@@ -93,11 +100,13 @@ function trackLandingScroll() {
 
 function showPage(moveFocus = true) {
   const requested = location.hash.slice(1);
+  const outlineCourse = courseCatalog.find(({ id }) => requested === `courses/${id}`);
+  const destination = outlineCourse ? "courses" : requested;
   const legacyCenterPages = ["teaching", "practice", "analytics"];
-  const page = legacyCenterPages.includes(requested)
-    ? `center/${requested}`
-    : pageNames.has(requested) ? requested : "home";
-  if (requested && requested !== page) history.replaceState(null, "", `#${page}`);
+  const page = legacyCenterPages.includes(destination)
+    ? `center/${destination}`
+    : pageNames.has(destination) ? destination : "home";
+  if (requested && !outlineCourse && requested !== page) history.replaceState(null, "", `#${page}`);
   const previous = currentPage;
   const changed = page !== previous;
   currentPage = page;
@@ -106,6 +115,7 @@ function showPage(moveFocus = true) {
   if (isLanding(page)) {
     renderLanding();
   } else {
+    courseShowcase?.showOutline();
     renderCenter(page);
     if (moveFocus && changed && !reducedMotion.matches) {
       main.querySelector(".center-content").animate?.(
@@ -118,12 +128,15 @@ function showPage(moveFocus = true) {
 
   const smooth = moveFocus && !reducedMotion.matches && isLanding(previous);
   if (page === "courses") {
-    if (moveFocus) main.querySelector("#courses-heading").focus({ preventScroll: true });
-    main.querySelector(".course-showcase").scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+    if (!outlineCourse && moveFocus) main.querySelector("#courses-heading").focus({ preventScroll: true });
+    if (changed || !outlineCourse) {
+      main.querySelector(".course-showcase").scrollIntoView({ behavior: smooth && !outlineCourse ? "smooth" : "auto" });
+    }
   } else if (moveFocus && (changed || page === "home")) {
     if (changed) main.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: smooth && page === "home" ? "smooth" : "auto" });
   }
+  if (isLanding(page)) courseShowcase.showOutline(outlineCourse?.id);
   if (requested === "sales") consultation.open();
 }
 

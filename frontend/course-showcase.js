@@ -26,9 +26,14 @@ export function enableParallax(region) {
   region.addEventListener("pointercancel", reset);
 }
 
-export function mountCourseShowcase(root, consultAbout) {
+export function mountCourseShowcase(root, { consultAbout, onOutlineClose }) {
   const tablist = root.querySelector(".course-tabs");
   const stage = root.querySelector(".course-stage");
+  const details = root.querySelector(".course-details");
+  const outline = root.querySelector(".course-outline");
+  const outlineTitle = outline.querySelector("h2");
+  const outlineDescription = outline.querySelector("p");
+  const outlineTopics = outline.querySelector("ol");
   let current = 0;
   let touchStart;
 
@@ -38,26 +43,32 @@ export function mountCourseShowcase(root, consultAbout) {
       <img src="./assets/${image}" alt="" width="52" height="37" loading="lazy">
       <span>${escape(courses[id])}</span>
     </button>`).join("");
-  stage.innerHTML = courseCatalog.map(({ id, image, description, topics }, index) => `
-    <article class="course-panel ${id}" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}" tabindex="0" ${index ? "hidden" : ""}>
-      <div class="course-copy">
-        <h3>${escape(courses[id])}</h3>
+  stage.innerHTML = courseCatalog.map(({ id, image }, index) => `
+    <div class="course-art ${id}" ${index ? "hidden" : ""}>
+      <img src="./assets/${image}" alt="" width="768" height="512" loading="lazy">
+    </div>`).join("");
+  details.innerHTML = courseCatalog.map(({ id, description, topics }, index) => `
+    <article class="course-panel course-copy ${id}" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}" tabindex="0" ${index ? "hidden" : ""}>
+      <h3>${escape(courses[id])}</h3>
+      <div class="course-description">
         <p>${escape(description)}</p>
-        <ul aria-label="学习内容">${topics.map((topic) => `<li>${escape(topic)}</li>`).join("")}</ul>
-        <button class="button primary" type="button" data-consult-course>咨询这门课 ${icon("arrow")}</button>
+        <p class="course-topics">${topics.map(escape).join("、")}</p>
       </div>
-      <div class="course-art" aria-hidden="true">
-        <img src="./assets/${image}" alt="" width="768" height="512" loading="lazy">
+      <div class="course-links">
+        <a class="button secondary" href="#courses/${id}">课程大纲 ${icon("arrow")}</a>
+        <button class="button secondary" type="button" data-consult-course>咨询这门课</button>
       </div>
     </article>`).join("");
 
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-  const panels = [...stage.querySelectorAll('[role="tabpanel"]')];
+  const panels = [...details.querySelectorAll('[role="tabpanel"]')];
+  const covers = [...stage.querySelectorAll(".course-art")];
   const previous = root.querySelector("[data-course-prev]");
   const next = root.querySelector("[data-course-next]");
   previous.innerHTML = icon("arrow");
   next.innerHTML = icon("arrow");
-  stage.querySelectorAll(".course-art").forEach(enableParallax);
+  covers.forEach(enableParallax);
+  outline.addEventListener("close", onOutlineClose);
 
   function select(index, focus = false) {
     const target = (index + tabs.length) % tabs.length;
@@ -65,10 +76,12 @@ export function mountCourseShowcase(root, consultAbout) {
       tabs[current].setAttribute("aria-selected", "false");
       tabs[current].tabIndex = -1;
       panels[current].hidden = true;
+      covers[current].hidden = true;
       current = target;
       tabs[current].setAttribute("aria-selected", "true");
       tabs[current].tabIndex = 0;
       panels[current].hidden = false;
+      covers[current].hidden = false;
     }
     if (focus) tabs[current].focus();
   }
@@ -85,7 +98,7 @@ export function mountCourseShowcase(root, consultAbout) {
   });
   previous.addEventListener("click", () => select(current - 1));
   next.addEventListener("click", () => select(current + 1));
-  stage.addEventListener("click", ({ target }) => {
+  details.addEventListener("click", ({ target }) => {
     if (target.closest("[data-consult-course]")) consultAbout(courseCatalog[current].question);
   });
   stage.addEventListener("pointerdown", (event) => {
@@ -101,4 +114,20 @@ export function mountCourseShowcase(root, consultAbout) {
     if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.4) select(current + (dx < 0 ? 1 : -1));
   });
   stage.addEventListener("pointercancel", () => { touchStart = undefined; });
+
+  return {
+    showOutline(courseId) {
+      const index = courseCatalog.findIndex(({ id }) => id === courseId);
+      if (index < 0) {
+        if (outline.open) outline.close();
+        return;
+      }
+      select(index);
+      const { description, topics } = courseCatalog[index];
+      outlineTitle.textContent = `${courses[courseId]}课程大纲`;
+      outlineDescription.textContent = description;
+      outlineTopics.innerHTML = topics.map((topic) => `<li>${escape(topic)}</li>`).join("");
+      if (!outline.open) outline.showModal();
+    },
+  };
 }
