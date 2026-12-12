@@ -1,5 +1,5 @@
 import { courses } from "./config.js";
-import { empty, escape, formatDate, formatScore, notice, retry, workspace } from "./ui.js";
+import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
 const sessionLabel = (type) => type === "chapter_exam" ? "章节考试" : "自主练习";
@@ -22,7 +22,7 @@ function choiceInputs(question, index, answer) {
     </label>`).join("");
 }
 
-function questionMarkup(question, index, answer) {
+function questionMarkup(question, index, answer, active) {
   let inputs;
   if (question.type === "indefinite") {
     inputs = choiceInputs(question, index, answer);
@@ -35,7 +35,7 @@ function questionMarkup(question, index, answer) {
     inputs = `<label class="sr-only" for="answer-${index}">第 ${index + 1} 题作答</label>
       <textarea id="answer-${index}" data-question="${index}" rows="4" placeholder="输入你的解法">${escape(answer)}</textarea>`;
   }
-  return `<fieldset class="question">
+  return `<fieldset class="question" ${active ? "" : "hidden"}>
     <legend><span class="question-index">${index + 1}</span><span class="question-type">${escape(types[question.type] ?? question.type)} · ${formatScore(question.points)} 分</span></legend>
     <p class="question-stem">${escape(question.stem)}</p>
     ${question.scenario ? `<p class="preserve-lines question-context">${escape(question.scenario)}</p>` : ""}
@@ -44,7 +44,25 @@ function questionMarkup(question, index, answer) {
   </fieldset>`;
 }
 
-function resultMarkup(result, questions = []) {
+function questionNav(items, active, answers) {
+  if (!items.length) return "";
+  return `<nav class="question-nav" aria-label="题目切换">
+    <button type="button" data-action="jump" data-index="${active - 1}" aria-label="上一题" ${active === 0 ? "disabled" : ""}>${icon("previous")}</button>
+    <div class="question-numbers">
+      ${items.map((item, index) => {
+        const state = answers
+          ? answered(answers.get(item.id)) ? "已答" : "未答"
+          : item.needsManualReview || item.gradingStatus === "manual" ? "待批改"
+            : item.isCorrect === true ? "正确" : item.isCorrect === false ? "错误" : "已批改";
+        return `<button type="button" data-action="jump" data-index="${index}" data-state="${state}"
+          aria-label="第 ${index + 1} 题，${state}" ${index === active ? 'aria-current="step"' : ""}>${index + 1}</button>`;
+      }).join("")}
+    </div>
+    <button type="button" data-action="jump" data-index="${active + 1}" aria-label="下一题" ${active === items.length - 1 ? "disabled" : ""}>${icon("next")}</button>
+  </nav>`;
+}
+
+function resultMarkup(result, questions, active) {
   const items = result.items ?? (result.results ?? []).map((item) => ({
     ...questions.find(({ id }) => id === item.questionId), ...item,
   }));
@@ -54,21 +72,24 @@ function resultMarkup(result, questions = []) {
     <div><span class="subtle">答对题数</span><p class="score">${escape(result.correctCount ?? 0)} <small>/ ${escape(result.questionCount ?? items.length)}</small></p></div>
   </section>
   ${needsReview ? notice("部分题目未完成自动批改，请查看逐题结果。") : ""}
-  <div class="review-questions">
-    ${items.map((item, index) => `<section class="panel review-item" aria-labelledby="review-${index}">
-      <header><h3 id="review-${index}">第 ${index + 1} 题</h3><span>${formatScore(item.score)} / ${formatScore(item.maxScore ?? item.points)} 分</span></header>
-      <p class="question-stem">${escape(item.stem)}</p>
-      ${item.scenario ? `<p class="preserve-lines question-context">${escape(item.scenario)}</p>` : ""}
-      ${item.code ? `<pre><code>${escape(item.code)}</code></pre>` : ""}
-      ${item.options?.length ? `<ul class="review-options">${item.options.map(({ label, text }) => `<li>${escape(label)}. ${escape(text)}</li>`).join("")}</ul>` : ""}
-      <dl>
-        <div><dt>你的作答</dt><dd class="preserve-lines">${escape(answerText(item.answer, item.options))}</dd></div>
-        ${item.reference || item.referenceAnswer != null
-          ? `<div><dt>参考答案</dt><dd class="preserve-lines">${escape(item.reference || answerText(item.referenceAnswer, item.options))}</dd></div>` : ""}
-        ${item.feedback ? `<div><dt>批改反馈</dt><dd class="preserve-lines">${escape(item.feedback)}</dd></div>` : ""}
-        ${item.explanation ? `<div><dt>解析</dt><dd class="preserve-lines">${escape(item.explanation)}</dd></div>` : ""}
-      </dl>
-    </section>`).join("")}
+  <div class="question-deck">
+    ${questionNav(items, active)}
+    <div class="review-questions">
+      ${items.map((item, index) => `<section class="review-item" aria-labelledby="review-${index}" ${index === active ? "" : "hidden"}>
+        <header><h3 id="review-${index}">第 ${index + 1} 题</h3><span>${formatScore(item.score)} / ${formatScore(item.maxScore ?? item.points)} 分</span></header>
+        <p class="question-stem">${escape(item.stem)}</p>
+        ${item.scenario ? `<p class="preserve-lines question-context">${escape(item.scenario)}</p>` : ""}
+        ${item.code ? `<pre><code>${escape(item.code)}</code></pre>` : ""}
+        ${item.options?.length ? `<ul class="review-options">${item.options.map(({ label, text }) => `<li>${escape(label)}. ${escape(text)}</li>`).join("")}</ul>` : ""}
+        <dl>
+          <div><dt>你的作答</dt><dd class="preserve-lines">${escape(answerText(item.answer, item.options))}</dd></div>
+          ${item.reference || item.referenceAnswer != null
+            ? `<div><dt>参考答案</dt><dd class="preserve-lines">${escape(item.reference || answerText(item.referenceAnswer, item.options))}</dd></div>` : ""}
+          ${item.feedback ? `<div><dt>批改反馈</dt><dd class="preserve-lines">${escape(item.feedback)}</dd></div>` : ""}
+          ${item.explanation ? `<div><dt>解析</dt><dd class="preserve-lines">${escape(item.explanation)}</dd></div>` : ""}
+        </dl>
+      </section>`).join("")}
+    </div>
   </div>`;
 }
 
@@ -97,6 +118,8 @@ export function createPracticeView(api, settings) {
   let historyFilter = "";
   let attempt;
   let answers = new Map();
+  let activeQuestion = 0;
+  let reviewQuestion = 0;
   let graded;
   let busy = "";
   let taskError = "";
@@ -130,8 +153,15 @@ export function createPracticeView(api, settings) {
     const { selected, seconds, valid } = selectionStatus();
     const length = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(seconds / 60);
     form.querySelector(".selection-status").textContent = type === "practice"
-      ? `已选 ${selected.length} 节，共 ${length} 分钟（需要 45–120 分钟）`
+      ? `已选 ${selected.length} 节，共 ${length} 分钟`
       : selected.length ? `本章有 ${selected.length} 节视频${valid ? "" : "，暂无可考摘要"}` : "请选择一个章节。";
+    form.querySelector(".selection-status").classList.toggle("valid", valid);
+    const preview = form.querySelector(".chapter-videos");
+    if (preview) {
+      preview.innerHTML = selected.map((video) => `<li>${icon("play")}
+        <span class="lesson-name"><strong>${escape(video.title)}</strong>${video.summary ? `<small>${escape(video.summary)}</small>` : ""}</span>
+      </li>`).join("");
+    }
     form.querySelector('[type="submit"]').disabled = Boolean(busy) || !valid || videoStatus !== "ready";
   }
 
@@ -148,13 +178,13 @@ export function createPracticeView(api, settings) {
           <option value="">选择章节</option>
           ${Array.from(groups, ([id, group]) => `<option value="${escape(id)}" ${id === chapterId ? "selected" : ""}>${escape(group[0].chapterTitle || group[0].title)}${group[0].chapterTitle ? "" : "（首节）"}</option>`).join("")}
         </select>
-      </label>` : empty("此课程暂无可用于考试的章节。");
+      </label><ul class="chapter-videos"></ul>` : empty("此课程暂无可用于考试的章节。");
     } else {
-      choices = videos.length ? `<fieldset class="video-options"><legend>练习视频</legend>
+      choices = videos.length ? `<fieldset class="video-options"><legend>练习视频 <span>请选择 45–120 分钟</span></legend>
         ${videos.map((video) => `<label class="choice video-option">
           <input type="checkbox" name="videoId" value="${escape(video.videoId)}" ${checked.has(video.videoId) ? "checked" : ""}>
-          <span><strong>${escape(video.title)}</strong>${video.summary ? `<small>${escape(video.summary)}</small>` : ""}</span>
-          <span class="video-length">${Number.isFinite(video.durationSeconds) ? `${Math.round(video.durationSeconds / 60)} 分钟` : "时长未知"}</span>
+          <span class="lesson-name"><strong>${escape(video.title)}</strong>${video.summary ? `<small>${escape(video.summary)}</small>` : ""}</span>
+          <span class="video-length">${icon("play")}${Number.isFinite(video.durationSeconds) ? `${Math.round(video.durationSeconds / 60)} 分钟` : "时长未知"}</span>
         </label>`).join("")}
       </fieldset>` : empty("此课程暂无可选视频。请选择其他课程。");
     }
@@ -173,7 +203,9 @@ export function createPracticeView(api, settings) {
           </select>
         </label>
       </fieldset>
-      <fieldset class="selection-fields" ${busy ? "disabled" : ""}>${choices}</fieldset>
+      <div class="choice-list">
+        <fieldset class="selection-fields" ${busy ? "disabled" : ""}>${choices}</fieldset>
+      </div>
       ${taskError ? notice(taskError, "error") : ""}
       <div class="practice-actions">
         <p class="selection-status subtle" role="status"></p>
@@ -187,17 +219,22 @@ export function createPracticeView(api, settings) {
       <h2 tabindex="-1">${escape(attempt.courseTitle)} · ${sessionLabel(attempt.type)}</h2>
       ${graded ? "" : '<button type="button" class="button secondary" data-action="discard" ' + (busy ? "disabled" : "") + '>退出作答</button>'}
     </div>
-    ${graded ? `<h2 class="result-heading" tabindex="-1">批改结果</h2>${resultMarkup(graded, attempt.questions)}
+    ${graded ? `<h2 class="result-heading sr-only" tabindex="-1">批改结果</h2>${resultMarkup(graded, attempt.questions, activeQuestion)}
       <div class="button-row result-actions">
         <button type="button" class="button primary" data-action="reset">再做一套</button>
         <button type="button" class="button secondary" data-action="history">查看作答历史</button>
         <a href="#center/analytics" class="button secondary">查看学情</a>
       </div>` : `
-      ${(attempt.warnings ?? []).map((warning) => notice(warning)).join("")}
+      ${attempt.warnings?.length ? notice(attempt.warnings.join(" ")) : ""}
       <form class="answer-form">
-        <fieldset ${busy ? "disabled" : ""}>
-          ${attempt.questions.map((question, index) => questionMarkup(question, index, answers.get(question.id))).join("")}
-        </fieldset>
+        <div class="question-deck">
+          ${questionNav(attempt.questions, activeQuestion, answers)}
+          <div class="question-window">
+            <fieldset ${busy ? "disabled" : ""}>
+              ${attempt.questions.map((question, index) => questionMarkup(question, index, answers.get(question.id), index === activeQuestion)).join("")}
+            </fieldset>
+          </div>
+        </div>
         ${taskError ? notice(taskError, "error") : ""}
         <div class="practice-actions">
           <span class="subtle" id="answered-count"></span>
@@ -245,6 +282,8 @@ export function createPracticeView(api, settings) {
       button.disabled = Boolean(busy);
     });
     const content = root.querySelector(".practice-content");
+    root.querySelector('[data-action="practice"]').textContent = !attempt ? "开始练习" : graded ? "批改结果" : "继续作答";
+    content.classList.toggle("with-paper", tab === "history" ? Boolean(review) : Boolean(attempt));
     if (tab !== "history") {
       content.innerHTML = attempt ? paper() : chooser();
       if (attempt && !graded) showAnsweredCount();
@@ -253,10 +292,40 @@ export function createPracticeView(api, settings) {
       content.innerHTML = `<div class="paper-heading">
         <h2>${escape(review.courseTitle || "作答回顾")}</h2>
         <button type="button" class="button secondary" data-action="history">返回作答历史</button>
-      </div>${resultMarkup(review)}`;
+      </div>${resultMarkup(review, [], reviewQuestion)}`;
     } else {
       content.innerHTML = (reviewError || "") + historyMarkup();
     }
+    const current = content.querySelector('[aria-current="step"]');
+    if (current) centerNumber(current);
+  }
+
+  function centerNumber(number) {
+    const row = number.parentElement;
+    row.scrollLeft = number.offsetLeft - (row.clientWidth - number.offsetWidth) / 2;
+    row.scrollTop = number.offsetTop - (row.clientHeight - number.offsetHeight) / 2;
+  }
+
+  function goToQuestion(index) {
+    const historyView = tab === "history";
+    const questions = root.querySelectorAll(historyView || graded ? ".review-item" : ".question");
+    if (!questions[index]) return;
+    if (historyView) reviewQuestion = index;
+    else activeQuestion = index;
+    // Keep the existing form controls and draft answers when switching questions.
+    const nav = root.querySelector(".question-nav");
+    const number = nav.querySelector(`.question-numbers [data-index="${index}"]`);
+    nav.querySelector("[aria-current]").removeAttribute("aria-current");
+    number.setAttribute("aria-current", "step");
+    const [previous, next] = nav.querySelectorAll(":scope > button");
+    previous.disabled = index === 0;
+    previous.dataset.index = index - 1;
+    next.disabled = index === questions.length - 1;
+    next.dataset.index = index + 1;
+    questions.forEach((question, i) => { question.hidden = i !== index; });
+    root.querySelector(".question-window, .review-questions").scrollTop = 0;
+    centerNumber(number);
+    number.focus({ preventScroll: true });
   }
 
   function showAnsweredCount() {
@@ -297,6 +366,7 @@ export function createPracticeView(api, settings) {
         ? await api.generateExam(courseId, courseTitle, chapterId, selected)
         : await api.generatePractice(selected);
       if (!result.questions?.length) throw new Error("后端未生成可用题目，请检查课件后重试。");
+      activeQuestion = 0;
       attempt = { ...result, type, courseTitle };
       answers = new Map();
     } catch (failure) {
@@ -314,7 +384,7 @@ export function createPracticeView(api, settings) {
     if (!submitted.length) {
       taskError = "请至少完成一道题再提交。";
       render();
-      root?.querySelector("[data-question]")?.focus();
+      root?.querySelector(".question:not([hidden]) [data-question]")?.focus();
       return;
     }
     busy = "grading";
@@ -322,6 +392,7 @@ export function createPracticeView(api, settings) {
     render();
     try {
       const result = await api.grade(attempt.practiceId, submitted);
+      activeQuestion = 0;
       graded = { ...result, results: result.results.map((item) => ({ ...item, answer: answers.get(item.questionId) })) };
     } catch (failure) {
       taskError = failure.message;
@@ -364,6 +435,7 @@ export function createPracticeView(api, settings) {
     try {
       const response = await api.review(id);
       if (request !== reviewRequest) return;
+      reviewQuestion = 0;
       review = response;
       reviewError = "";
     } catch (failure) {
@@ -385,11 +457,18 @@ export function createPracticeView(api, settings) {
     } else {
       answers.set(question.id, input.value);
     }
+    const number = root.querySelector(`.question-numbers [data-index="${input.dataset.question}"]`);
+    number.dataset.state = answered(answers.get(question.id)) ? "已答" : "未答";
+    number.setAttribute("aria-label", `第 ${Number(input.dataset.question) + 1} 题，${number.dataset.state}`);
+    if (taskError && answered(answers.get(question.id))) {
+      taskError = "";
+      root.querySelector(".answer-form .error")?.remove();
+    }
     showAnsweredCount();
   }
 
   return function mount(container) {
-    container.innerHTML = workspace("自主练习", "选一组视频巩固所学，也可以完成一次章节考试。", `
+    container.innerHTML = workspace("自主练习", "选好视频练一练，或按章节自测。", `
       <div class="workspace-tabs" aria-label="练习视图">
         <button type="button" data-action="practice">开始练习</button>
         <button type="button" data-action="history">作答历史</button>
@@ -424,6 +503,7 @@ export function createPracticeView(api, settings) {
     root.addEventListener("click", ({ target }) => {
       const button = target.closest("button");
       switch (button?.dataset.action) {
+        case "jump": goToQuestion(Number(button.dataset.index)); break;
         case "practice":
           tab = "practice";
           reviewRequest++;

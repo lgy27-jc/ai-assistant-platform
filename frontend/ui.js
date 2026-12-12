@@ -1,6 +1,12 @@
 const iconPaths = {
   overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
   book: '<path d="M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/>',
+  history: '<path d="M3 11a9 9 0 1 1 2.5 7.2M3 5v6h6m3-4v5l3 2"/>',
+  play: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  previous: '<path d="m15 5-7 7 7 7"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
+  send: '<path d="m2 10 20-8-8 20-3-9zm9 3L22 2"/>',
   settings: '<path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
@@ -33,8 +39,11 @@ export const formatPercent = (value) => Number.isFinite(value) ? percent.format(
 export const formatScore = (value) => Number.isFinite(value) ? decimal.format(value) : "待批改";
 
 export function workspace(title, description, body) {
-  return `<section class="workspace shell">
-    <header class="page-heading"><h1>${title}</h1><p>${description}</p></header>
+  return `<section class="workspace">
+    <header class="page-heading">
+      <h1>${escape(title)}</h1>
+      <p>${escape(description)}</p>
+    </header>
     ${body}
   </section>`;
 }

@@ -106,11 +106,17 @@ export function setupConsultation() {
     const left = anchor.left - box.width - 12;
     const beside = left >= view.left + edge;
     welcome.dataset.side = beside ? "left" : "above";
-    position(
-      welcome,
-      beside ? left : anchor.right - box.width,
-      beside ? anchor.top + (anchor.height - box.height) / 2 : anchor.top - box.height - 12,
-    );
+    let top = beside ? anchor.top + (anchor.height - box.height) / 2 : anchor.top - box.height - 12;
+    // Leave the dock and the send/submit controls usable on a direct visit.
+    if (document.body.classList.contains("in-center")) {
+      const controls = document.querySelector(".chat-layout .chat-form, .practice-actions, .analytics-actions, .analytics-empty a")
+        ?? document.querySelector(".center-nav");
+      const rect = controls?.getBoundingClientRect();
+      if (rect && rect.right > left && rect.top > view.top + box.height + edge) {
+        top = Math.min(top, rect.top - box.height - edge);
+      }
+    }
+    position(welcome, beside ? left : anchor.right - box.width, top);
   }
 
   function dismissWelcome(restoreFocus = false) {
@@ -128,6 +134,12 @@ export function setupConsultation() {
       welcomeScrollY = window.scrollY;
       welcome.hidden = false;
       placeWelcome();
+      if (document.body.classList.contains("in-center")) {
+        requestAnimationFrame(placeWelcome);
+        setTimeout(() => {
+          if (!welcome.matches(":focus-within, :hover")) dismissWelcome();
+        }, 6000);
+      }
     }
   }
 

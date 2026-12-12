@@ -1,5 +1,5 @@
 import { courseCatalog } from "./course-catalog.js";
-import { courses, readLocal, writeLocal } from "./config.js";
+import { courses, newId, readLocal, writeLocal } from "./config.js";
 
 const videosByCourse = {
   c_python: [
@@ -162,7 +162,7 @@ function generate(path, data) {
     .filter((video) => data.videos.some(({ videoId }) => videoId === video.videoId));
   const first = chosen[0];
   if (!first) throw new Error("请选择至少一节有课件的视频。");
-  const practiceId = crypto.randomUUID();
+  const practiceId = newId();
   let sample = pythonSet;
   if (first.courseId === "c_frontend") sample = frontendSet;
   if (first.chapterId === "ch_py_2") sample = functionSet;
@@ -247,8 +247,8 @@ export async function demoRequest(path, { method, data, query }) {
     const messages = conversations[data.conversationId] ?? [];
     const createTime = new Date().toISOString();
     messages.push(
-      { messageId: crypto.randomUUID(), role: "user", message: data.question, createTime },
-      { messageId: crypto.randomUUID(), role: "assistant", message: answer, sources, createTime },
+      { messageId: newId(), role: "user", message: data.question, createTime },
+      { messageId: newId(), role: "assistant", message: answer, sources, createTime },
     );
     conversations[data.conversationId] = messages;
     writeLocal("conversations", conversations);

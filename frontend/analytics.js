@@ -1,16 +1,20 @@
-import { empty, escape, formatDate, formatPercent, notice, retry, workspace } from "./ui.js";
+import { empty, escape, formatDate, formatPercent, icon, notice, retry, workspace } from "./ui.js";
 
 function overview(profile) {
+  const rate = (value) => Number.isFinite(value) ? formatPercent(value) : "—";
   const values = [
-    ["学习课程", profile.courseCount ?? 0],
-    ["总体正确率", formatPercent(profile.overallAccuracy)],
-    ["主观题得分率", formatPercent(profile.subjectiveAverageScore)],
+    ["book", "学习课程", profile.courseCount ?? 0],
+    ["target", "总体正确率", rate(profile.overallAccuracy)],
+    ["practice", "主观题得分率", rate(profile.subjectiveAverageScore)],
   ];
   if (Number.isFinite(profile.completedVideoCount)) {
-    values.splice(1, 0, ["已学视频", `${profile.completedVideoCount} / ${profile.totalVideoCount ?? 0}`]);
+    values.splice(1, 0, ["play", "已学视频", profile.completedVideoCount, profile.totalVideoCount]);
   }
   return `<dl class="metrics">
-    ${values.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}
+    ${values.map(([symbol, label, value, total]) => `<div>
+      <dt>${icon(symbol)}${label}</dt>
+      <dd>${escape(value)}${Number.isFinite(total) ? ` <small>/ ${total}</small>` : ""}</dd>
+    </div>`).join("")}
   </dl>`;
 }
 
@@ -23,7 +27,7 @@ function trendMarkup(trend) {
         <span>${formatPercent(accuracy)}</span>
       </li>
     `).join("")}
-  </ul>` : empty("完成一次练习后即可查看章节正确率。");
+  </ul>` : empty("暂无章节正确率。");
 }
 
 function weakMarkup(items) {
@@ -36,6 +40,32 @@ function weakMarkup(items) {
   </ul>` : empty("当前暂无需要重点复习的章节。");
 }
 
+function details({ profile, masteryTrend = [], weakPoints = [] }) {
+  const start = `<a class="button primary" href="#center/practice">开始练习 ${icon("arrow")}</a>`;
+  const hasRecords = masteryTrend?.length || weakPoints?.length || Number.isFinite(profile.overallAccuracy)
+    || Number.isFinite(profile.subjectiveAverageScore);
+  if (!hasRecords) return `<section class="analytics-empty">
+    <img src="./assets/analytics.svg" alt="" width="108" height="92">
+    <h2>还没有作答记录</h2>
+    <p>完成一次练习，就能看到各章正确率和复习建议。</p>
+    ${start}
+  </section>`;
+  return `<div class="analytics-layout">
+    <section class="analytics-panel" aria-labelledby="trend-heading">
+      <h2 id="trend-heading">${icon("analytics")} 掌握趋势</h2>
+      ${trendMarkup(masteryTrend ?? [])}
+    </section>
+    <section class="analytics-panel" aria-labelledby="weak-heading">
+      <h2 id="weak-heading">${icon("book")} 建议复习</h2>
+      ${weakMarkup(weakPoints ?? [])}
+    </section>
+  </div>
+  <div class="analytics-actions">
+    <span class="subtle">最近学习 ${formatDate(profile.lastActiveAt)}</span>
+    ${start}
+  </div>`;
+}
+
 export function mountAnalytics(container, api) {
   container.innerHTML = workspace("学情分析", "查看近期作答和需要复习的章节。", '<div class="analytics-content" aria-label="学情详情"></div>');
   const content = container.querySelector(".analytics-content");
@@ -43,22 +73,8 @@ export function mountAnalytics(container, api) {
   async function load() {
     content.innerHTML = notice("正在加载学情…");
     try {
-      const { profile, masteryTrend, weakPoints } = await api.analytics();
-      if (!content.isConnected) return;
-      content.innerHTML = `
-        ${overview(profile)}
-        <p class="subtle activity">最近学习 ${formatDate(profile.lastActiveAt)}</p>
-        <div class="analytics-layout">
-          <section class="panel analytics-panel" aria-labelledby="trend-heading">
-            <h2 id="trend-heading">掌握趋势</h2>
-            ${trendMarkup(masteryTrend ?? [])}
-          </section>
-          <section class="panel analytics-panel" aria-labelledby="weak-heading">
-            <h2 id="weak-heading">建议复习</h2>
-            ${weakMarkup(weakPoints ?? [])}
-            <a class="button secondary" href="#center/practice">开始练习</a>
-          </section>
-        </div>`;
+      const data = await api.analytics();
+      if (content.isConnected) content.innerHTML = overview(data.profile) + details(data);
     } catch (failure) {
       if (content.isConnected) content.innerHTML = notice(failure.message, "error") + retry("reload");
     }

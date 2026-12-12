@@ -1,9 +1,10 @@
+import { newId } from "./config.js";
 import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
 
 const chatContent = {
   teaching: {
     title: "智能助教",
-    description: "把课堂上卡住的问题交给助教，结合课件找到解答。",
+    description: "贴上代码或说说你卡在哪一步。",
     label: "你的问题",
     placeholder: "例如，这段 Python 代码为什么报错？",
     prompts: ["什么是多态？", "Python 列表和元组有什么区别？", "如何处理 Python 异常？"],
@@ -39,7 +40,7 @@ export function createChatView(kind, api, userId) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
   let root;
-  let conversationId = crypto.randomUUID();
+  let conversationId = newId();
   let messages = [];
   let draft = "";
   let error = "";
@@ -65,8 +66,8 @@ export function createChatView(kind, api, userId) {
       ${messages.length ? `<ol class="message-list">${messages.map(messageMarkup).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages && !error
         ? `<div class="chat-welcome">
-          ${teaching ? `<span class="feature-icon">${icon("teaching")}</span><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
-          <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}</button>`).join("")}</div>
+          ${teaching ? `<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
+          <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}${teaching ? icon("arrow") : ""}</button>`).join("")}</div>
         </div>` : ""}
       ${loadingMessages ? notice("正在加载会话…") : ""}
       ${awaitingReply ? notice("正在准备回答…") : ""}
@@ -77,13 +78,13 @@ export function createChatView(kind, api, userId) {
     form.querySelector("textarea").readOnly = busy;
     form.querySelector("textarea").value = draft;
     root.querySelector('[data-action="new"]').disabled = busy;
-    if (scrollBottom) log.scrollTop = log.scrollHeight;
+    if (scrollBottom) log.scrollTop = messages.length ? log.scrollHeight : 0;
   }
 
   function showHistory() {
     if (!teaching || !root?.isConnected) return;
-    root.querySelector(".chat-history").innerHTML = `
-      <h2>会话历史</h2>
+    root.querySelector(".history-body").innerHTML = `
+      <h2>${icon("history")}会话历史</h2>
       ${historyStatus === "loading" ? notice("正在加载会话…") : ""}
       ${historyStatus === "error" ? notice(historyError, "error") + retry("reload-history") : ""}
       ${historyStatus === "ready" ? `
@@ -130,7 +131,7 @@ export function createChatView(kind, api, userId) {
   }
 
   function newConversation() {
-    conversationId = crypto.randomUUID();
+    conversationId = newId();
     messages = [];
     draft = "";
     error = "";
@@ -219,7 +220,7 @@ export function createChatView(kind, api, userId) {
   return function mount(container) {
     const panel = `<section class="panel chat-panel ${teaching ? "" : "consult-chat"}" aria-label="${content.title}对话">
       <header class="panel-header ${teaching ? "" : "consult-drag-handle"}">
-        ${teaching ? `<span>${icon("teaching")} ${content.title}</span>` : '<h2 id="consultation-heading">课程咨询</h2>'}
+        ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : '<h2 id="consultation-heading">课程咨询</h2>'}
         <div class="chat-header-actions">
           <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
           ${teaching ? "" : `<button class="button secondary close-consultation" type="button" data-close-consultation aria-label="关闭咨询">${icon("close")}</button>`}
@@ -230,13 +231,16 @@ export function createChatView(kind, api, userId) {
       <form class="chat-form">
         <label class="sr-only" for="${kind}-input">${content.label}</label>
         <textarea id="${kind}-input" maxlength="2000" rows="2" required placeholder="${content.placeholder}"></textarea>
-        <button class="button primary" type="submit">发送 ${icon("arrow")}</button>
+        <button class="button primary" type="submit">发送 ${icon(teaching ? "send" : "arrow")}</button>
       </form>
     </section>`;
     container.innerHTML = teaching ? workspace(content.title, content.description, `
       <div class="chat-layout">
         ${panel}
-        <aside class="panel chat-history" aria-label="会话历史"></aside>
+        <aside id="teaching-history" class="chat-history" aria-label="会话历史">
+          <button class="button secondary" type="button" data-action="toggle-history">${icon("previous")} 返回对话</button>
+          <div class="history-body"></div>
+        </aside>
         <dialog class="remove-dialog" aria-labelledby="remove-heading">
           <form>
             <h2 id="remove-heading">删除当前会话？</h2>
@@ -252,6 +256,19 @@ export function createChatView(kind, api, userId) {
     const input = root.querySelector("textarea");
     const form = root.querySelector(".chat-form");
     const dialog = root.querySelector(".remove-dialog");
+    const historyToggle = root.querySelector(".history-toggle");
+    function toggleHistory(open) {
+      root.classList.toggle("show-history", open);
+      historyToggle.setAttribute("aria-expanded", String(open));
+      const destination = open ? root.querySelector(".chat-history button") : historyToggle;
+      destination.focus({ preventScroll: true });
+    }
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && root.classList.contains("show-history") && !dialog?.open) {
+        event.preventDefault();
+        toggleHistory(false);
+      }
+    });
     input.addEventListener("input", () => { draft = input.value; });
     form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
     dialog?.querySelector("form").addEventListener("submit", (event) => {
@@ -271,7 +288,11 @@ export function createChatView(kind, api, userId) {
         case "reload-history": void loadHistory(); break;
         case "history-prev": void loadHistory(historyPage - 1); break;
         case "history-next": void loadHistory(historyPage + 1); break;
-        case "conversation": void loadMessages(button.dataset.id); break;
+        case "toggle-history": toggleHistory(!root.classList.contains("show-history")); break;
+        case "conversation":
+          if (root.classList.contains("show-history")) toggleHistory(false);
+          void loadMessages(button.dataset.id);
+          break;
         case "remove": dialog.showModal(); break;
         case "cancel-remove": if (!confirming) dialog.close(); break;
       }

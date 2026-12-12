@@ -20,7 +20,15 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 [首页](http://127.0.0.1:5173/#home) 和 [课程展示](http://127.0.0.1:5173/#courses) 共用一个滚动页面。桌面端将课程封面放在左侧，分类头像紧贴封面下方，课程名、简介和入口靠右。窄屏下依次排列封面、分类和介绍。切换课程可点头像、用方向键或在封面上左右滑动。「课程大纲」打开本地大纲，「咨询这门课」把当前课程带入咨询输入框。
 
-[landing.css](landing.css) 管理两屏排版、遮罩和动效，[styles.css](styles.css) 管理导航、个人中心和咨询窗口。系统选择减少动态效果时跳过飞行、入场动画和视差。小聪在每次打开或刷新页面时欢迎用户，用户开始滚动或操作页面后欢迎语收起，仍可点击小聪对话。
+[landing.css](landing.css) 管理两屏排版、遮罩和动效，[styles.css](styles.css) 管理导航、表单和咨询窗口。系统选择减少动态效果时跳过飞行、入场动画和视差。小聪在每次打开或刷新页面时欢迎用户，用户开始滚动或操作页面后欢迎语收起，仍可点击小聪对话。
+
+## 个人中心
+
+[个人中心](http://127.0.0.1:5173/#center) 的布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。直接进入个人中心时，小聪的欢迎提示约 6 秒后自动收起。
+
+- [智能助教](http://127.0.0.1:5173/#center/teaching) 在宽屏显示会话列表。窄屏可点「会话历史」切换，按 Esc 或点「返回对话」回到输入框。
+- [自主练习](http://127.0.0.1:5173/#center/practice) 支持按视频和章节出题。点击题号或方向按钮切题。切换功能时未提交的答案保留在当前页面内存中，刷新会清空。提交后可逐题回顾。
+- [学情分析](http://127.0.0.1:5173/#center/analytics) 用「—」标示暂无成绩。完成练习后显示章节正确率和复习建议。
 
 ## 视觉资源
 
@@ -36,6 +44,18 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 | Web 前端 | [查看](assets/course-web.webp) | [查看](assets/web-portrait.webp) |
 | Java 后端 | [查看](assets/course-java.webp) | [查看](assets/java-portrait.webp) |
 | 数据库基础 | [查看](assets/course-database.webp) | [查看](assets/database-portrait.webp) |
+
+个人中心的场景图用 ImageGen 一次生成，分成 [图书馆窗台](assets/teaching-scene.webp)、[编程桌](assets/practice-scene.webp) 和 [海边灯塔](assets/analytics-scene.webp) 三幅横图，均为 1536 × 335 像素。标题和按钮由页面独立渲染。
+
+<details>
+<summary>个人中心横图的生成提示词</summary>
+
+> A landscape 3:2 triptych consisting of THREE separate panoramic Japanese hand-painted 2D anime background paintings stacked vertically as three horizontal strips, each occupying exactly one third of the height edge-to-edge and spanning the entire canvas width (each strip is a very wide 4.5:1 banner). NO border, dividers, text, lettering, labels, people or UI. They will be used as headers in a summer coding academy website. Each is an art-directed animation film still of a different corner of the SAME sunny coastal campus. Use confident brushwork in fluffy hand painted white cumulus, atmospheric perspective, fine dark-blue ink details on the foreground, hard edged cel shadows, graphic shapes, natural imperfections and the joy of a breezy summer afternoon. NOT photoreal or digital airbrush or shiny CGI. CRITICAL composition each strip: keep the ENTIRE LEFT HALF very light, pale sky or soft wall, EMPTY with plenty of quiet negative space. All interesting objects and details are clustered near x=76% and on the right. Horizontal horizon. Keep focal point in the center height of each strip, away from seams.
+> TOP THIRD: sky-blue morning on a breezy seaside library windowsill with a short stack of old blue and apricot hardcover textbooks, open book, rounded cobalt blue headphones leaning on the books, sheer white curtain and green leafy branches on the far right. Bright blue sea, distant blue hills and summer sky through open classroom window.
+> MIDDLE THIRD: late golden afternoon, very pale warm peach and butter yellow palette, art studio programming desk, open dark slate laptop with one tiny white </> symbol on the back lid, sketchbook with yellow pencil, a pencil cup and one orange on far right, overlooking a sunset orange campus, diagonal sunbeams, windblown sheets of paper.
+> BOTTOM THIRD: luminous turquoise sea green summer day, tranquil wide vista of the bay seen from the school, white and navy lighthouse with a tiny red cap on a rocky green headland on the right, white seabirds, tiny white sailboat, reflections on sparkling turquoise sea. A very distant city across the bay. All three strips have the same exact height, no internal white margins.
+
+</details>
 
 <details>
 <summary>首页与课程插画的生成提示词</summary>

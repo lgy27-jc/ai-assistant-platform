@@ -4,7 +4,7 @@ import { createChatView } from "./chat.js";
 import { setupConsultation } from "./consultation.js";
 import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
-import { defaultSettings, readLocal, writeLocal } from "./config.js";
+import { defaultSettings, newId, readLocal, writeLocal } from "./config.js";
 import { createPracticeView } from "./practice.js";
 import { icon } from "./ui.js";
 
@@ -33,7 +33,7 @@ let scrollFrame;
 
 function resetViews() {
   const api = createClient(settings.mode === "demo" ? defaultSettings : settings);
-  const visitorId = readLocal("visitor", null) || crypto.randomUUID();
+  const visitorId = readLocal("visitor", null) || newId();
   writeLocal("visitor", visitorId);
   views = {
     "center/teaching": createChatView("teaching", api, visitorId),
@@ -46,6 +46,7 @@ function resetViews() {
 function renderCenter(page) {
   const previousFrame = main.querySelector(".center");
   if (!previousFrame) main.replaceChildren(document.querySelector("#center-frame").content.cloneNode(true));
+  main.querySelector(".center").dataset.view = page.split("/")[1] || "overview";
   const mode = settings.mode === "demo" ? "演示学员" : "联调学员";
   const studentId = settings.mode === "demo" ? defaultSettings.studentId : settings.studentId;
   main.querySelector(".center-identity").textContent = `${mode} · ${studentId}`;
@@ -110,6 +111,8 @@ function showPage(moveFocus = true) {
   const previous = currentPage;
   const changed = page !== previous;
   currentPage = page;
+  document.body.classList.toggle("in-center", !isLanding(page));
+  syncKeyboard();
   document.title = `码帮智 · ${pageNames.get(page)}`;
   highlightNavigation(page);
   if (isLanding(page)) {
@@ -203,6 +206,26 @@ document.addEventListener("click", (event) => {
 window.addEventListener("hashchange", () => showPage());
 window.addEventListener("scroll", trackLandingScroll, { passive: true });
 window.addEventListener("resize", trackLandingScroll);
+
+// Virtual keyboards may shrink only the visual viewport on mobile browsers.
+function syncKeyboard() {
+  const view = window.visualViewport;
+  const typing = document.activeElement?.matches(".center-content textarea, .center-content input[type=text]");
+  // Keep the button under the finger while focus moves from the field to Send.
+  const editing = typing || document.body.classList.contains("typing");
+  const keyboard = editing && document.body.classList.contains("in-center")
+    && view?.scale === 1 && window.innerHeight - view.height > 110;
+  document.body.classList.toggle("typing", Boolean(keyboard));
+  if (keyboard) {
+    document.body.style.setProperty("--typing-height", `${view.height}px`);
+    if (typing) document.activeElement.scrollIntoView({ block: "nearest" });
+  } else {
+    document.body.style.removeProperty("--typing-height");
+  }
+}
+window.visualViewport?.addEventListener("resize", syncKeyboard);
+document.addEventListener("focusin", syncKeyboard);
+
 resetViews();
 showPage(false);
 void consultation.introduce();
