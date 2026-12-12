@@ -7,10 +7,16 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from composition.dependencies import grading_adapter_dep
-from tests.exam_paper_generation.infrastructure.test_adapter import CONTENT, _responder
+from tests.exam_paper_generation.infrastructure.test_adapter import (
+    CONTENT,
+    _chapter_responder,
+    _responder,
+)
 from tests.self_practice.application.test_practice_service import FakeGrading
 from tests.self_practice.interface.test_practice_routes import _seed
 
@@ -24,7 +30,8 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         json={
             "studentId": "stu_1",
             "courseDocument": CONTENT,
-            "videos": [{"videoId": "v1"}],
+            # 本地没有该视频缓存，走 courseDocument 兜底，才能验证真实出题适配器。
+            "videos": [{"videoId": "v_new"}],
         },
     )
     body = response.json()
@@ -45,6 +52,7 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         "/api/v1/practice/grade",
         json={
             "practiceId": body["data"]["practiceId"],
+            "studentId": "stu_1",
             "answers": [
                 {
                     "questionId": question["id"],
@@ -66,7 +74,7 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
 
 def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
     _seed(db_session)
-    fake_llm.responder = _responder
+    fake_llm.responder = _chapter_responder
 
     response = client.post(
         "/api/v1/practice/chapter-exam",
@@ -84,5 +92,68 @@ def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, f
     body = response.json()
     assert body["code"] == 0
     questions = body["data"]["questions"]
-    assert questions
+    counts = {"indefinite": 0, "essay": 0, "code": 0, "scenario": 0}
+    for question in questions:
+        counts[question["type"]] += 1
+    # 固定 20/5/1；摘要无代码块，代码题静默跳过。
+    assert counts == {"indefinite": 20, "essay": 5, "code": 0, "scenario": 1}
+    assert sum(question["points"] for question in questions) == pytest.approx(100.0)
+
+
+def test_generate_endpoint_merges_multiple_videos_into_one_paper(client, db_session, fake_llm):
+    """FR-012/FR-016：多视频合并为一份上下文，题量按合并长度计算一次。"""
+    fake_llm.responder = _chapter_responder
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseDocument": CONTENT,
+            "videos": [{"videoId": "v1"}, {"videoId": "v2"}],
+        },
+    )
+    body = response.json()
+    assert body["code"] == 0
+    questions = body["data"]["questions"]
+    assert Counter(question["type"] for question in questions) == {
+        "indefinite": 10,
+        "essay": 3,
+        "code": 1,
+        "scenario": 1,
+    }
+    assert all(question.get("videoId") is None for question in questions)
+
+
+def test_chapter_exam_with_code_block_has_27_questions_and_fixed_points(
+    client, db_session, fake_llm
+):
+    _seed(db_session)
+    fake_llm.responder = _chapter_responder
+
+    response = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_1",
+            "courseId": "c_1",
+            "courseTitle": "Python 基础",
+            "videos": [
+                {"videoId": "v1", "title": "变量", "summary": CONTENT},
+                {"videoId": "v2", "title": "函数", "summary": "函数定义"},
+            ],
+        },
+    )
+    body = response.json()
+    assert body["code"] == 0
+    questions = body["data"]["questions"]
+    assert Counter(question["type"] for question in questions) == {
+        "indefinite": 20,
+        "essay": 5,
+        "code": 1,
+        "scenario": 1,
+    }
+    assert {question["points"] for question in questions if question["type"] == "indefinite"} == {2.0}
+    assert {question["points"] for question in questions if question["type"] == "essay"} == {8.0}
+    assert {question["points"] for question in questions if question["type"] == "code"} == {10.0}
+    assert {question["points"] for question in questions if question["type"] == "scenario"} == {10.0}
     assert sum(question["points"] for question in questions) == pytest.approx(100.0)

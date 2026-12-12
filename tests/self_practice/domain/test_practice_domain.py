@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from contexts.self_practice.domain.aggregation import summarize_grades
@@ -9,6 +11,10 @@ from contexts.self_practice.domain.answers import (
     empty_answer,
     is_blank_answer,
     normalize_answer,
+)
+from contexts.self_practice.domain.grades import (
+    normalize_grade_result,
+    validate_question_points,
 )
 from contexts.self_practice.domain.points import assign_points, total_points
 from contexts.self_practice.domain.question_view import reference_text
@@ -19,7 +25,7 @@ from contracts.practice import (
     Question,
     QuestionType,
 )
-from shared.common.exception import BadRequestError, QuotaExceededError
+from shared.common.exception import BadRequestError, InternalError, QuotaExceededError
 
 
 def test_quota_blocks_when_limit_reached():
@@ -112,3 +118,47 @@ def test_summarize_grades_treats_manual_as_zero():
     assert total == 40.0
     assert full == 100.0
     assert correct == 1
+
+
+@pytest.mark.parametrize("points", [0.0, -1.0, math.nan, math.inf])
+def test_validate_question_points_rejects_invalid(points):
+    question = _question(QuestionType.ESSAY)
+    question.points = points
+    with pytest.raises(InternalError):
+        validate_question_points(question)
+
+
+def test_normalize_rejects_question_id_mismatch():
+    question = _question(QuestionType.ESSAY)
+    question.points = 10.0
+    result = GradeResult(
+        questionId="other",
+        isCorrect=True,
+        score=5.0,
+        maxScore=10.0,
+    )
+    with pytest.raises(InternalError):
+        normalize_grade_result(result, question)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        GradeResult(questionId="q1", isCorrect=True, score=math.nan, maxScore=10.0),
+        GradeResult(questionId="q1", isCorrect=True, score=5.0, maxScore=math.inf),
+    ],
+)
+def test_normalize_rejects_non_finite_score_or_max(result):
+    question = _question(QuestionType.ESSAY)
+    question.points = 10.0
+    with pytest.raises(InternalError):
+        normalize_grade_result(result, question)
+
+
+@pytest.mark.parametrize("score", [-5.0, 200.0])
+def test_normalize_rejects_out_of_range_score(score):
+    question = _question(QuestionType.ESSAY)
+    question.points = 10.0
+    result = GradeResult(questionId=question.id, isCorrect=False, score=score, maxScore=10.0)
+    with pytest.raises(InternalError):
+        normalize_grade_result(result, question)

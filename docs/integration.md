@@ -107,7 +107,7 @@ GET /api/v1/practice/history            # 先
 GET /api/v1/practice/available-videos   # 先
 GET /api/v1/practice/{practiceId}       # 后
 POST /api/v1/practice/generate          # 与 GET {practiceId} 不同方法，不冲突
-POST /api/v1/practice/grade              # studentId 必填；空答需 confirmBlank
+POST /api/v1/practice/grade              # studentId 必填；至少作答一题，confirmBlank 不再生效
 ```
 
 否则 `history` 会被当成 `practiceId`。
