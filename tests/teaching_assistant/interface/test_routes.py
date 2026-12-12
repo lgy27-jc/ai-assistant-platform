@@ -3,6 +3,7 @@
 import pytest
 
 from contexts.teaching_assistant.domain.models import Chunk, RetrievedChunk
+from contexts.teaching_assistant.interface import routes
 from contexts.teaching_assistant.interface.dependencies import retriever_dep
 
 
@@ -234,3 +235,21 @@ def test_blank_student_id_on_message_and_delete_endpoints(client, method):
 
     assert response.status_code == 400
     assert response.json()["code"] == 40000
+
+
+def test_ui_page_warms_up_model_in_background(client, monkeypatch):
+    """打开试用页要顺带触发预热。
+
+    预热挂在页面上而不是第一问，是因为首次加载 25 秒起步，用户会以为卡死。
+    这条只锁「接线」：`/ui` 真的把 `warm_up` 排进了后台任务。
+    预热本身的行为见 `infrastructure/test_warmup.py`。
+    """
+    called: list[str] = []
+    monkeypatch.setattr(routes, "warm_up", lambda: called.append("warm"))
+
+    response = client.get("/api/v1/teaching/ui")
+
+    assert response.status_code == 200
+    # 页面必须照常返回，不能因为预热而变慢或失败
+    assert "text/html" in response.headers["content-type"]
+    assert called == ["warm"]
