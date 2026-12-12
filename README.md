@@ -72,6 +72,7 @@ ai-assistant-platform/
 ├── data/              # 课件、FAQ、课程树
 ├── scripts/           # seed_demo.py、check_llm.py、check.cmd
 ├── docs/              # 契约与开发指南
+├── frontend/          # A 方案静态课程平台（方案 B 已移除）
 └── tests/             # conftest + 领域测试 + 契约测试
 ```
 
@@ -239,9 +240,7 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 开发期只用 SQLite；上线阶段直接用仓库里的现成配置，不需要重做：
 
 ```bash
-# 先构建售前前端（nginx 挂载 contexts/sales_assistant/frontend/dist）
-cd contexts/sales_assistant/frontend && npm ci && npm run build && cd ../../..
-docker compose up -d --build          # backend + MySQL 8 + Nginx
+docker compose up -d --build          # backend + MySQL 8 + Nginx（frontend/ 静态挂载）
 ```
 
 - `backend` 启动前执行 `alembic upgrade head`（Dockerfile 里已写）；
