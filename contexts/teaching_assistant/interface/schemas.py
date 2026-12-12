@@ -32,7 +32,9 @@ class ConversationItem(BaseModel):
     conversationId: str
     lastMessage: str
     messageCount: int
-    updatedAt: str | None = None
+    # 契约示例里这个时间必然存在（会话至少有一条消息）；声明成可空会让
+    # 「忘了格式化」退化成静默 null，前端排不出序。
+    updatedAt: str
 
 
 class ConversationListData(BaseModel):
@@ -47,7 +49,8 @@ class MessageItem(BaseModel):
     role: str
     message: str
     sources: list[SourceItem] | None = None
-    createTime: str | None = None
+    # 同上：库里 create_time 是 NOT NULL，对外必须带时区，不允许空。
+    createTime: str
 
 
 class MessageListData(BaseModel):

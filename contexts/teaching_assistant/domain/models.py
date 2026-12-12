@@ -72,6 +72,19 @@ class SourceRef:
 
 
 @dataclass(frozen=True)
+class AnswerResult:
+    """一次提问产生的结果：会话 ID + 回答正文 + 溯源条目。
+
+    这里**不出现** `conversationId` 这类对外字段名 —— 那是接口层的职责。
+    应用层只说「这次问答产生了什么」，路由层再翻译成契约里的 JSON。
+    """
+
+    conversation_id: str
+    answer: str
+    sources: list[SourceRef] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class MessageRecord:
     """待落库的一条会话消息（领域对象，不含 ORM）。"""
 
