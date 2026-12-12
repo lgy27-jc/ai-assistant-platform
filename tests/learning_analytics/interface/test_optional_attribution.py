@@ -4,7 +4,13 @@ from unittest.mock import Mock
 import pytest
 
 from shared.common.exception import LLMUnavailableError
-from shared.infrastructure.db.models import PracticeAnswer, PracticeQuestion, PracticeSession, Video
+from shared.infrastructure.db.models import (
+    Chapter,
+    PracticeAnswer,
+    PracticeQuestion,
+    PracticeSession,
+    Video,
+)
 from shared.infrastructure.dependencies import LazyLLM, lazy_llm_dep
 
 URL = "/api/v1/analytics/student/learner"
@@ -136,6 +142,44 @@ def test_chapter_evidence_does_not_change_global_scores(
     else:
         for field in ("masteryTrend", "weakPoints"):
             assert [(row["chapterId"], row["accuracy"]) for row in data[field]] == [(expected, 0)]
+
+
+@pytest.mark.parametrize(
+    "source, session",
+    [("", "unit"), ("   ", "unit"), ("\t", "unit"), (" ", None), (None, "  "), ("\n", "\t")],
+)
+def test_blank_chapters_fall_back_without_distorting_scores(client, db_session, source, session):
+    db_session.add(Chapter(chapterId="unit", title="函数", courseId="course"))
+    db_session.add(Video(videoId="v", chapterId=source, title="函数入门"))
+    add_result(db_session, "right", correct=True)
+    add_result(db_session, "wrong", chapter=session, video="v", feedback="")
+
+    report = client.get(URL).json()["data"]
+    assert report["profile"]["overallAccuracy"] == 0.5
+    assert report["profile"]["subjectiveAverageScore"] == 0.5
+    for field in ("masteryTrend", "weakPoints"):
+        points = [(p["chapterId"], p["chapterTitle"], p["accuracy"]) for p in report[field]]
+        assert points == ([("unit", "函数", 0)] if session == "unit" else [])
+
+
+@pytest.mark.parametrize(
+    "rates, expected",
+    [
+        ([(3, 5)], []),
+        ([(3, 5), (1, 2), (2, 5), (1, 5), (0, 5)], [("c4", 0), ("c3", 0.2), ("c2", 0.4)]),
+    ],
+)
+def test_weak_points_exclude_sixty_percent_and_keep_three_lowest(
+    client, db_session, rates, expected
+):
+    for index, (correct, total) in enumerate(rates):
+        for n in range(total):
+            add_result(
+                db_session, f"{index}-{n}", chapter=f"c{index}", correct=n < correct, feedback=""
+            )
+    points = client.get(URL).json()["data"]["weakPoints"]
+    assert [(point["chapterId"], point["accuracy"]) for point in points] == expected
+    assert all("建议回顾" in point["reason"] for point in points)
 
 
 @pytest.mark.parametrize("submitted", [None, datetime(2026, 12, 9, 12)])
