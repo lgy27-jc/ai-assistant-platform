@@ -6,7 +6,7 @@
 python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ```
 
-访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。默认使用演示学员 `stu_1`。在个人中心可离线体验助教答疑、练习、章节考试、批改回顾及学情分析。助教历史和已完成练习保存在当前浏览器中。点击右下角机器人打开课程咨询，可拖动机器人或窗口标题栏。演示对话和评分使用本地示例。
+访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。默认使用演示学员 `stu_1`。在个人中心可离线体验助教答疑、自主练习、章节练习、批改回顾及学情分析。助教历史和已完成练习保存在当前浏览器中。点击右下角机器人打开课程咨询，可拖动机器人或窗口标题栏。演示对话和评分使用本地示例。
 
 ## 联调
 
@@ -27,7 +27,8 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 [个人中心](http://127.0.0.1:5173/#center) 的布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。直接进入个人中心时，小聪的欢迎提示约 6 秒后自动收起。
 
 - [智能助教](http://127.0.0.1:5173/#center/teaching) 在宽屏显示会话列表。窄屏可点「会话历史」切换，按 Esc 或点「返回对话」回到输入框。
-- [自主练习](http://127.0.0.1:5173/#center/practice) 支持按视频和章节出题。点击题号或方向按钮切题。切换功能时未提交的答案保留在当前页面内存中，刷新会清空。提交后可逐题回顾。
+- [自主练习](http://127.0.0.1:5173/#center/practice) 可选择总时长为 45–120 分钟的已学视频出题。
+- [章节练习](http://127.0.0.1:5173/#center/chapter) 按课程和章节出题，沿用 `chapter-exam` 接口。两种练习分别保留进度，作答历史按 `practice` 和 `chapter_exam` 分开查询。刷新页面会清空未提交的答案，已提交的记录可逐题回顾。
 - [学情分析](http://127.0.0.1:5173/#center/analytics) 用「—」标示暂无成绩。完成练习后显示章节正确率和复习建议。
 
 ## 视觉资源
@@ -35,7 +36,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 所有资源都在 [assets](assets/) 下，页面运行时无需请求第三方字体或图片。
 
 - 标题使用 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 的 900 字重子集 [noto-sc-heavy.woff2](assets/noto-sc-heavy.woff2)，附 [SIL OFL 许可证](assets/NotoSansSC-OFL.txt)。新标题中未收录的字符由系统字体补齐。
-- [纸飞机](assets/brand.svg) 与个人中心的 [助教](assets/teaching.svg)、[练习](assets/practice.svg)、[学情](assets/analytics.svg) 图标均为手写 SVG。
+- [纸飞机](assets/brand.svg) 与个人中心的 [助教](assets/teaching.svg)、[自主练习](assets/practice.svg)、[章节练习](assets/chapter.svg)、[学情](assets/analytics.svg) 图标均为手写 SVG。
 - 插画由内置 ImageGen 生成，打包成 WebP。首页使用 [横版](assets/learning-hero.webp) 和 [竖屏裁切版](assets/learning-hero-mobile.webp)。课程封面保留透明通道，分类头像从对应封面裁切。变更资源时同步更新 [课程目录](course-catalog.js)。
 
 | 课程 | 封面 | 头像 |

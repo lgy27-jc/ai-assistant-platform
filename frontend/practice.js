@@ -2,7 +2,6 @@ import { courses } from "./config.js";
 import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
-const sessionLabel = (type) => type === "chapter_exam" ? "章节考试" : "自主练习";
 
 function answered(answer) {
   return Array.isArray(answer) ? answer.some((value) => String(value).trim()) : typeof answer === "string" && Boolean(answer.trim());
@@ -93,17 +92,20 @@ function resultMarkup(result, questions, active) {
   </div>`;
 }
 
-export function createPracticeView(api, settings) {
+export function createPracticeView(api, settings, sessionType) {
+  const byChapter = sessionType === "chapter_exam";
+  const title = byChapter ? "章节练习" : "自主练习";
+  const description = byChapter ? "选择课程和章节，围绕本章内容练习。" : "选几节学过的视频，练习想巩固的知识点。";
   const configuredIds = settings.mode === "live" ? settings.courseIds : "";
   const courseIds = [...new Set(configuredIds.split(/[,，]/).map((value) => value.trim()).filter(Boolean))];
   const courseList = courseIds.length ? courseIds : Object.keys(courses);
   const titleFor = (id) => Object.hasOwn(courses, id) ? courses[id] : id;
   let root;
   let tab = "practice";
-  let type = "practice";
   let courseId = courseList[0];
   let videos = [];
   let checked = new Set();
+  let chapters = new Map();
   let chapterId = "";
   let videoStatus = "loading";
   let videoError = "";
@@ -115,7 +117,6 @@ export function createPracticeView(api, settings) {
   let review;
   let reviewRequest = 0;
   let reviewError = "";
-  let historyFilter = "";
   let attempt;
   let answers = new Map();
   let activeQuestion = 0;
@@ -124,7 +125,7 @@ export function createPracticeView(api, settings) {
   let busy = "";
   let taskError = "";
 
-  function chapters() {
+  function groupChapters(videos) {
     const groups = new Map();
     for (const video of videos) {
       if (!video.chapterId) continue;
@@ -134,14 +135,26 @@ export function createPracticeView(api, settings) {
     return groups;
   }
 
+  function chapterField() {
+    const options = Array.from(chapters, ([id, group]) => {
+      const label = group[0].chapterTitle || `${group[0].title}（首节）`;
+      return `<option value="${escape(id)}" ${id === chapterId ? "selected" : ""}>${escape(label)}</option>`;
+    });
+    return `<label class="field">练习章节
+      <select name="chapterId" ${options.length ? "" : "disabled"}>
+        ${options.join("") || `<option value="">${videoStatus === "loading" ? "正在加载…" : "暂无章节"}</option>`}
+      </select>
+    </label>`;
+  }
+
   function selectedVideos() {
-    return type === "chapter_exam" ? chapters().get(chapterId) ?? [] : videos.filter(({ videoId }) => checked.has(videoId));
+    return byChapter ? chapters.get(chapterId) ?? [] : videos.filter(({ videoId }) => checked.has(videoId));
   }
 
   function selectionStatus() {
     const selected = selectedVideos();
     const seconds = selected.reduce((sum, video) => sum + (Number(video.durationSeconds) || 0), 0);
-    const valid = type === "chapter_exam"
+    const valid = byChapter
       ? selected.some(({ summary }) => summary?.trim())
       : seconds >= 2700 && seconds <= 7200;
     return { selected, seconds, valid };
@@ -152,10 +165,12 @@ export function createPracticeView(api, settings) {
     if (!form) return;
     const { selected, seconds, valid } = selectionStatus();
     const length = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(seconds / 60);
-    form.querySelector(".selection-status").textContent = type === "practice"
+    const status = form.querySelector(".selection-status");
+    status.textContent = !byChapter
       ? `已选 ${selected.length} 节，共 ${length} 分钟`
-      : selected.length ? `本章有 ${selected.length} 节视频${valid ? "" : "，暂无可考摘要"}` : "请选择一个章节。";
-    form.querySelector(".selection-status").classList.toggle("valid", valid);
+      : selected.length ? `本章有 ${selected.length} 节视频${valid ? "" : "，暂无可用摘要"}` : "暂无可练习的章节";
+    if (videoStatus !== "ready") status.textContent = "";
+    status.classList.toggle("valid", valid);
     const preview = form.querySelector(".chapter-videos");
     if (preview) {
       preview.innerHTML = selected.map((video) => `<li>${icon("play")}
@@ -171,14 +186,10 @@ export function createPracticeView(api, settings) {
       choices = notice("正在加载视频…");
     } else if (videoStatus === "error") {
       choices = notice(videoError, "error") + retry("reload-videos");
-    } else if (type === "chapter_exam") {
-      const groups = chapters();
-      choices = groups.size ? `<label class="field">考试章节
-        <select name="chapterId">
-          <option value="">选择章节</option>
-          ${Array.from(groups, ([id, group]) => `<option value="${escape(id)}" ${id === chapterId ? "selected" : ""}>${escape(group[0].chapterTitle || group[0].title)}${group[0].chapterTitle ? "" : "（首节）"}</option>`).join("")}
-        </select>
-      </label><ul class="chapter-videos"></ul>` : empty("此课程暂无可用于考试的章节。");
+    } else if (byChapter) {
+      choices = chapters.size
+        ? '<ul class="chapter-videos" aria-label="本章视频"></ul>'
+        : empty("此课程暂无可练习的章节。请选择其他课程。");
     } else {
       choices = videos.length ? `<fieldset class="video-options"><legend>练习视频 <span>请选择 45–120 分钟</span></legend>
         ${videos.map((video) => `<label class="choice video-option">
@@ -191,17 +202,12 @@ export function createPracticeView(api, settings) {
 
     return `<form class="panel practice-options">
       <fieldset ${busy ? "disabled" : ""} class="filter-fields">
-        <label class="field">作答方式
-          <select name="sessionType">
-            <option value="practice" ${type === "practice" ? "selected" : ""}>自主练习</option>
-            <option value="chapter_exam" ${type === "chapter_exam" ? "selected" : ""}>章节考试</option>
-          </select>
-        </label>
         <label class="field">学习课程
           <select name="courseId">
             ${courseList.map((id) => `<option value="${escape(id)}" ${courseId === id ? "selected" : ""}>${escape(titleFor(id))}</option>`).join("")}
           </select>
         </label>
+        ${byChapter ? chapterField() : ""}
       </fieldset>
       <div class="choice-list">
         <fieldset class="selection-fields" ${busy ? "disabled" : ""}>${choices}</fieldset>
@@ -216,7 +222,7 @@ export function createPracticeView(api, settings) {
 
   function paper() {
     return `<div class="paper-heading">
-      <h2 tabindex="-1">${escape(attempt.courseTitle)} · ${sessionLabel(attempt.type)}</h2>
+      <h2 tabindex="-1">${escape(attempt.courseTitle)} · ${title}</h2>
       ${graded ? "" : '<button type="button" class="button secondary" data-action="discard" ' + (busy ? "disabled" : "") + '>退出作答</button>'}
     </div>
     ${graded ? `<h2 class="result-heading sr-only" tabindex="-1">批改结果</h2>${resultMarkup(graded, attempt.questions, activeQuestion)}
@@ -255,23 +261,17 @@ export function createPracticeView(api, settings) {
   function historyMarkup() {
     if (historyStatus === "loading") return notice("正在加载作答记录…");
     if (historyStatus === "error") return notice(historyError, "error") + retry("reload-history");
-    const rows = history.filter(({ sessionType }) => !historyFilter || sessionType === historyFilter);
     return `<section class="panel history-panel" aria-labelledby="history-heading">
       <div class="panel-header">
-        <h2 id="history-heading">作答记录</h2>
-        <label class="field"><span class="sr-only">记录类型</span><select name="historyFilter">
-          <option value="">全部记录</option>
-          <option value="practice" ${historyFilter === "practice" ? "selected" : ""}>自主练习</option>
-          <option value="chapter_exam" ${historyFilter === "chapter_exam" ? "selected" : ""}>章节考试</option>
-        </select></label>
+        <h2 id="history-heading">${title}记录</h2>
       </div>
-      ${rows.length ? `<ul class="history-list">
-        ${rows.map((item) => `<li>
-          <div><strong>${escape(item.courseTitle || "学习课程")}</strong><small>${sessionLabel(item.sessionType)} / ${formatDate(item.submittedAt)}</small></div>
+      ${history.length ? `<ul class="history-list">
+        ${history.map((item) => `<li>
+          <div><strong>${escape(item.courseTitle || "学习课程")}</strong><small>${formatDate(item.submittedAt)}</small></div>
           <span>${formatScore(item.totalScore)} / ${formatScore(item.fullScore)}</span>
           <button class="button secondary" type="button" data-action="review" data-id="${escape(item.practiceId)}">回顾<span class="sr-only"> ${escape(item.courseTitle || "")} ${formatDate(item.submittedAt)}</span></button>
         </li>`).join("")}
-      </ul>` : empty("当前没有作答记录。完成一次练习或考试后可在这里回顾。")}
+      </ul>` : empty(`完成一次${title}后，可在这里回顾作答和解析。`)}
     </section>`;
   }
 
@@ -338,13 +338,18 @@ export function createPracticeView(api, settings) {
     videoStatus = "loading";
     videos = [];
     checked = new Set();
+    chapters.clear();
     chapterId = "";
     taskError = "";
     render();
     try {
-      const response = await api.availableVideos(courseId, type === "chapter_exam" ? "course" : "completed");
+      const response = await api.availableVideos(courseId, byChapter ? "course" : "completed");
       if (request !== videoRequest) return;
       videos = response.videos ?? [];
+      if (byChapter) {
+        chapters = groupChapters(videos);
+        chapterId = chapters.keys().next().value ?? "";
+      }
       videoStatus = "ready";
     } catch (failure) {
       if (request !== videoRequest) return;
@@ -362,12 +367,12 @@ export function createPracticeView(api, settings) {
     render();
     try {
       const courseTitle = titleFor(courseId);
-      const result = type === "chapter_exam"
+      const result = byChapter
         ? await api.generateExam(courseId, courseTitle, chapterId, selected)
         : await api.generatePractice(selected);
       if (!result.questions?.length) throw new Error("后端未生成可用题目，请检查课件后重试。");
       activeQuestion = 0;
-      attempt = { ...result, type, courseTitle };
+      attempt = { ...result, courseTitle };
       answers = new Map();
     } catch (failure) {
       taskError = failure.message;
@@ -408,7 +413,7 @@ export function createPracticeView(api, settings) {
     historyStatus = "loading";
     render();
     try {
-      const response = await api.history();
+      const response = await api.history(sessionType);
       if (request !== historyRequest) return;
       history = response.sessions ?? [];
       historyStatus = "ready";
@@ -468,7 +473,7 @@ export function createPracticeView(api, settings) {
   }
 
   return function mount(container) {
-    container.innerHTML = workspace("自主练习", "选好视频练一练，或按章节自测。", `
+    container.innerHTML = workspace(title, description, `
       <div class="workspace-tabs" aria-label="练习视图">
         <button type="button" data-action="practice">开始练习</button>
         <button type="button" data-action="history">作答历史</button>
@@ -480,18 +485,16 @@ export function createPracticeView(api, settings) {
     });
     root.addEventListener("change", ({ target }) => {
       switch (target.name) {
-        case "sessionType": type = target.value; void loadVideos(); break;
         case "courseId": courseId = target.value; void loadVideos(); break;
-        case "chapterId": chapterId = target.value; refreshSelection(); break;
+        case "chapterId":
+          chapterId = target.value;
+          refreshSelection();
+          root.querySelector(".choice-list").scrollTop = 0;
+          break;
         case "videoId":
           if (target.checked) checked.add(target.value);
           else checked.delete(target.value);
           refreshSelection();
-          break;
-        case "historyFilter":
-          historyFilter = target.value;
-          render();
-          root.querySelector('[name="historyFilter"]').focus();
           break;
       }
     });
@@ -521,7 +524,7 @@ export function createPracticeView(api, settings) {
           answers.clear();
           taskError = "";
           render();
-          root.querySelector('[name="sessionType"]').focus();
+          root.querySelector('[name="courseId"]').focus();
           break;
       }
     });

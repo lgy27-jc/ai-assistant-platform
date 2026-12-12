@@ -180,7 +180,7 @@ function generate(path, data) {
   return {
     practiceId,
     questions: questions.map(({ referenceAnswer, reference, keywords, explanation, ...question }) => question),
-    warnings: isExam ? ["演示考试使用 4 道示例题。"] : [],
+    warnings: isExam ? ["本次章节练习使用 4 道示例题。"] : [],
   };
 }
 
@@ -274,7 +274,10 @@ export async function demoRequest(path, { method, data, query }) {
   if (path === "/practice/available-videos") return { videos: getVideos(query.courseId) };
   if (path === "/practice/generate" || path === "/practice/chapter-exam") return generate(path, data);
   if (path === "/practice/grade") return grade(data, history);
-  if (path === "/practice/history") return { sessions: history };
+  if (path === "/practice/history") {
+    const sessions = query.sessionType ? history.filter((row) => row.sessionType === query.sessionType) : history;
+    return { sessions };
+  }
   if (path.startsWith("/practice/")) {
     const id = decodeURIComponent(path.split("/").at(-1));
     const review = history.find(({ practiceId }) => practiceId === id);

@@ -14,6 +14,7 @@ const pageNames = new Map([
   ["center", "个人中心"],
   ["center/teaching", "智能助教"],
   ["center/practice", "自主练习"],
+  ["center/chapter", "章节练习"],
   ["center/analytics", "学情分析"],
 ]);
 const main = document.querySelector("main");
@@ -37,7 +38,8 @@ function resetViews() {
   writeLocal("visitor", visitorId);
   views = {
     "center/teaching": createChatView("teaching", api, visitorId),
-    "center/practice": createPracticeView(api, settings),
+    "center/practice": createPracticeView(api, settings, "practice"),
+    "center/chapter": createPracticeView(api, settings, "chapter_exam"),
     "center/analytics": (container) => mountAnalytics(container, api),
   };
   consultation.mount(createChatView("sales", api, visitorId));

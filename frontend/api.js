@@ -71,7 +71,7 @@ export function createClient(settings) {
     grade: (practiceId, answers) => request("/practice/grade", {
       method: "POST", data: { practiceId, studentId, answers },
     }),
-    history: () => request("/practice/history", { query: studentQuery }),
+    history: (sessionType) => request("/practice/history", { query: { ...studentQuery, sessionType } }),
     review: (id) => request(`/practice/${encodeURIComponent(id)}`, { query: studentQuery }),
   };
 }
