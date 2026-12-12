@@ -5,6 +5,7 @@ import { setupConsultation } from "./consultation.js";
 import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
 import { defaultSettings, newId, readLocal, writeLocal } from "./config.js";
+import { mountMyCourses } from "./my-courses.js";
 import { createPracticeView } from "./practice.js";
 import { icon } from "./ui.js";
 
@@ -12,6 +13,7 @@ const pageNames = new Map([
   ["home", "编程学习平台"],
   ["courses", "课程展示"],
   ["center", "个人中心"],
+  ["center/courses", "我的课程"],
   ["center/teaching", "智能助教"],
   ["center/practice", "自主练习"],
   ["center/chapter", "章节练习"],
@@ -37,6 +39,7 @@ function resetViews() {
   const visitorId = readLocal("visitor", null) || newId();
   writeLocal("visitor", visitorId);
   views = {
+    "center/courses": (container) => mountMyCourses(container, api, settings.baseUrl),
     "center/teaching": createChatView("teaching", api, visitorId),
     "center/practice": createPracticeView(api, settings, "practice"),
     "center/chapter": createPracticeView(api, settings, "chapter_exam"),

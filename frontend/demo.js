@@ -1,5 +1,5 @@
 import { courseCatalog } from "./course-catalog.js";
-import { courses, newId, readLocal, writeLocal } from "./config.js";
+import { courses, defaultSettings, newId, readLocal, writeLocal } from "./config.js";
 
 const videosByCourse = {
   c_python: [
@@ -100,6 +100,21 @@ function getVideos(courseId) {
     videoId, chapterId, title, durationSeconds: minutes * 60, summary,
     chapterTitle: chapterTitles[chapterId], contentMd: `# ${title}\n${summary}`,
   }));
+}
+
+function purchasedCourses(studentId) {
+  if (studentId !== defaultSettings.studentId) return [];
+  return Object.keys(videosByCourse).map((courseId) => {
+    const videos = getVideos(courseId);
+    return {
+      courseId,
+      title: courses[courseId],
+      description: courseCatalog.find(({ id }) => id === courseId)?.description,
+      chapterCount: new Set(videos.map((video) => video.chapterId)).size,
+      videoCount: videos.length,
+      durationSeconds: videos.reduce((sum, video) => sum + video.durationSeconds, 0),
+    };
+  });
 }
 
 function pageOf(items, { page = 1, pageSize = 20 } = {}) {
@@ -271,6 +286,7 @@ export async function demoRequest(path, { method, data, query }) {
     return { conversationId: id, deleted: true };
   }
   if (path.startsWith("/analytics/student/")) return analytics(history);
+  if (path === "/practice/courses") return { courses: purchasedCourses(query.studentId) };
   if (path === "/practice/available-videos") return { videos: getVideos(query.courseId) };
   if (path === "/practice/generate" || path === "/practice/chapter-exam") return generate(path, data);
   if (path === "/practice/grade") return grade(data, history);

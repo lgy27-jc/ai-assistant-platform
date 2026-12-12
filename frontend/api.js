@@ -50,6 +50,7 @@ export function createClient(settings) {
       method: "DELETE", query: studentQuery,
     }),
     analytics: () => request(`/analytics/student/${encodeURIComponent(studentId)}`),
+    purchasedCourses: () => request("/practice/courses", { query: studentQuery }),
     availableVideos: (courseId, scope) => request("/practice/available-videos", {
       query: { ...studentQuery, courseId, scope },
     }),

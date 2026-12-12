@@ -6,13 +6,13 @@
 python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ```
 
-访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。默认使用演示学员 `stu_1`。在个人中心可离线体验助教答疑、自主练习、章节练习、批改回顾及学情分析。助教历史和已完成练习保存在当前浏览器中。点击右下角机器人打开课程咨询，可拖动机器人或窗口标题栏。演示对话和评分使用本地示例。
+访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。默认使用演示学员 `stu_1`。在个人中心可离线查看已购课程，体验助教答疑、自主练习、章节练习、批改回顾及学情分析。助教历史和已完成练习保存在当前浏览器中。点击右下角机器人打开课程咨询，可拖动机器人或窗口标题栏。演示对话和评分使用本地示例。
 
 ## 联调
 
 1. 按仓库根目录的说明启动已挂载业务路由的 FastAPI 服务。
 2. 在「个人中心」打开「接口设置」，选择「联调模式」。
-3. 填写后端地址（例如 `http://127.0.0.1:8000`，无需添写 `/api/v1`）及测试学员 ID。课程选择默认使用仓库的演示课程 ID，也可填写接口环境已有的课程 ID，多个 ID 用逗号分隔。
+3. 填写后端地址（例如 `http://127.0.0.1:8000`，无需添写 `/api/v1`）及测试学员 ID。练习页默认使用仓库的演示课程 ID，也可填写接口环境已有的课程 ID，多个 ID 用逗号分隔。此设置不会改变「我的课程」的已购列表。
 
 网络层遵循 [API 契约](../docs/api-contract.md) 并识别更新后的批改学员 ID 字段。联调模式直接发请求并显示接口错误与请求编号。若 FastAPI 限制跨域，需要允许前端服务的来源（例如 `http://127.0.0.1:5173`）。学员 ID 是本地联调输入，正式环境需接入平台登录态。
 
@@ -26,6 +26,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 [个人中心](http://127.0.0.1:5173/#center) 的布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。直接进入个人中心时，小聪的欢迎提示约 6 秒后自动收起。
 
+- [我的课程](http://127.0.0.1:5173/#center/courses) 展示已购课程。演示学员 `stu_1` 有 Python 基础和 Web 前端两门课。联调时请求 `GET /api/v1/practice/courses?studentId=…`，打开目录时通过 `available-videos` 的 `scope=course` 获取课时。需使用已挂载上述路由并配置课程系统账号的后端。当前接口按后端配置的账号查询，`studentId` 用于日志。切换学员 ID 不会切换该账号。
 - [智能助教](http://127.0.0.1:5173/#center/teaching) 在宽屏显示会话列表。窄屏可点「会话历史」切换，按 Esc 或点「返回对话」回到输入框。
 - [自主练习](http://127.0.0.1:5173/#center/practice) 可选择总时长为 45–120 分钟的已学视频出题。
 - [章节练习](http://127.0.0.1:5173/#center/chapter) 按课程和章节出题，沿用 `chapter-exam` 接口。两种练习分别保留进度，作答历史按 `practice` 和 `chapter_exam` 分开查询。刷新页面会清空未提交的答案，已提交的记录可逐题回顾。
@@ -33,7 +34,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 ## 视觉资源
 
-所有资源都在 [assets](assets/) 下，页面运行时无需请求第三方字体或图片。
+演示用图片和字体都在 [assets](assets/) 下。联调时「我的课程」优先使用接口返回的课程封面。
 
 - 标题使用 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 的 900 字重子集 [noto-sc-heavy.woff2](assets/noto-sc-heavy.woff2)，附 [SIL OFL 许可证](assets/NotoSansSC-OFL.txt)。新标题中未收录的字符由系统字体补齐。
 - [纸飞机](assets/brand.svg) 与个人中心的 [助教](assets/teaching.svg)、[自主练习](assets/practice.svg)、[章节练习](assets/chapter.svg)、[学情](assets/analytics.svg) 图标均为手写 SVG。
