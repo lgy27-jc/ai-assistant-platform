@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from sqlalchemy import and_, distinct, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from contexts.learning_analytics.domain.repository import AnalyticsRepositoryPort
 from contexts.learning_analytics.domain.statistics import AnswerFact
@@ -58,12 +58,14 @@ class AnalyticsRepository(AnalyticsRepositoryPort):
         return max((t for t in (submitted, answered) if t is not None), default=None)
 
     def graded_answers(self, student_id: str) -> Iterator[AnswerFact]:
-        chapter_id = func.coalesce(Video.chapterId, PracticeSession.chapterId)
+        session_chapter = aliased(Chapter)
         activity = func.coalesce(PracticeSession.submittedAt, PracticeAnswer.answeredAt)
         statement = (
             select(
-                chapter_id.label("chapter_id"),
-                Chapter.title.label("chapter_title"),
+                Video.chapterId.label("source_id"),
+                Chapter.title.label("source_title"),
+                PracticeSession.chapterId.label("session_id"),
+                session_chapter.title.label("session_title"),
                 activity.label("activity"),
                 PracticeQuestion.questionType,
                 PracticeAnswer.score,
@@ -81,7 +83,8 @@ class AnalyticsRepository(AnalyticsRepositoryPort):
                 ),
             )
             .outerjoin(Video, PracticeQuestion.videoId == Video.videoId)
-            .outerjoin(Chapter, chapter_id == Chapter.chapterId)
+            .outerjoin(Chapter, Video.chapterId == Chapter.chapterId)
+            .outerjoin(session_chapter, PracticeSession.chapterId == session_chapter.chapterId)
             .where(
                 *_submitted_by(student_id),
                 PracticeAnswer.score.is_not(None),
@@ -92,9 +95,15 @@ class AnalyticsRepository(AnalyticsRepositoryPort):
         )
         with self._db.execute(statement) as rows:
             for row in rows:
+                # SQLite 和 MySQL 的 TRIM 不能统一识别所有空白字符。ID 和标题必须同源。
+                chapter_id, title = row.source_id, row.source_title
+                if not chapter_id or chapter_id.isspace():
+                    chapter_id, title = row.session_id, row.session_title
+                if not chapter_id or chapter_id.isspace():
+                    chapter_id, title = None, None
                 yield AnswerFact(
-                    chapter_id=row.chapter_id,
-                    chapter_title=row.chapter_title,
+                    chapter_id=chapter_id,
+                    chapter_title=title,
                     period_date=to_date_str(row.activity),
                     question_type=row.questionType,
                     score=row.score,
