@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8">
+  <title>码聪学 · 智能助教</title>
+  <a href="/#center/teaching">进入智能助教</a>
+  <script>
+    const link = document.querySelector("a");
+    const target = new URL(link.href);
+    if (target.port === "8000") target.port = "5173";
+    link.href = target.href;
+    location.replace(target.href);
+  </script>
+</html>

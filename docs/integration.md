@@ -17,7 +17,8 @@
 按需求 §15.1：**studentId 放在请求体或查询参数里**（不使用自定义请求头）。
 
 - 练习发起 / 章节考试：body `{"studentId": "stu_1", ...}`；
-- 视频列表 / 历史 / 回顾：query `?studentId=stu_1`；
+- 视频列表 / 历史：query `?studentId=stu_1`；
+- 提交 / 回顾：v1.5 起 `studentId` 必填（grade body、详情 query）；缺失/空白 400/40000，错人 403/40300；
 - 助教提问 / 会话：body 或 query 的 `studentId`；
 - 售前（sales）为游客场景，不需要 studentId；
 - 缺失时后端返回 40000，前端在 api 层统一从登录态补上。
@@ -106,7 +107,7 @@ GET /api/v1/practice/history            # 先
 GET /api/v1/practice/available-videos   # 先
 GET /api/v1/practice/{practiceId}       # 后
 POST /api/v1/practice/generate          # 与 GET {practiceId} 不同方法，不冲突
-POST /api/v1/practice/grade
+POST /api/v1/practice/grade              # studentId 必填；至少作答一题，confirmBlank 不再生效
 ```
 
 否则 `history` 会被当成 `practiceId`。

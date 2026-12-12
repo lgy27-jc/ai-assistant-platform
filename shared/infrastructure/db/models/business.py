@@ -52,7 +52,8 @@ class PracticeSession(Base):
     """一次练习或章节考试会话。
 
     `sessionType`：practice（练习）/ chapter_exam（章节考试）。
-    `status`：in_progress / submitted（历史只展示 submitted）。
+    `status`：in_progress / submitting / submitted（submitting 为内部提交锁，
+    历史只展示 submitted；对外详情映射回 in_progress）。
     """
 
     __tablename__ = "practice_session"
@@ -73,6 +74,8 @@ class PracticeSession(Base):
     status: Mapped[str] = mapped_column(String(32), default="in_progress", index=True)
     startedAt: Mapped[datetime] = mapped_column("started_at", DateTime, default=utcnow)
     submittedAt: Mapped[datetime | None] = mapped_column("submitted_at", DateTime)
+    # 提交锁开始时间：用于并发抢占与超时回收；不对外暴露
+    submitStartedAt: Mapped[datetime | None] = mapped_column("submit_started_at", DateTime)
     totalScore: Mapped[float | None] = mapped_column(
         "total_score", Numeric(8, 2, asdecimal=False)
     )

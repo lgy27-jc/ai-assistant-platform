@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "contexts/sales_assistant/tests"]
 addopts = "-q --strict-markers"
 markers = [
     "slow: 运行较慢（模型下载、向量库重建等）",

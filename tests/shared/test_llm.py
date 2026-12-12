@@ -65,3 +65,17 @@ def test_fake_responder_routes_by_prompt():
     )
     assert adapter.chat("A").content == "json-a"
     assert adapter.chat("B").content == "json-b"
+
+def test_lazy_llm_initializes_only_on_get():
+    from shared.infrastructure.dependencies import LazyLLM
+
+    calls: list[int] = []
+
+    def loader():
+        calls.append(1)
+        return FakeLLMAdapter()
+
+    lazy = LazyLLM(loader)
+    assert calls == []
+    assert lazy.get() is lazy.get()
+    assert calls == [1]

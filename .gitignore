@@ -1,18 +1,52 @@
-# __pycache__/
-# *.py[cod]
-# .pytest_cache/
-# .pytest_*/
-# .import_linter_cache/
-# .mypy_cache/
-# .ruff_cache/
-# .venv/
-# venv/
-# .env
-# *.db
-# *.sqlite3
-# dist/
-# node_modules/
-# .coverage
-# htmlcov/
-# data/uploads/
-# data/chunks/
+# Python 缓存和虚拟环境
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 测试、覆盖率和静态检查
+.pytest_cache/
+.pytest_*/
+.import_linter_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# 本地环境配置和可提交的配置模板
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# SQLite 数据库及其日志和共享内存文件
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+
+# 运行时数据
+/data/uploads/
+/data/chunks/
+
+# 前端依赖、构建产物和缓存
+node_modules/
+dist/
+.vite/
+.npm-cache/
+*.tsbuildinfo
+npm-debug.log*
+
+# macOS 元数据
+.DS_Store

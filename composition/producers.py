@@ -17,7 +17,7 @@
 import importlib
 from typing import Any
 
-from contexts.self_practice.domain.ports import GradingPort, QuestionGenerationPort
+from contracts.practice import GradingPort, QuestionGenerationPort
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.port import LLMPort

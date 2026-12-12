@@ -29,11 +29,11 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 | 能力 | 状态 |
 |---|---|
-| 单元/契约测试 | **87 passed**（conda assistant） |
-| 架构约束 | **4 contracts kept**（`lint-imports`） |
+| 单元/契约测试 | **K01 作为正常回归用例，测试数以当前分支检查结果为准**（conda assistant） |
+| 架构约束 | **7 contracts kept**（`lint-imports`） |
 | 数据模型 | 12 张表；`practice_question.points` 存 100 分制每题满分 |
 | 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
-| 契约 | API v1.4、端口 v1.4、错误码、联调、领域清单 |
+| 契约 | API v1.5.1、端口 v1.5、错误码、联调、领域清单 |
 | 跨上下文装配 | `composition/`（注入 LLM，测试可 override） |
 | 部署骨架 | Dockerfile / docker-compose / Nginx / Alembic（保留，开发期不启动） |
 
@@ -58,6 +58,26 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 > 脚本设置 `PYTHONUTF8=1`；不要用系统 Python 3.10 跑（依赖在 conda 环境里）。
 
+**本地前端调试：**
+
+```powershell
+python -m http.server 5173 --bind 127.0.0.1 --directory frontend
+# 另开终端启动后端：uvicorn api.main:app --reload
+```
+
+前端默认请求 `http://127.0.0.1:8000/api/v1`；可在浏览器 localStorage 改 `project_api_base`。
+
+**课程与向量库本地准备：**
+
+```powershell
+python -m scripts.sync_mbz_catalog
+# 先停后端再执行；Milvus Lite 同一时间只允许一个进程
+python -m contexts.teaching_assistant.infrastructure.ingest
+```
+
+> Windows 项目路径含中文时，Milvus Lite/faiss 建索引会失败；请把 `.env` 的
+> `MILVUS_URI` 指向纯 ASCII 路径，例如 `C:\Users\Windows\mbz-data\milvus.db`。
+
 ---
 
 ## 4. 目录
@@ -66,11 +86,13 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 ai-assistant-platform/
 ├── api/               # create_app、异常、健康检查、路由聚合（组长）
 ├── composition/       # 跨上下文组合根：出题/批改适配器 + FastAPI 依赖（组长）
+├── contracts/         # 跨上下文公共契约：题目/批改端口与 DTO（组长）
 ├── contexts/          # 7 个业务上下文（组员各自负责）
 ├── shared/            # 公共能力：config/db/llm/memory/vector/web/http/observability（组长）
 ├── data/              # 课件、FAQ、课程树
 ├── scripts/           # seed_demo.py、check_llm.py、check.cmd
 ├── docs/              # 契约与开发指南
+├── frontend/          # A 方案静态课程平台（方案 B 已移除）
 └── tests/             # conftest + 领域测试 + 契约测试
 ```
 
@@ -81,7 +103,7 @@ ai-assistant-platform/
 ### 5.1 依赖注入
 
 ```python
-from shared.infrastructure.dependencies import DbSession, LLM, Memory, Embeddings
+from shared.infrastructure.dependencies import DbSession, LLM, LazyLLMDep, Memory, Embeddings
 
 def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory) -> dict:
     ...
@@ -91,6 +113,7 @@ def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory) -> dict:
 |---|---|
 | `DbSession` | 数据库会话（**不自动 commit**） |
 | `LLM` | `LLMPort`，测试 override 成 Fake |
+| `LazyLLMDep` | 按需初始化 LLM；学情无薄弱章/模型不可用时不阻断 |
 | `Memory` | 多轮状态，key 建议加 `sales:` 前缀 |
 | `Embeddings` | BGE-M3 / Fake |
 
@@ -156,9 +179,12 @@ def test_xxx(client, db_session, fake_llm):
     assert body["code"] == 0
 ```
 
+> 批改使用 `LazyLLMDep`：测试若只 override `llm_dep`，不会影响延迟加载；
+> 需要同时 override `lazy_llm_dep`（`tests/conftest.py` 已这样做）。
+
 ### 5.10 固定 100 分制分配
 
-§python
+```python
 from shared.common.util.scoring import allocate_points_for_types
 
 points = allocate_points_for_types(
@@ -167,7 +193,7 @@ points = allocate_points_for_types(
     weights=settings.score_weights,      # 40/40/10/10
 )
 # 章节考试 20/5/1/1 -> 2/8/10/10；缺 code 时权重自动重分配，总和仍 100
-§
+```
 
 ### 5.11 跨上下文装配（只给 self_practice）
 
@@ -176,6 +202,14 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 ```
 
 **不要**自己 import `exam_paper_generation` / `exam_grading`。
+
+### 5.12 外部课程与销售配置
+
+- 自主练习的 `GET /practice/courses` 依赖 MBZ 账号/token：
+  `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD`，或 `MBZ_TOKEN`；
+- 未配置时返回 502，本地缓存只兜底视频，不兜底已购课程；
+- 销售本地演示建议 `SALES_FAQ_MODE=markdown`；生产用 DenseFaq 时保持为空；
+- 完整变量见 [.env.example](.env.example)。
 
 ---
 
@@ -225,9 +259,9 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 
 开发期只用 SQLite；上线阶段直接用仓库里的现成配置，不需要重做：
 
-§bash
-docker compose up -d --build          # backend + MySQL 8 + Nginx
-§
+```bash
+docker compose up -d --build          # backend + MySQL 8 + Nginx（frontend/ 静态挂载）
+```
 
 - `backend` 启动前执行 `alembic upgrade head`（Dockerfile 里已写）；
 - 切库只改 `DATABASE_URL` 为 `mysql+pymysql://...?charset=utf8mb4`；
@@ -266,7 +300,7 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx
 
 ---
 
-## 12. 本轮变更（v1.4）
+## 12. 历史变更（v1.4；v1.5 公共层见 docs/api-contract.md）
 
 | 类别 | 内容 |
 |---|---|
@@ -275,7 +309,7 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx
 | 分值 | 固定 100 分制回到 shared：`Question.points` + `practice_question.points` + `Settings.total_score/score_weights`；共享分配器保证总和 100 |
 | 范围 | Docker/Alembic/MySQL/Nginx 配置保留；开发期只用 SQLite，上线直接用 |
 | 兼容 | 适配 FastAPI 0.162 的 `_IncludedRouter`（测试改用 OpenAPI/真实请求） |
-| 环境 | 按 conda `assistant`（Python 3.10）验证；87 passed / 4 contracts |
+| 环境 | 按 conda `assistant`（Python 3.10）验证；K01 作为正常回归用例，测试数以当前分支检查结果为准 / 7 contracts |
 
 ---
 

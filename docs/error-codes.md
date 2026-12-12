@@ -17,10 +17,9 @@
 | 40100 | 401 | 未登录 / 凭证无效 | 后台未带 token | 跳登录 |
 | 40300 | 403 | 无权限 | 角色越权 | 提示无权限 |
 | 40400 | 404 | 资源不存在 | practiceId 不存在 | 返回列表 |
-| 40410 | 404 | 内容缺失 | 视频 contentMd 为空 | 提示「联系教研补录」 |
+| 40410 | 404 | 内容缺失 | video.contentMd 与 courseDocument 都为空 | 提示「联系教研补录」 |
 | 40500 | 405 | 方法不允许 | 前端调用方法写错 | 检查请求 |
-| 40900 | 409 | 状态冲突 | 已提交的练习再次提交 | 刷新详情 |
-| 40910 | 409 | 重复提交 | 同题重复作答 | 忽略并刷新 |
+| 40910 | 409 | 重复提交 | 已提交的练习再次提交 / 同题重复作答 | 刷新详情 |
 | 40920 | 409 | 批改未完成 | 成绩尚未生成 | 提示稍后查看 |
 | 42200 | 422 | 语义校验失败 | 字段格式正确但业务不合法 | 展示 message |
 | 42900 | 429 | 每日出题限额 | 练习 >2 / 考试 >1 | 展示剩余次数 |
@@ -36,7 +35,7 @@
 | `UnauthorizedError` / `ForbiddenError` | 40100 / 40300 | 后台 |
 | `NotFoundError` | 40400 | 全组 |
 | `ContentMissingError` | 40410 | 出题 / 助教 |
-| `ConflictError` / `DuplicateSubmitError` | 40900 / 40910 | 练习 |
+| `DuplicateSubmitError` | 40910 | 练习 |
 | `QuotaExceededError` | 42900 | 练习 |
 | `LLMUnavailableError` | 50001 | 所有调 LLM 的领域 |
 | `ExternalServiceError` | 50200 | 销售 / 外部集成 |

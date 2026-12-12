@@ -46,18 +46,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def check_llm_configuration(settings: Settings) -> None:
     """启动时给出明确的 LLM 配置结论（不静默降级到假模型）。"""
     provider = (settings.llm_provider or "").strip().lower()
-    if provider == "deepseek" and not settings.deepseek_api_key:
-        logger.error(
-            "DEEPSEEK_API_KEY 未配置：所有 LLM 接口将返回 503。"
-            "请在 .env 或系统环境变量中配置 DEEPSEEK_API_KEY 后重启。"
-        )
+    if provider == "deepseek":
+        if not settings.deepseek_api_key:
+            logger.error(
+                "DEEPSEEK_API_KEY 未配置：所有 LLM 接口将返回 503。"
+                "请在 .env 或系统环境变量中配置 DEEPSEEK_API_KEY 后重启。"
+            )
+        else:
+            logger.info(
+                f"LLM_PROVIDER=deepseek 已就绪（model={settings.llm_model}）"
+            )
     elif provider == "fake":
         if settings.environment.strip().lower() == "prod":
             logger.error("生产环境禁止 LLM_PROVIDER=fake：请改为 deepseek 并配置 KEY")
         else:
             logger.warning("LLM_PROVIDER=fake：仅用于自动化测试，生产环境必须改为 deepseek")
     else:
-        logger.error("不支持的 LLM_PROVIDER=%r：只能是 deepseek 或 fake（测试）", provider)
+        logger.error(f"不支持的 LLM_PROVIDER={provider!r}：只能是 deepseek 或 fake（测试）")
 
 
 def create_app() -> FastAPI:

@@ -50,4 +50,4 @@ def test_practice_session_roundtrip_and_columns():
         assert stored.status == "in_progress"
 
     columns = {c["name"] for c in inspect(engine).get_columns("practice_session")}
-    assert {"practice_id", "student_id", "video_ids", "session_type"} <= columns
+    assert {"practice_id", "student_id", "video_ids", "session_type", "submit_started_at"} <= columns
