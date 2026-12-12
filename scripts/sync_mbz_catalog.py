@@ -35,6 +35,7 @@ def sync(project_root: Path, *, timeout: float = 60) -> dict[str, object]:
     session = requests.Session()
     session.headers.update({"User-Agent": "Mozilla/5.0", "Referer": BASE + "/"})
     courses: list[dict[str, object]] = []
+    seen: set[str] = set()
     page = 1
     pages = 1
     while page <= pages:
@@ -47,8 +48,9 @@ def sync(project_root: Path, *, timeout: float = 60) -> dict[str, object]:
         pages = int(data.get("pages") or 1)
         for item in data.get("items") or []:
             course_id = str(item.get("id") or "").strip()
-            if not course_id:
+            if not course_id or course_id in seen:
                 continue
+            seen.add(course_id)
             cover = str(item.get("cover") or "").strip()
             local_cover = ""
             if cover:
