@@ -65,7 +65,7 @@ def test_only_one_qualifying_block_can_trigger_a_code_question(
     assert exam["warnings"] == []
 
 
-def submit_and_check_review(client, paper, answers, totals):
+def submit_and_check_review(client, paper, answers, *, score, correct):
     pid = paper["practiceId"]
     payload = dict(
         STUDENT,
@@ -82,12 +82,11 @@ def submit_and_check_review(client, paper, answers, totals):
     assert (repeat.status_code, repeat.json()["code"]) == (409, 40910)
     review = client.get(f"{PRACTICE}/{pid}", params=STUDENT).json()["data"]
     for view in (grade, review):
-        assert (
-            view["totalScore"],
-            view["fullScore"],
-            view["correctCount"],
-            view["questionCount"],
-        ) == totals
+        assert view["practiceId"] == pid
+        assert view["totalScore"] == score
+        assert view["fullScore"] == 100
+        assert view["correctCount"] == correct
+        assert view["questionCount"] == len(answers)
     results = {r["questionId"]: r for r in grade["results"]}
     items = {r["questionId"]: r for r in review["items"]}
     assert len(results) == len(items) == len(answers)
@@ -138,9 +137,14 @@ def test_exam_and_pending_practice_have_separate_histories_and_shared_stats(
         client,
         exam,
         [[1] if q["id"] == wrong else answers[q["type"]] for q in questions],
-        (98, 100, 26, 27),
+        score=98,
+        correct=26,
     )
     assert all(item["explanation"] for item in review["items"])
+    earned = Counter()
+    for item in review["items"]:
+        earned[item["type"]] += item["score"]
+    assert earned == {"indefinite": 38, "essay": 40, "code": 10, "scenario": 10}
     assert [item["questionId"] for item in review["items"] if not item["isCorrect"]] == [wrong]
     check_report(client, 26 / 27, 1)
 
@@ -155,7 +159,7 @@ def test_exam_and_pending_practice_have_separate_histories_and_shared_stats(
     assert history(client, "practice") == []
     fake_llm.set_responses(['{"score":60,"feedback":"达标"}', "invalid", "invalid"])
     pending = submit_and_check_review(
-        client, practice, [[0, 2], "定义", ["len(a)", ""], "方案"], (69, 100, 2, 4)
+        client, practice, [[0, 2], "定义", ["len(a)", ""], "方案"], score=69, correct=2
     )
     assert [item["score"] for item in pending["items"]] == [40, 24, 5, None]
     assert pending["items"][-1]["needsManualReview"]
@@ -164,6 +168,16 @@ def test_exam_and_pending_practice_have_separate_histories_and_shared_stats(
     assert [row["practiceId"] for row in exams] == [exam["practiceId"]]
     assert exams[0]["courseTitle"] == "入门"
     assert [row["practiceId"] for row in practices] == [practice["practiceId"]]
+    for row, detail in ((exams[0], review), (practices[0], pending)):
+        for key in (
+            "sessionType",
+            "submittedAt",
+            "totalScore",
+            "fullScore",
+            "correctCount",
+            "questionCount",
+        ):
+            assert row[key] == detail[key]
     assert history(client) == practices + exams
     check_report(client, 28 / 30, 6.6 / 7)
     rows = db_session.scalars(select(PracticeAnswer).where(PracticeAnswer.studentId == "combined"))
