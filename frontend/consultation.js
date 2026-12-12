@@ -1,7 +1,6 @@
-import { readLocal, writeLocal } from "./config.js";
+import { flyRobot } from "./consultation-flight.js";
 
 const edge = 10;
-const positionKey = "consultation-position";
 
 function viewport() {
   const visual = window.visualViewport;
@@ -67,7 +66,13 @@ function enableDrag(element, canStart, onMove, onFinish) {
 export function setupConsultation() {
   const launcher = document.querySelector("#consult-launcher");
   const dialog = document.querySelector("#consultation");
-  let launcherPosition = readLocal(positionKey, null);
+  const welcome = document.querySelector("#consult-welcome");
+  const sprite = launcher.querySelector(".consult-sprite");
+  const image = sprite.querySelector("img");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let launcherPosition;
+  let introActive = false;
+  let flight;
   let windowPosition;
   let draggedClick = false;
 
@@ -89,20 +94,73 @@ export function setupConsultation() {
     position(dialog, anchor.right - box.width, top);
   }
 
+  function placeWelcome() {
+    if (welcome.hidden) return;
+    const view = viewport();
+    welcome.style.setProperty("--available-width", `${view.width}px`);
+    const anchor = launcher.getBoundingClientRect();
+    const box = welcome.getBoundingClientRect();
+    const left = anchor.left - box.width - 12;
+    const beside = left >= view.left + edge;
+    welcome.dataset.side = beside ? "left" : "above";
+    position(
+      welcome,
+      beside ? left : anchor.right - box.width,
+      beside ? anchor.top + (anchor.height - box.height) / 2 : anchor.top - box.height - 12,
+    );
+  }
+
+  function dismissWelcome(restoreFocus = false) {
+    welcome.hidden = true;
+    if (restoreFocus) launcher.focus({ preventScroll: true });
+  }
+
+  function finishIntro(showWelcome) {
+    if (!introActive) return;
+    introActive = false;
+    flight?.cancel();
+    flight = undefined;
+    launcher.classList.remove("is-flying");
+    if (showWelcome && dialog.hidden) {
+      welcome.hidden = false;
+      placeWelcome();
+    }
+  }
+
+  async function introduce() {
+    if (!dialog.hidden) return;
+    introActive = true;
+    launcher.classList.add("has-intro");
+    if (!motion.matches && typeof sprite.animate === "function" && typeof image.decode === "function") {
+      const ready = await image.decode().then(() => true, () => false);
+      if (!introActive) return;
+      if (ready && !motion.matches) {
+        launcher.classList.add("is-flying");
+        flight = flyRobot(sprite, viewport());
+        flight.onfinish = () => finishIntro(true);
+        return;
+      }
+    }
+    finishIntro(true);
+  }
+
   function reposition() {
+    if (flight) finishIntro(true);
     if (launcherPosition) position(launcher, launcherPosition.left, launcherPosition.top);
+    placeWelcome();
     placeDialog();
   }
 
   function open() {
     if (!dialog.hidden) return;
+    finishIntro(false);
+    dismissWelcome();
     dialog.hidden = false;
     launcher.setAttribute("aria-expanded", "true");
-    const sprite = launcher.querySelector("img");
-    sprite.classList.remove("greeting");
+    image.classList.remove("greeting");
     // Restart the greeting when the window opens again.
-    void sprite.offsetWidth;
-    sprite.classList.add("greeting");
+    void image.offsetWidth;
+    image.classList.add("greeting");
     placeDialog();
     dialog.querySelector("[data-close-consultation]").focus({ preventScroll: true });
   }
@@ -119,9 +177,12 @@ export function setupConsultation() {
     placeDialog();
   }, (released) => {
     draggedClick = released;
-    writeLocal(positionKey, launcherPosition);
   });
-  launcher.addEventListener("pointerdown", () => { draggedClick = false; });
+  launcher.addEventListener("pointerdown", () => {
+    draggedClick = false;
+    finishIntro(false);
+    dismissWelcome();
+  });
   launcher.addEventListener("keydown", (event) => {
     const step = 24;
     const direction = {
@@ -129,11 +190,12 @@ export function setupConsultation() {
     }[event.key];
     if (!direction) return;
     event.preventDefault();
+    finishIntro(false);
+    dismissWelcome();
     const rect = launcher.getBoundingClientRect();
     launcherPosition = position(launcher, rect.left + direction[0], rect.top + direction[1]);
     windowPosition = undefined;
     placeDialog();
-    writeLocal(positionKey, launcherPosition);
   });
   launcher.addEventListener("click", (event) => {
     if (event.detail && draggedClick) {
@@ -150,11 +212,23 @@ export function setupConsultation() {
   dialog.addEventListener("click", ({ target }) => {
     if (target.closest("[data-close-consultation]")) close();
   });
+  welcome.querySelector("[data-open-consultation]").addEventListener("click", open);
+  welcome.querySelector(".welcome-close").addEventListener("click", () => dismissWelcome(true));
   window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !dialog.hidden && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if (!dialog.hidden) {
       event.preventDefault();
       close();
+    } else if (!welcome.hidden) {
+      event.preventDefault();
+      dismissWelcome(welcome.contains(document.activeElement));
+    } else if (introActive) {
+      event.preventDefault();
+      finishIntro(true);
     }
+  });
+  motion.addEventListener("change", () => {
+    if (motion.matches) finishIntro(true);
   });
   window.addEventListener("resize", reposition);
   window.visualViewport?.addEventListener("resize", reposition);
@@ -162,6 +236,7 @@ export function setupConsultation() {
   reposition();
 
   return {
+    introduce,
     open,
     mount: (mountChat) => {
       mountChat(dialog);

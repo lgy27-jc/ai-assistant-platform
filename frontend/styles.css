@@ -326,6 +326,27 @@ meter::-moz-meter-bar { background: var(--blue); }
   user-select: none;
   -webkit-user-select: none;
 }
+.consult-sprite { position: relative; display: block; pointer-events: none; }
+.consult-sprite::before, .consult-sprite::after {
+  content: "";
+  display: none;
+  position: absolute;
+  top: 83%;
+  width: 16%;
+  height: 46%;
+  clip-path: polygon(18% 0, 82% 0, 100% 23%, 74% 57%, 50% 100%, 25% 61%, 0 24%);
+  background: linear-gradient(#f5ffff, #a9eeff 22%, #41bfff 52%, #6b9cff00 100%);
+  transform-origin: top;
+}
+.consult-sprite::before { left: 33%; }
+.consult-sprite::after { right: 34%; }
+.consult-launcher.is-flying .consult-sprite::before,
+.consult-launcher.is-flying .consult-sprite::after {
+  display: block;
+  animation: robot-thrust 180ms ease-in-out infinite alternate;
+}
+.consult-launcher.is-flying .consult-sprite::after { animation-delay: -90ms; }
+
 .consult-launcher img {
   width: 96px;
   height: 96px;
@@ -335,7 +356,7 @@ meter::-moz-meter-bar { background: var(--blue); }
   transform-origin: center 86%;
   animation: robot-idle 3.8s ease-in-out;
 }
-.consult-launcher span {
+.consult-label {
   padding: 3px 10px;
   border: 1px solid #768ccd;
   border-radius: 20px;
@@ -345,7 +366,8 @@ meter::-moz-meter-bar { background: var(--blue); }
   font-weight: 750;
   white-space: nowrap;
 }
-.consult-launcher:hover span, .consult-launcher[aria-expanded="true"] span { background: var(--blue); border-color: var(--blue); }
+.consult-launcher:hover .consult-label, .consult-launcher[aria-expanded="true"] .consult-label { background: var(--blue); border-color: var(--blue); }
+.consult-launcher.has-intro img:not(.greeting) { animation: none; }
 .consult-launcher img.greeting { animation: robot-greeting .64s ease-in-out; }
 .consult-launcher.is-dragging { cursor: grabbing; }
 .consult-launcher.is-dragging img { animation: none; }
@@ -358,6 +380,74 @@ meter::-moz-meter-bar { background: var(--blue); }
   0%, 100% { transform: translateY(0) rotate(0); }
   30% { transform: translateY(-7px) rotate(-5deg); }
   65% { transform: translateY(-3px) rotate(4deg); }
+}
+
+@keyframes robot-thrust {
+  from { transform: scaleY(.82); opacity: .82; }
+  to { transform: scaleY(1.12); opacity: 1; }
+}
+
+.consult-welcome {
+  position: fixed;
+  z-index: 10;
+  width: min(300px, calc(var(--available-width, 100vw) - 20px));
+  padding: 11px 42px 11px 13px;
+  border: 1px solid #a2b7da;
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: 0 7px 24px #10152e30;
+  animation: welcome-arrive 220ms ease-out both;
+}
+.consult-welcome::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--white);
+  border: 1px solid #a2b7da;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.consult-welcome[data-side="left"]::after {
+  right: -6px;
+  top: calc(50% - 5px);
+  border-left: 0;
+  border-bottom: 0;
+}
+.consult-welcome[data-side="above"]::after {
+  bottom: -6px;
+  right: 36px;
+  border-left: 0;
+  border-top: 0;
+}
+.consult-welcome p {
+  font-size: 14px;
+  font-weight: 700;
+  text-wrap: balance;
+}
+.consult-welcome .primary { margin-top: 7px; padding-inline: 12px; font-size: 13px; }
+.welcome-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  top: 0;
+  right: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+}
+.welcome-close:hover { color: var(--blue); }
+.welcome-close:focus-visible { outline-offset: -4px; }
+
+@keyframes welcome-arrive {
+  from { transform: translateY(5px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 .consultation {
@@ -425,5 +515,5 @@ meter::-moz-meter-bar { background: var(--blue); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .consult-launcher img, .consult-launcher img.greeting { animation: none; }
+  .consult-launcher img, .consult-launcher img.greeting, .consult-welcome { animation: none; }
 }

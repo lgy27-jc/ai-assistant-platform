@@ -141,3 +141,4 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 window.addEventListener("hashchange", () => showPage());
 resetViews();
 showPage(false);
+void consultation.introduce();
