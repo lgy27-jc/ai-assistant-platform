@@ -15,7 +15,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ## 联调
 
 - [config.js](config.js) 默认使用 `live` 模式。静态服务端口为 `5173` 时请求同一主机的 `8000` 端口，其他端口通过当前站点的 `/api/v1` 路径请求，适配仓库的 Nginx 代理。跨域开发时，后端的 `CORS_ORIGINS` 需允许前端来源。
-- 默认联调学员为 `stu_1`。浏览器已有的 `mabangzhi:settings` 仅在 `mode` 为 `live` 时读取 `baseUrl` 和 `studentId`，地址不带 `/api/v1`。清除此项并刷新可恢复默认值。当前后端没有登录和用户资料接口，用户信息根据学员标识和学情接口展示。
+- 默认联调学员为 `stu_1`。在 `live` 模式下，`5173` 预览只从 `mabangzhi:settings` 读取学员 `studentId`，忽略旧的后端地址。其他端口仍可通过该设置覆盖 `baseUrl`，地址不带 `/api/v1`。清除此项并刷新可恢复默认值。当前后端没有登录和用户资料接口，用户信息根据学员标识和学情接口展示。
 - 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端需要配置 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD`。课程归属由后端的课程系统账号决定，切换学员 ID 不会切换该账号。凭据仅放在后端。未配置时显示服务端错误和请求编号，可在配置后重试。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。

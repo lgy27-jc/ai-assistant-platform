@@ -5,7 +5,7 @@ import { setupConsultation } from "./consultation.js";
 import { salesCourses } from "./sales-courses.js";
 import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
-import { defaultSettings, newId, readLocal, writeLocal } from "./config.js";
+import { newId, readLocal, resolveSettings, writeLocal } from "./config.js";
 import { mountMyCourses } from "./my-courses.js";
 import { createPracticeView } from "./practice.js";
 import { formatDate, icon } from "./ui.js";
@@ -24,13 +24,7 @@ const main = document.querySelector("main");
 const navigation = document.querySelectorAll(".site-nav a");
 const consultation = setupConsultation();
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const savedSettings = readLocal("settings", null);
-const settings = { ...defaultSettings };
-if (settings.mode === "live" && savedSettings?.mode === "live") {
-  const { baseUrl, studentId } = savedSettings;
-  if (typeof baseUrl === "string") settings.baseUrl = baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
-  if (typeof studentId === "string" && studentId.trim()) settings.studentId = studentId.trim();
-}
+const settings = resolveSettings(readLocal("settings", null));
 const api = createClient(settings);
 const visitorId = readLocal("visitor", null) || newId();
 writeLocal("visitor", visitorId);

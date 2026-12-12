@@ -1,12 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "./api.js";
-import { defaultSettings } from "./config.js";
+import { defaultSettings, resolveSettings } from "./config.js";
 import { salesCourses } from "./sales-courses.js";
 
 const studentId = "学员 + 1";
 const courseId = "1947866074820304898";
 const api = createClient({ ...defaultSettings, baseUrl: "https://app.test", studentId });
+
+test("5173 预览忽略缓存的旧接口地址，保留学员并请求同主机 8000 端口", async (t) => {
+  const saved = { mode: "live", baseUrl: "http://127.0.0.1:8080", studentId };
+  const requests = capture(t);
+  const settings = resolveSettings(saved, new URL("http://127.0.0.1:5173"));
+  await createClient(settings).analytics();
+  assert.equal(requests[0].url.href, "http://127.0.0.1:8000/api/v1/analytics/student/" + encodeURIComponent(studentId));
+  assert.equal(resolveSettings(saved, new URL("http://192.168.1.10:5173")).baseUrl, "http://192.168.1.10:8000");
+});
+
+test("部署站点保留同源代理和自定义接口设置", () => {
+  const site = new URL("https://learn.test");
+  assert.equal(resolveSettings(null, site).baseUrl, site.origin);
+  assert.equal(resolveSettings({ mode: "live", baseUrl: "https://api.test/" }, site).baseUrl, "https://api.test");
+});
 
 function capture(t, data = {}) {
   const requests = [];

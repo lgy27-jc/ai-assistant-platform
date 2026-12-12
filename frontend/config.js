@@ -1,10 +1,21 @@
-// Local static previews use FastAPI directly. Deployed sites proxy /api on the same origin.
-const site = globalThis.location;
-export const defaultSettings = {
-  mode: "live",
-  baseUrl: site?.port === "5173" ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
-  studentId: "stu_1",
-};
+export function resolveSettings(saved, site = globalThis.location) {
+  const preview = site?.port === "5173";
+  const settings = {
+    mode: "live",
+    baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
+    studentId: "stu_1",
+  };
+  if (settings.mode !== "live" || saved?.mode !== "live") return settings;
+
+  // The local preview always uses the project's FastAPI port, even with old browser settings.
+  if (!preview && typeof saved.baseUrl === "string") {
+    settings.baseUrl = saved.baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
+  }
+  if (typeof saved.studentId === "string" && saved.studentId.trim()) settings.studentId = saved.studentId.trim();
+  return settings;
+}
+
+export const defaultSettings = resolveSettings();
 
 export const courses = {
   c_python: "Python 基础",
