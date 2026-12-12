@@ -1,0 +1,26 @@
+/* 学情看板 */
+.analytics-main { padding-block: 28px 54px; }
+.analytics-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.analytics-heading h1 { color: var(--navy); font-size: clamp(30px, 3vw, 40px); }
+.analytics-heading p { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.student-pill { padding: 6px 11px; color: var(--teal); background: #e8f3ec; border-radius: 20px; font-size: 12px; }
+.analytics-profile { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.metric { padding: 17px 18px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 14px #17323a08; }
+.metric span { display: block; color: #75837f; font-size: 12px; }
+.metric strong { display: block; margin-top: 8px; color: var(--navy); font-size: 24px; }
+.metric small { display: block; margin-top: 3px; color: #9aa4a1; font-size: 11px; }
+.analytics-grid { display: grid; grid-template-columns: 1.25fr .75fr; gap: 18px; }
+.analytics-list { padding: 8px 22px 18px; }
+.trend-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) 58px; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid #edf0eb; color: #56696b; font-size: 13px; }
+.trend-row:last-child { border-bottom: 0; }
+.trend-bar { height: 7px; overflow: hidden; background: #eef2ed; border-radius: 8px; }
+.trend-bar i { display: block; height: 100%; background: #4d9482; border-radius: inherit; }
+.trend-row b { color: var(--navy); text-align: right; font-size: 13px; }
+.weak-item { padding: 13px 0; border-bottom: 1px solid #edf0eb; }
+.weak-item:last-child { border-bottom: 0; }
+.weak-title { display: flex; justify-content: space-between; gap: 10px; color: var(--navy); font-size: 14px; }
+.weak-title b { color: #a36b31; }
+.weak-item p { margin-top: 5px; color: #74817f; font-size: 12px; line-height: 1.65; }
+.empty-state { padding: 24px 0; color: #8e9a96; font-size: 13px; }
+@media (max-width: 950px) { .analytics-profile { grid-template-columns: repeat(3, minmax(0, 1fr)); } .analytics-grid { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .analytics-heading { flex-direction: column; } .analytics-profile { grid-template-columns: repeat(2, minmax(0, 1fr)); } .analytics-list { padding-inline: 16px; } }

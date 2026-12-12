@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>学情分析 · 码帮智</title>
+  <link rel="stylesheet" href="./assets/style.css">
+  <link rel="stylesheet" href="./assets/dashboard.css">
+  <link rel="stylesheet" href="./assets/analytics.css">
+  <script defer src="./assets/project-api.js"></script>
+  <script defer src="./assets/analytics.js"></script>
+</head>
+<body class="analytics-page">
+  <header class="site-header"><div class="wrap header-inner">
+    <a class="brand" href="index.html"><span class="brand-mark">学</span><span>课程学习平台<small>码帮智</small></span></a>
+    <nav class="primary-nav"><a href="courses.html">全部课程</a><a href="courses.html#my-courses">我的课程</a><a href="practice.html">自主练习</a><a href="teaching.html">智能助教</a><a class="current" href="analytics.html">学情分析</a><a href="index.html">个人中心</a></nav>
+  </div></header>
+  <main class="wrap analytics-main">
+    <div class="analytics-heading"><div><h1>学情分析</h1><p>基于已判分的练习与章节考试，展示正确率、章节趋势和薄弱点。</p></div><span class="student-pill" id="analytics-student"></span></div>
+    <div id="analytics-error" class="inline-alert" hidden></div>
+    <section class="analytics-profile" id="analytics-profile"></section>
+    <div class="analytics-grid">
+      <section class="panel"><div class="panel-head"><h2>章节趋势</h2><span class="panel-sub">按北京时间交卷日</span></div><div id="trend-list" class="analytics-list"><p class="muted">加载中…</p></div></section>
+      <section class="panel"><div class="panel-head"><h2>薄弱点</h2><span class="panel-sub">正确率低于 60%</span></div><div id="weak-list" class="analytics-list"><p class="muted">加载中…</p></div></section>
+    </div>
+  </main>
+  <footer class="site-footer"><div class="wrap footer-inner"><span>码帮智 · 课程学习平台</span><a href="https://www.mbz-edu.cn/" target="_blank" rel="noopener noreferrer">课程来源：码帮主学院 ↗</a></div></footer>
+</body>
+</html>

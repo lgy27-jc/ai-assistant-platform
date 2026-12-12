@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能助教 · 码帮智</title>
+  <link rel="stylesheet" href="./assets/style.css">
+  <link rel="stylesheet" href="./assets/dashboard.css">
+  <link rel="stylesheet" href="./assets/chat.css">
+  <script defer src="./assets/project-api.js"></script>
+  <script defer src="./assets/teaching.js"></script>
+</head>
+<body class="chat-page">
+  <header class="site-header"><div class="wrap header-inner">
+    <a class="brand" href="index.html"><span class="brand-mark">学</span><span>课程学习平台<small>码帮智</small></span></a>
+    <nav class="primary-nav"><a href="courses.html">全部课程</a><a href="courses.html#my-courses">我的课程</a><a href="practice.html">自主练习</a><a class="current" href="teaching.html">智能助教</a><a href="analytics.html">学情分析</a><a href="index.html">个人中心</a></nav>
+  </div></header>
+  <main class="wrap chat-main">
+    <div class="chat-heading"><div><h1>智能助教</h1><p>基于课件检索回答，并给出来源章节。</p></div><button class="button button-light" id="new-chat" type="button">新会话</button></div>
+    <section class="panel chat-panel">
+      <div class="chat-context"><span>当前学员：<b id="chat-student"></b></span><span id="conversation-label"></span></div>
+      <div class="chat-messages" id="chat-messages">
+        <div class="chat-empty"><strong>你好，我是码帮智助教</strong><p>可以问我课程知识点、学习路线或练习题。回答会尽量给出处。</p></div>
+      </div>
+      <form class="chat-form" id="chat-form">
+        <textarea id="chat-input" rows="2" maxlength="2000" placeholder="输入你的问题，例如：什么是多态？" required></textarea>
+        <button class="button button-gold" type="submit" id="send-button">发送</button>
+      </form>
+      <p class="chat-hint" id="chat-hint">回车发送，Shift+Enter 换行；回答为 AI 生成，请核对来源。</p>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="wrap footer-inner"><span>码帮智 · 课程学习平台</span><a href="https://www.mbz-edu.cn/" target="_blank" rel="noopener noreferrer">课程来源：码帮主学院 ↗</a></div></footer>
+</body>
+</html>

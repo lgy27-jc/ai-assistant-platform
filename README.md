@@ -58,6 +58,15 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 > 脚本设置 `PYTHONUTF8=1`；不要用系统 Python 3.10 跑（依赖在 conda 环境里）。
 
+**本地前端调试：**
+
+```powershell
+python -m http.server 5173 --bind 127.0.0.1 --directory frontend
+# 另开终端启动后端：uvicorn api.main:app --reload
+```
+
+前端默认请求 `http://127.0.0.1:8000/api/v1`；可在浏览器 localStorage 改 `project_api_base`。
+
 ---
 
 ## 4. 目录

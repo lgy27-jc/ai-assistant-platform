@@ -3,36 +3,124 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <meta name="description" content="浏览在线课程、查看已购课程和学习账号信息。">
-  <title>码帮智 · 课程学习平台</title>
+  <meta name="description" content="码帮智个人中心：基本信息、我的课程、自主练习、章节考试、智能助教与学情分析。">
+  <title>个人中心 · 码帮智</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2316283a'/%3E%3Cpath d='M16 10v15m0-14c-3-3-7-3-11-2v14c4-1 8-1 11 2 3-3 7-3 11-2V9c-4-1-8-1-11 2Z' fill='none' stroke='%23eed9ad' stroke-width='1.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./assets/style.css">
-  <script defer src="./assets/api.js"></script>
-  <script defer src="./assets/academy.js"></script>
-  <script defer src="./assets/subjects.js"></script>
-  <script defer src="./assets/profile.js"></script>
-  <script defer src="./assets/app.js"></script>
+  <link rel="stylesheet" href="./assets/dashboard.css">
+  <script defer src="./assets/project-api.js"></script>
+  <script defer src="./assets/dashboard.js"></script>
 </head>
-<body>
+<body class="profile-page">
   <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="#courses">
+      <a class="brand" href="index.html">
         <span class="brand-mark" aria-hidden="true">学</span>
         <span>课程学习平台<small>码帮智</small></span>
       </a>
       <nav class="primary-nav" aria-label="主导航">
-        <a href="#courses" data-nav="courses">全部课程</a>
-        <a href="#my-courses" data-nav="my-courses">我的课程</a>
-        <a href="#profile" data-nav="profile">个人中心</a>
+        <a href="courses.html">全部课程</a>
+        <a href="courses.html#my-courses">我的课程</a>
+        <a class="current" href="index.html">个人中心</a>
       </nav>
-      <div class="scheme-links"><a class="button button-outline header-account" href="#login" id="header-account">登录</a></div>
+      <div class="scheme-links">
+        <a class="button button-outline header-account" href="courses.html#login">学院登录</a>
+      </div>
     </div>
   </header>
 
-  <main id="main" tabindex="-1"></main>
-  <noscript><div class="wrap noscript">请启用 JavaScript 后使用课程学习平台。</div></noscript>
+  <main id="main" class="profile-main wrap" tabindex="-1">
+    <div class="profile-heading">
+      <h1>个人中心</h1>
+      <p>管理你的账号信息与学习数据</p>
+    </div>
+
+    <div class="profile-layout">
+      <aside class="profile-sidebar">
+        <section class="identity-card">
+          <div class="identity-cover" aria-hidden="true"></div>
+          <div class="identity-avatar" id="profile-avatar" aria-hidden="true">学</div>
+          <strong id="profile-name">张同学</strong>
+          <span id="profile-phone">13800008000</span>
+          <small id="profile-student-id">当前学员：stu_1</small>
+        </section>
+
+        <nav class="profile-nav" aria-label="个人中心导航">
+          <a class="active" href="#profile"><span class="nav-icon" aria-hidden="true">人</span>基本信息</a>
+          <a href="courses.html#my-courses"><span class="nav-icon" aria-hidden="true">课</span>我的课程</a>
+          <a href="practice.html"><span class="nav-icon" aria-hidden="true">练</span>开始练习</a>
+          <a href="practice.html?mode=chapter"><span class="nav-icon" aria-hidden="true">考</span>章节考试</a>
+          <a href="teaching.html"><span class="nav-icon" aria-hidden="true">助</span>智能助教</a>
+          <a href="analytics.html"><span class="nav-icon" aria-hidden="true">析</span>学情分析</a>
+        </nav>
+      </aside>
+
+      <div class="profile-content">
+        <section class="panel info-panel" id="profile">
+          <div class="panel-head">
+            <h2>你的基本信息</h2>
+            <button class="button button-gold" id="save-profile" type="button">保存修改</button>
+          </div>
+          <form class="info-form" id="profile-form">
+            <label>
+              <span>昵称</span>
+              <input name="name" id="name-input" autocomplete="nickname" maxlength="40">
+            </label>
+            <label>
+              <span>电话</span>
+              <input name="phone" id="phone-input" autocomplete="tel" maxlength="30">
+            </label>
+            <label>
+              <span>注册日期</span>
+              <input name="registeredAt" id="registered-input" disabled>
+            </label>
+            <p class="form-note" id="profile-note">昵称/电话仅保存在本浏览器，不写入后端账号。</p>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>学习状态</h2>
+            <span class="panel-sub">按本地练习记录统计</span>
+          </div>
+          <div class="study-grid">
+            <article class="study-card">
+              <div class="study-label"><span>今日练习</span><em>学习中</em></div>
+              <strong><span id="today-count">0</span><small>次</small></strong>
+              <div class="study-bar"><i id="today-bar"></i></div>
+            </article>
+            <article class="study-card">
+              <div class="study-label"><span>本周练习</span><em>保持节奏</em></div>
+              <strong><span id="week-count">0</span><small>次</small></strong>
+              <div class="study-bar"><i id="week-bar"></i></div>
+            </article>
+            <article class="study-card">
+              <div class="study-label"><span>本月练习</span><em>累计</em></div>
+              <strong><span id="month-count">0</span><small>次</small></strong>
+              <div class="study-bar"><i id="month-bar"></i></div>
+            </article>
+          </div>
+          <div class="study-meta">
+            <span>总练习 <b id="total-sessions">0</b> 场</span>
+            <span>平均正确率 <b id="overall-accuracy">--</b></span>
+            <span>最近活跃 <b id="last-active">暂无</b></span>
+          </div>
+          <p class="form-note">当前不采集视频观看时长，因此不展示“学习分钟数”。</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>最新动态</h2>
+          </div>
+          <div class="activity" id="latest-activity">
+            <strong>新的一天</strong>
+            <p>加油哦学习哦！(^_^)</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
@@ -40,7 +128,5 @@
       <a href="https://www.mbz-edu.cn/" target="_blank" rel="noopener noreferrer">课程来源：码帮主学院 ↗</a>
     </div>
   </footer>
-
-  <dialog id="course-dialog" aria-labelledby="dialog-title"></dialog>
 </body>
 </html>

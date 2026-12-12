@@ -1,0 +1,28 @@
+/* 智能助教 */
+.chat-main { padding-block: 28px 54px; }
+.chat-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
+.chat-heading h1 { color: var(--navy); font-size: clamp(30px, 3vw, 40px); }
+.chat-heading p { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.chat-panel { overflow: hidden; }
+.chat-context { display: flex; justify-content: space-between; gap: 12px; padding: 10px 20px; color: #718080; background: #f6faf7; border-bottom: 1px solid #e9efea; font-size: 12px; }
+.chat-context b { color: var(--teal); }
+.chat-messages { display: flex; flex-direction: column; gap: 14px; min-height: 340px; max-height: 56vh; overflow: auto; padding: 22px 24px; }
+.chat-empty { margin: auto; text-align: center; color: #81908d; }
+.chat-empty strong { display: block; color: var(--navy); font-size: 18px; }
+.chat-empty p { margin-top: 6px; font-size: 13px; }
+.msg { display: flex; gap: 9px; max-width: 84%; }
+.msg.user { align-self: flex-end; flex-direction: row-reverse; }
+.msg-avatar { display: grid; place-items: center; width: 29px; height: 29px; flex: none; color: #fff; background: #4b8d7c; border-radius: 50%; font-size: 12px; }
+.msg.user .msg-avatar { color: var(--teal); background: #e2f1e8; }
+.msg-body { padding: 10px 13px; color: #395054; background: #f3f8f4; border: 1px solid #e5ece5; border-radius: 8px; font-size: 14px; white-space: pre-wrap; }
+.msg.user .msg-body { background: #e8f3ec; border-color: #d9e9dc; }
+.msg-body h4 { margin: 0 0 3px; color: var(--navy); font-size: 13px; }
+.sources { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.sources li { color: #71817d; font-size: 12px; }
+.sources li::before { content: "↳ "; color: #7eae9e; }
+.chat-form { display: flex; gap: 9px; align-items: flex-end; padding: 13px 20px; border-top: 1px solid #e9efea; }
+.chat-form textarea { flex: 1; min-height: 46px; max-height: 150px; padding: 10px 12px; border: 1px solid #cbd8d1; border-radius: 7px; resize: vertical; font: inherit; outline: none; }
+.chat-form textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px #15574f16; }
+.chat-hint { padding: 0 20px 14px; color: #96a19e; font-size: 11px; }
+.chat-hint.error { color: var(--danger); }
+@media (max-width: 620px) { .chat-heading { flex-direction: column; } .chat-messages { padding: 16px; } .msg { max-width: 94%; } .chat-form { padding: 10px 14px; } .chat-hint { padding-inline: 14px; } }
