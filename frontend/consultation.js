@@ -75,6 +75,7 @@ export function setupConsultation() {
   let flight;
   let windowPosition;
   let draggedClick = false;
+  let welcomeScrollY;
 
   function placeDialog() {
     if (dialog.hidden) return;
@@ -99,6 +100,8 @@ export function setupConsultation() {
     const view = viewport();
     welcome.style.setProperty("--available-width", `${view.width}px`);
     const anchor = launcher.getBoundingClientRect();
+    // Leave room for both the invitation and the robot on narrow screens.
+    welcome.style.setProperty("--beside-width", `${anchor.left - view.left - edge - 12}px`);
     const box = welcome.getBoundingClientRect();
     const left = anchor.left - box.width - 12;
     const beside = left >= view.left + edge;
@@ -122,6 +125,7 @@ export function setupConsultation() {
     flight = undefined;
     launcher.classList.remove("is-flying");
     if (showWelcome && dialog.hidden) {
+      welcomeScrollY = window.scrollY;
       welcome.hidden = false;
       placeWelcome();
     }
@@ -225,6 +229,15 @@ export function setupConsultation() {
   });
   welcome.querySelector("[data-open-consultation]").addEventListener("click", open);
   welcome.querySelector(".welcome-close").addEventListener("click", () => dismissWelcome(true));
+  // Keep the greeting on arrival, but clear the reading area when browsing begins.
+  window.addEventListener("scroll", () => {
+    if (!welcome.hidden && !welcome.contains(document.activeElement) && Math.abs(window.scrollY - welcomeScrollY) > 24) {
+      dismissWelcome();
+    }
+  }, { passive: true });
+  document.addEventListener("click", ({ target }) => {
+    if (!welcome.hidden && target.closest("main, .site-header")) dismissWelcome();
+  });
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (!dialog.hidden) {

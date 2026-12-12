@@ -16,23 +16,58 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 网络层遵循 [API 契约](../docs/api-contract.md) 并识别更新后的批改学员 ID 字段。联调模式直接发请求并显示接口错误与请求编号。若 FastAPI 限制跨域，需要允许前端服务的来源（例如 `http://127.0.0.1:5173`）。学员 ID 是本地联调输入，正式环境需接入平台登录态。
 
-## 首屏插画
+## 首页与课程展示
 
-内置 ImageGen 生成原创插画，页面使用桌面和移动端两份 WebP。提示词如下。
+[首页](http://127.0.0.1:5173/#home) 和 [课程展示](http://127.0.0.1:5173/#courses) 共用一个滚动页面。桌面端将课程封面放在左侧，分类头像紧贴封面下方，课程名、简介和入口靠右。窄屏下依次排列封面、分类和介绍。切换课程可点头像、用方向键或在封面上左右滑动。「课程大纲」打开本地大纲，「咨询这门课」把当前课程带入咨询输入框。
 
-> Original wide 2.35:1 anime science-fiction key visual for the Chinese programming education website Ma Bang Zhi. Soft cinematic lighting, hand-drawn detailed premium contemporary cel shaded animation. At right of center (x=72%) an original college-age East Asian female programming student with short dark indigo hair and a pale blue sporty jacket, sitting on the edge of a futuristic workstation, head turned toward camera, accompanied by one rounded small ivory study robot with a simple cyan face. Electric blue abstract orbit wrapped around an enormous translucent opening and closing curly-brace sculpture built out of inlaid luminous glass in the far right background. Midnight indigo empty negative space over the leftmost 45% for separate white HTML heading, blend naturally with #10152e. Right background is a richly layered deep blue digital library, thin schematic grid, faint soft cosmic clouds. Sharply composed landscape promotional key art, indigo shadows, ice cyan highlights, pale periwinkle, small amber accents. The hero scene is wide with breathing room at all edges. Keep the faces at y=42%, no cut heads. No text, no words, no readable characters besides the abstract brace shapes, no watermark, no logos, no UI mockup. Distinct original character and world design.
+[landing.css](landing.css) 管理两屏排版、遮罩和动效，[styles.css](styles.css) 管理导航、个人中心和咨询窗口。系统选择减少动态效果时跳过飞行、入场动画和视差。小聪在每次打开或刷新页面时欢迎用户，用户开始滚动或操作页面后欢迎语收起，仍可点击小聪对话。
 
+## 视觉资源
+
+所有资源都在 [assets](assets/) 下，页面运行时无需请求第三方字体或图片。
+
+- 标题使用 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 的 900 字重子集 [noto-sc-heavy.woff2](assets/noto-sc-heavy.woff2)，附 [SIL OFL 许可证](assets/NotoSansSC-OFL.txt)。新标题中未收录的字符由系统字体补齐。
+- [纸飞机](assets/brand.svg) 与个人中心的 [助教](assets/teaching.svg)、[练习](assets/practice.svg)、[学情](assets/analytics.svg) 图标均为手写 SVG。
+- 插画由内置 ImageGen 生成，打包成 WebP。首页使用 [横版](assets/learning-hero.webp) 和 [竖屏裁切版](assets/learning-hero-mobile.webp)。课程封面保留透明通道，分类头像从对应封面裁切。变更资源时同步更新 [课程目录](course-catalog.js)。
+
+| 课程 | 封面 | 头像 |
+| --- | --- | --- |
+| Python 基础 | [查看](assets/course-python.webp) | [查看](assets/python-portrait.webp) |
+| Web 前端 | [查看](assets/course-web.webp) | [查看](assets/web-portrait.webp) |
+| Java 后端 | [查看](assets/course-java.webp) | [查看](assets/java-portrait.webp) |
+| 数据库基础 | [查看](assets/course-database.webp) | [查看](assets/database-portrait.webp) |
+
+<details>
+<summary>首页与课程插画的生成提示词</summary>
+
+**首页**
+
+> Create a single very wide panoramic 2.15:1 original hand-drawn Japanese anime summer campaign key visual, edge to edge illustration, no lettering. Scenic and exhilarating, like an exquisitely art-directed coming-of-age animated cinema poster. A breeze above a bright coastal campus in a seaside hill city, seen from a high rooftop. COMPOSITION IS CRITICAL: the LEFT 45% must be uninterrupted vivid medium-deep ultramarine blue open sky with almost no detail, for a white website heading to be overlaid later. Rich blue sky all the way down at left to 68% height, then sliver of sparkling cerulean sea, cobalt headlands and distant white rooftops along the very bottom. On the RIGHT half only, one very prominent, expressive young adult female programmer seen waist-up in a low angle close shot. Her face centered at x=70%, y=37%, looking back toward the viewer over her shoulder with an eager open smile, short midnight navy bob swept dramatically to the right by wind, two small yellow hair pins, golden brown eyes. A nice silhouette against a huge pearly-white sunlit summer cumulus cloud bank on the right. She wears a loose white hooded windbreaker with bold royal blue panels, gold zip pulls and orange lining, navy headphones around her neck, blue straps. Under one arm she hugs a closed dark navy slim laptop to her chest, with a tiny white </> decal and a single orange shooting star sticker. Crop at waist, believable relaxed anatomy, no gesture. On the far right wind whips a long yellow ribbon flying off frame, thin metal rooftop railing in foreground and the coastal town far below; two small hand-drawn white gulls and one diagonal contrail high up. No robot. Highly distinctive traditional 2D cel illustration, strong silhouette, crisp tapered dark indigo ink drawing, big decisive graphic shadow shapes, restrained palette, a few broken dry brush textures in the painted background, believable atmospheric perspective, warm natural sunlight, evocative artbook print. Keep natural asymmetry and character. Avoid 3D, CG, plastic airbrush, shiny skin, lens flare, particles, clutter, overly intricate costume, text, typography, lettering, watermark, logos, frame, UI or montage. A single stunning unified painting in wide landscape format.
+
+**Python、Java 和数据库封面的共用前缀**
+
+> A new wide 3:2 standalone character cutout illustration, on a fully TRANSPARENT alpha background, for a programming course. Appealing Japanese summer animation drawing style. No sky scene, no environment. Original 2D character key art from a bright coastal coding club, with graphic tapered navy ink contours, expressive eyes, flat cel painted shadows, creamy sunlit highlights and a few brushstrokes, hand drawn animation artbook quality, irregular and lively. The character plus objects must make a single large readable dynamic diagonal silhouette, like a carefully cut paper illustration. Think of a low-angle splash composition with strong foreshortening, visual storytelling, and bold clean negative shapes on the outer edges. Place face near x=53%, y=30%, hair fully in frame. Subject fills wide image most of the way to all edges, with a little breathing room on top and sides, no border. Do NOT include a backdrop, rectangles behind subject, background scenery, glow, ground shadow, labels, readable words, frame, watermark, text or UI overlay. No 3D render, glossy CGI, lighting effects, generic stickers, sparkles or complex greebles. Correct human anatomy, strong intentional graphic design, simple props.
+
+**Python 基础**
+
+> The Python workshop. Waist-up, a delighted young adult East Asian woman programmer, warm short chestnut hair in a messy high ponytail, small blue hairpins, round amber spectacles, vivid marigold oversized athletic hoodie and white shirt. Leaning forward at a dark blue laptop on a desk, looking toward a friendly sky-blue cartoon python with a butter yellow belly and a forked tongue. The big cute python is coiled in a sweeping curve around the laptop and up at the left like a huge blue letter S. The woman rests her cheek in one hand, elbow on desk, other hand hidden by open laptop. The rear of the open laptop lid is facing us in the foreground, decorated with a single yellow paper plane decal. A few books to right, yellow pencil, a coffee mug. A lively warm moment. No other people or animals.
+
+**Java 后端**
+
+> Server engineering workshop. Waist-up, one handsome, slightly tousled black-haired young adult man programmer in a cropped red-orange tech jacket, white tee and large grey headphones around his neck. Sits on the edge of an orange server rack, leaning forward to show us one bright orange ethernet cable with a clear RJ45 plug in his gloved hand in the foreground; cable forms a large swooping arc around his shoulder, ends in a short stack of three boldly foreshortened dark navy rack servers with simple orange LED lights at left. Subtle confident smirk. One white cup of coffee on the rack at left. Strong graphic silhouette. Vermilion, orange, dark charcoal and cream palette. No other characters.
+
+**数据库基础**
+
+> Database workshop. Waist up, a calm, clever young adult male archivist with tousled silvery light teal hair, dark round glasses, rolled-up cream overshirt over a sea-green hoodie, navy messenger bag. He holds a stack of yellow and green index folders under one arm and examines a single paper punch card with the other hand. A dynamic wave of a few flying cream punched computer cards sweeping around him. Large open aqua retro library filing cabinet with drawers and a stack of three iconic dark teal database cylinder disks on it in foreground left, slight perspective tilt. Forest green, turquoise, mint, butter yellow, navy and cream palette. No coffee, no other characters.
+
+**Web 前端（独立提示词）**
+
+> One landscape 3:2 transparent cutout illustration. Original Japanese anime summer key art, waist-up of an energetic young adult web designer with windswept coral-pink bob hair, chunky white headphones, purple vest and white blouse. She's holding a pen stylus and drawing on a big tilted tablet at her desk, smiling. Two playful, boldly foreshortened browser windows behind her with stylized pastel landscape designs and one white cursor arrow. The artwork forms a dynamic wide silhouette, face near top center, hair fully in frame. Fresh flat hand-painted cel shadows, confident indigo ink outlines, cream and peach highlights, expressive detailed artbook style. No backdrop, no other characters, no type, no text, no glow, no outlines around the cutout, no logos. Transparent alpha background.
+
+</details>
 
 ## 咨询机器人
 
 使用内置 ImageGen 生成 [透明 WebP 挂件](assets/course-robot.webp)，CSS 提供待机和点击动效。生成提示词如下。
 
 > Create a FRONT-ON FULL-BODY STANDING robot sprite for a draggable course chat widget. Use the attached reference for character identity and design only, change the original seated stance to standing upright on two legs. Both feet flat and pointing forward, toes visible, legs straight down under the torso, distinct lower legs between hips and feet, arms hanging relaxed at either side. Full head and both feet visible. Direct front view, both eyes aligned horizontally and both ear caps equally visible, no head tilt or 3/4 turn. Preserve the character's ivory round helmet, deep navy glass visor with two ice-cyan pill eyes and a tiny cyan smile, circular cyan ear accents, compact ivory body and blue-lavender cel shading. Keep the compact cute proportions, with a large head and clearly silhouetted legs. Polished anime cel-shaded art, clear at 90 pixels. Centered and upright on a square canvas with a very thin transparent margin around the subject. Truly transparent alpha behind subject, no scenery, chair, pedestal, floor, shadow plane, text, logos, or interface.
-
-## 课程展示
-
-首页「浏览课程」进入四门演示课程的展示区。左侧是课程封面，封面下方的缩略图用于切换课程，右侧显示课程名、描述和入口。缩略图支持方向键，触屏可在封面上左右滑动。「课程大纲」打开本地大纲，「咨询这门课」把当前课程带入咨询输入框。
-
-课程主图使用内置 ImageGen 生成的四联图，按课程打包为 WebP。[课程图片](assets/)
-
-> Create one polished landscape 3:2 CONTACT SHEET consisting of exactly FOUR independent, equally sized landscape 3:2 cover illustrations, arranged in a strict 2x2 grid, each cover reaching the quadrant boundaries, no gutters, no text, no titles, no typography, no watermarks or logos, no figures or real brands. Each of the four independent centered designs will be cut along the exact horizontal and vertical center of the sheet for individual use as a wide programming course cover, leave room on all sides of the subject within its quadrant. Consistent original art direction: stylish premium cel-shaded 3D/anime technical object illustration, sci-fi school lab, layered soft reflections, airy clean backgrounds, controlled glowing light accents, feel purposeful and literate like a programming educational illustration. TOP LEFT (Python fundamentals) a brushed ivory and polar-blue compact coding terminal with an inset dark display showing ABSTRACT mint/cyan small blocks and code strokes (no legible words or numbers), and a clearly ordered path of a few glass blocks passing through a loop, daylight indigo architectural laboratory background. TOP RIGHT (web front end) floating stack of three broad browser windows with distinct recognizable website layouts made of ivory cards, cobalt blue grid columns, pale lilac and blush detail, large violet glow in a periwinkle studio, simple layered geometry. BOTTOM LEFT (Java backend) sculptural modular stacked service nodes and a pair of charcoal server modules with clearly routed orange data pathways, copper warmth, pale peach and smoky blue background, no coffee or logos. BOTTOM RIGHT (databases) luminous teal stacked data cylinder and a couple of tidy relational grids (small matrix cells connected by sparse cables), lush mint-teal lighting in a misty blue lab. Make the four course objects distinct with calm compositions and subject-specific craftsmanship. Mandatory exact equal 2x2 quadrants with hard boundaries, no seams leaking objects, no overlay, no outer margins.

@@ -3,21 +3,28 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#10152e">
+    <meta name="theme-color" content="#175dbd">
     <meta name="description" content="码帮智编程学习平台，提供课程咨询、助教答疑、自主练习和学情分析。">
     <title>码帮智 · 编程学习平台</title>
+    <link rel="icon" href="./assets/brand.svg" type="image/svg+xml">
+    <link rel="preload" href="./assets/noto-sc-heavy.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./landing.css">
     <script type="module" src="./app.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
     <header class="site-header">
       <div class="shell header-inner">
-        <a class="wordmark" href="#home"><span class="brand-mark" aria-hidden="true">/&gt;</span><span>码帮智</span></a>
+        <a class="wordmark" href="#home"><img src="./assets/brand.svg" alt="" width="44" height="40"><span>码帮智</span></a>
         <nav class="site-nav" aria-label="主导航">
           <a href="#home">首页</a>
           <a href="#courses">课程</a>
-          <a href="#center">个人中心</a>
+          <a href="#center">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <circle cx="12" cy="7.5" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1" stroke-linecap="round"/>
+            </svg>个人中心
+          </a>
         </nav>
       </div>
     </header>
@@ -38,8 +45,8 @@
       <span class="consult-label">课程咨询</span>
     </button>
     <aside class="consult-welcome" id="consult-welcome" hidden>
-      <p role="status">我叫小聪～有什么问题都可以来问我！</p>
-      <button class="button primary" type="button" data-open-consultation>开始咨询</button>
+      <p role="status">我叫小聪～<span>有什么问题都可以来问我！</span></p>
+      <button class="button primary" type="button" data-open-consultation>开始咨询 <span aria-hidden="true">→</span></button>
       <button class="welcome-close" type="button" aria-label="关闭欢迎提示">×</button>
     </aside>
     <section class="consultation" id="consultation" role="dialog" aria-labelledby="consultation-heading" hidden></section>
@@ -72,23 +79,41 @@
     <template id="home-view">
       <section class="hero" aria-labelledby="home-heading">
         <picture class="hero-art">
-          <source media="(max-width: 620px)" srcset="./assets/learning-hero-mobile.webp">
+          <source media="(max-aspect-ratio: 1/1)" srcset="./assets/learning-hero-mobile.webp">
           <img src="./assets/learning-hero.webp" alt="" fetchpriority="high">
         </picture>
         <div class="shell hero-inner">
           <div class="hero-copy">
-            <h1 id="home-heading" aria-label="编程学习，从这里进阶">
-              <span class="hero-line"><span>编程学习</span></span>
-              <span class="hero-line"><span>从这里进阶<span class="period" aria-hidden="true">.</span></span></span>
+            <h1 id="home-heading" aria-label="学编程，从这里出发">
+              <span class="hero-line"><span>学编程</span></span>
+              <span class="hero-line"><span>从这里出发</span></span>
+              <svg class="paper-flight" viewBox="0 0 196 99" fill="none" aria-hidden="true">
+                <path class="trail" d="M4 89c49 3 87-52 56-51-32 1-18 83 78-6" stroke="white" stroke-width="2.4" stroke-dasharray="6 7" stroke-linecap="round"/>
+                <g>
+                  <path d="m113 18 80-15-54 29z" fill="#fff3a6"/>
+                  <path d="m139 32 54-29-46 36-9 17z" fill="#ed8e1f"/>
+                  <path d="m138 56 9-17 13 5z" fill="#ffd24c"/>
+                  <path d="m147 39 46-36-21 59z" fill="#ffc836"/>
+                </g>
+              </svg>
+              <svg class="headline-stroke" viewBox="0 0 340 26" aria-hidden="true">
+                <path fill="currentColor" d="M1 24Q132-2 326 1l13 5-28 1 17 3C201 9 105 18 12 25l12-5Z"/>
+              </svg>
             </h1>
-            <p>学完一节课，问清一个难点，练会一种解法。</p>
+            <p>选一门课，动手写代码，遇到难题随时问。</p>
             <div class="button-row hero-actions">
               <a class="button hero-primary" href="#courses">浏览课程 <span class="down-icon" data-icon="arrow"></span></a>
               <a class="button hero-secondary" href="#center">进入个人中心 <span data-icon="arrow"></span></a>
             </div>
           </div>
         </div>
-        <div class="hero-rule" aria-hidden="true"></div>
+        <a class="scroll-cue" href="#courses" aria-label="向下查看课程">
+          <svg viewBox="0 0 24 42" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="1" width="18" height="28" rx="9"/>
+            <path d="M12 8v5" stroke-linecap="round"/>
+            <path d="m6 36 6 4 6-4"/>
+          </svg>
+        </a>
       </section>
       <section class="course-showcase" id="course-showcase" aria-labelledby="courses-heading">
         <h2 class="sr-only" id="courses-heading" tabindex="-1">课程展示</h2>
@@ -116,19 +141,22 @@
 
     <template id="center-frame">
       <section class="center shell" aria-label="个人中心">
-        <header class="center-header">
-          <div><a href="#center" class="center-title">个人中心</a><p class="center-identity"></p></div>
-          <button class="connection-button" type="button" data-open-settings aria-haspopup="dialog">接口设置</button>
-        </header>
-        <div class="center-layout">
+        <div class="center-sidebar">
+          <header class="center-header">
+            <a href="#center" class="center-title">个人中心</a>
+            <p class="center-identity"></p>
+          </header>
           <nav class="center-nav" aria-label="个人中心导航">
-            <a href="#center">概览</a>
+            <a href="#center"><span data-icon="overview"></span>概览</a>
             <a href="#center/teaching"><span data-icon="teaching"></span>智能助教</a>
             <a href="#center/practice"><span data-icon="practice"></span>自主练习</a>
             <a href="#center/analytics"><span data-icon="analytics"></span>学情分析</a>
           </nav>
-          <div class="center-content"></div>
+          <button class="connection-button" type="button" data-open-settings aria-haspopup="dialog">
+            <span data-icon="settings"></span>接口设置
+          </button>
         </div>
+        <div class="center-content"></div>
       </section>
     </template>
 
@@ -136,24 +164,25 @@
       <section class="learning-section" aria-labelledby="learning-heading">
         <div class="section-heading">
           <h1 id="learning-heading">学习工作台</h1>
+          <a href="#courses"><span data-icon="book"></span> 浏览课程</a>
         </div>
         <div class="learning-links">
           <a class="learning-link teaching-link" href="#center/teaching">
-            <span class="feature-icon" data-icon="teaching"></span>
+            <img class="feature-art" src="./assets/teaching.svg" width="90" height="76" alt="">
             <h2>智能助教</h2>
-            <p>带着代码和问题来，找到课件里的解答。</p>
+            <p>贴一段代码，让助教结合课件解答。</p>
             <span class="link-caption">向助教提问 <span data-icon="arrow"></span></span>
           </a>
           <a class="learning-link practice-link" href="#center/practice">
-            <span class="feature-icon" data-icon="practice"></span>
+            <img class="feature-art" src="./assets/practice.svg" width="90" height="76" alt="">
             <h2>自主练习</h2>
-            <p>用已学视频出题，做完就看批改和解析。</p>
+            <p>按学过的视频出题，做完看解析。</p>
             <span class="link-caption">选择视频 <span data-icon="arrow"></span></span>
           </a>
           <a class="learning-link analytics-link" href="#center/analytics">
-            <span class="feature-icon" data-icon="analytics"></span>
+            <img class="feature-art" src="./assets/analytics.svg" width="90" height="76" alt="">
             <h2>学情分析</h2>
-            <p>回顾掌握趋势，找到值得复习的章节。</p>
+            <p>查看答题记录，找出要复习的章节。</p>
             <span class="link-caption">查看学情 <span data-icon="arrow"></span></span>
           </a>
         </div>

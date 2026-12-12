@@ -22,6 +22,7 @@ export function enableParallax(region) {
       region.style.setProperty("--shift-y", `${((clientY - box.top) / box.height - 0.5) * -14}px`);
     });
   });
+  pointerMotion.addEventListener("change", reset);
   region.addEventListener("pointerleave", reset);
   region.addEventListener("pointercancel", reset);
 }
@@ -37,26 +38,24 @@ export function mountCourseShowcase(root, { consultAbout, onOutlineClose }) {
   let current = 0;
   let touchStart;
 
-  tablist.innerHTML = courseCatalog.map(({ id, image }, index) => `
-    <button class="course-tab" type="button" role="tab" id="tab-${id}"
+  tablist.innerHTML = courseCatalog.map(({ id, portrait }, index) => `
+    <button class="course-tab ${id}" type="button" role="tab" id="tab-${id}"
       aria-selected="${index === 0}" aria-controls="panel-${id}" tabindex="${index === 0 ? 0 : -1}" data-index="${index}">
-      <img src="./assets/${image}" alt="" width="52" height="37" loading="lazy">
+      <span class="course-portrait"><img src="./assets/${portrait}" alt="" width="72" height="72" loading="lazy"></span>
       <span>${escape(courses[id])}</span>
     </button>`).join("");
   stage.innerHTML = courseCatalog.map(({ id, image }, index) => `
     <div class="course-art ${id}" ${index ? "hidden" : ""}>
-      <img src="./assets/${image}" alt="" width="768" height="512" loading="lazy">
+      <img src="./assets/${image}" alt="" width="1440" height="960" loading="lazy" draggable="false">
     </div>`).join("");
-  details.innerHTML = courseCatalog.map(({ id, description, topics }, index) => `
+  details.innerHTML = courseCatalog.map(({ id, english, description }, index) => `
     <article class="course-panel course-copy ${id}" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}" tabindex="0" ${index ? "hidden" : ""}>
       <h3>${escape(courses[id])}</h3>
-      <div class="course-description">
-        <p>${escape(description)}</p>
-        <p class="course-topics">${topics.map(escape).join("、")}</p>
-      </div>
+      <p class="course-english" lang="en">${escape(english)}</p>
+      <p class="course-description">${escape(description)}</p>
       <div class="course-links">
-        <a class="button secondary" href="#courses/${id}">课程大纲 ${icon("arrow")}</a>
-        <button class="button secondary" type="button" data-consult-course>咨询这门课</button>
+        <a class="button secondary" href="#courses/${id}">${icon("book")} 课程大纲</a>
+        <button class="button secondary" type="button" data-consult-course>${icon("teaching")} 咨询这门课</button>
       </div>
     </article>`).join("");
 
@@ -67,12 +66,21 @@ export function mountCourseShowcase(root, { consultAbout, onOutlineClose }) {
   const next = root.querySelector("[data-course-next]");
   previous.innerHTML = icon("arrow");
   next.innerHTML = icon("arrow");
-  covers.forEach(enableParallax);
+  enableParallax(stage);
+  // The two sections share an edge on load, even before the first scroll.
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.intersectionRatio > 0)) return;
+    root.classList.add("in-view");
+    for (const image of stage.querySelectorAll("img")) image.loading = "eager";
+    observer.disconnect();
+  }, { threshold: 0.025 });
+  observer.observe(root);
   outline.addEventListener("close", onOutlineClose);
 
   function select(index, focus = false) {
     const target = (index + tabs.length) % tabs.length;
     if (target !== current) {
+      root.dataset.direction = index < current ? "previous" : "next";
       tabs[current].setAttribute("aria-selected", "false");
       tabs[current].tabIndex = -1;
       panels[current].hidden = true;
