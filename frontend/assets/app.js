@@ -26,6 +26,8 @@ function updateAccount() {
 
 function endSession(expired) {
   CourseAPI.setToken('');
+  ['project_student_id', 'project_profile_v1', 'project_mbz_study', 'project_login_at']
+    .forEach((key) => localStorage.removeItem(key));
   sessionCheck = null;
   if (expired) {
     returnRoute = route;
@@ -176,6 +178,22 @@ function renderLogin() {
     try {
       if (!mobile) throw new Error('请输入手机号。');
       await CourseAPI.login(mobile, password.value);
+      try {
+        const [profile, study] = await Promise.all([
+          CourseAPI.profile(),
+          CourseAPI.study().catch(() => null),
+        ]);
+        const normalized = {
+          name: profile.nickname || profile.nickName || profile.name || profile.username || '学员',
+          phone: profile.mobile || profile.phone || mobile,
+          registeredAt: profile.gmtCreate || profile.createTime || '',
+          avatar: profile.avatar || profile.headImg || profile.avatarUrl || '',
+          vip: profile.isVip,
+        };
+        localStorage.setItem('project_student_id', normalized.phone || mobile);
+        localStorage.setItem('project_profile_v1', JSON.stringify(normalized));
+        if (study) localStorage.setItem('project_mbz_study', JSON.stringify(study));
+      } catch (_) { /* 学院资料失败不阻塞登录 */ }
       sessionCheck = null;
       updateAccount();
       if (form.isConnected) {

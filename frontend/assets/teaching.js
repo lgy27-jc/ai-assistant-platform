@@ -93,6 +93,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    if (!API.studentId) { window.location.replace('login.html'); return; }
     $('new-chat').addEventListener('click', resetConversation);
     $('chat-form').addEventListener('submit', send);
     loadConversation();

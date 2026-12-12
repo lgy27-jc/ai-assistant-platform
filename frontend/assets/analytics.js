@@ -79,5 +79,8 @@
     }
   }
 
-  document.addEventListener('DOMContentLoaded', load);
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!API.studentId) { window.location.replace('login.html'); return; }
+    load();
+  });
 })();

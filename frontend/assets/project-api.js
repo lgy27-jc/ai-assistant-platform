@@ -2,7 +2,7 @@
   'use strict';
   const storage = window.localStorage;
   const base = storage.getItem('project_api_base') || 'http://127.0.0.1:8000/api/v1';
-  const studentId = storage.getItem('project_student_id') || 'stu_1';
+  const studentId = storage.getItem('project_student_id') || '';
 
   async function request(path, options = {}) {
     const response = await fetch(base.replace(/\/$/, '') + path, {

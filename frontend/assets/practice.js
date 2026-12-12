@@ -245,6 +245,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    if (!API.studentId) { window.location.replace('login.html'); return; }
     setModeUi();
     $('load-chapter-videos').addEventListener('click', loadVideos);
     $('generate-button').addEventListener('click', generate);

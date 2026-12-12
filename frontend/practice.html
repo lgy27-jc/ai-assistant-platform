@@ -16,7 +16,7 @@
       <a class="brand" href="index.html"><span class="brand-mark">学</span><span>课程学习平台<small>码帮智</small></span></a>
       <nav class="primary-nav" aria-label="主导航">
         <a href="courses.html">全部课程</a><a href="courses.html#my-courses">我的课程</a>
-        <a href="practice.html" class="current">自主练习</a><a href="teaching.html">智能助教</a><a href="analytics.html">学情分析</a><a href="index.html">个人中心</a>
+        <a href="practice.html" class="current">自主练习</a><a href="teaching.html">智能助教</a><a href="analytics.html">学情分析</a><a href="consultant.html">售前顾问</a><a href="index.html">个人中心</a>
       </nav>
     </div>
   </header>
@@ -29,9 +29,9 @@
         <div id="setup-error" class="inline-alert" hidden></div>
         <div id="chapter-course-row" class="chapter-course-row" hidden>
           <label for="chapter-course">课程 ID</label>
-          <input id="chapter-course" value="c_python" placeholder="例如 c_python">
+          <input id="chapter-course" value="" placeholder="码帮主学院课程 ID">
           <button type="button" class="button button-light" id="load-chapter-videos">加载该课程视频</button>
-          <span>本地演示可用 c_python；正式联调由课程接口返回。</span>
+          <span>从码帮主学院课程页复制课程 ID；未登录时无法读取已购视频。</span>
         </div>
         <div class="video-picker" id="video-picker"><p class="muted">正在加载可练习视频…</p></div>
         <div class="setup-actions"><span id="selection-count" class="muted">未选择视频</span><button type="button" class="button button-gold" id="generate-button" disabled>生成题目</button></div>

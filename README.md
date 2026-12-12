@@ -67,6 +67,17 @@ python -m http.server 5173 --bind 127.0.0.1 --directory frontend
 
 前端默认请求 `http://127.0.0.1:8000/api/v1`；可在浏览器 localStorage 改 `project_api_base`。
 
+**课程与向量库本地准备：**
+
+```powershell
+python -m scripts.sync_mbz_catalog
+# 先停后端再执行；Milvus Lite 同一时间只允许一个进程
+python -m contexts.teaching_assistant.infrastructure.ingest
+```
+
+> Windows 项目路径含中文时，Milvus Lite/faiss 建索引会失败；请把 `.env` 的
+> `MILVUS_URI` 指向纯 ASCII 路径，例如 `C:\Users\Windows\mbz-data\milvus.db`。
+
 ---
 
 ## 4. 目录
