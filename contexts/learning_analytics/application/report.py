@@ -13,7 +13,6 @@ def build_report(
     *,
     course_count: int,
     total_videos: int,
-    completed_videos: int,
     last_activity: datetime | None,
     weak_threshold: float,
     weak_limit: int,
@@ -22,7 +21,7 @@ def build_report(
     return {
         "profile": {
             "courseCount": course_count,
-            "completedVideoCount": completed_videos,
+            "completedVideoCount": None,
             "totalVideoCount": total_videos,
             "overallAccuracy": stats.overall_accuracy,
             "subjectiveAverageScore": stats.subjective_average,

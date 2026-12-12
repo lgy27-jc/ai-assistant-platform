@@ -111,6 +111,9 @@ class GradingAdapter:
                 temperature=0.0,
                 timeout=self._settings.llm_timeout,
             )
+        except (BadRequestError, InternalError):
+            # 业务错误必须交给提交方回滚，不能把整卷异常当作单题待复核。
+            raise
         except Exception as exc:
             logger.warning(
                 "主观题模型调用失败",

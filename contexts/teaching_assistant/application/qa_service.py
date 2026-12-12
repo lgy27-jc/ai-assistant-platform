@@ -12,11 +12,11 @@ from datetime import timedelta
 from shared.common.exception import BadRequestError, LLMUnavailableError, NotFoundError
 from shared.common.util.date_util import utcnow
 from shared.common.util.id_util import new_id
-from shared.common.util.time_util import to_api_time
 from shared.infrastructure.llm.port import LLMPort
 
 from ..domain.models import (
     FALLBACK_ANSWER,
+    AnswerResult,
     ConversationPage,
     MessageRecord,
     RetrievedChunk,
@@ -69,13 +69,13 @@ _FOLLOW_UP_MAX_CHARS = 8
 # 「没有比较速度的资料」但同时又用上了资料，措辞匹配会把这种情况的依据误清空。
 NO_CONTENT_MARKER = "NO_CONTENT"
 
-# 同一问题内的相对下限：低于最高分 84% 的命中视为「顺带被检索出来的噪音」。
-# 为什么需要它：BGE-M3 对中文短文本的相似度底噪偏高，只靠绝对阈值 0.5，
-# 「依据 5 处」里会混进 3~4 处不相干章节，溯源反而不可信。
-# 0.84 来自实测（15 个切片、10 个问题）：无关章节最高 0.832（问「变量要声明类型吗」
-# 命中 OOP 章节），真正相关的邻节最低 0.853（问「列表和元组区别」命中列表节），
-# 取这段分界的中点。换语料或换 embedding 模型必须重新校准。
-RELATIVE_SCORE_FLOOR = 0.84
+# 相对下限的**数值**已移到 `Settings.teaching_relative_score_floor`，由装配层注入
+# （换语料/换模型时改配置即可，不必改代码）。下面保留「为什么需要它」以及当年
+# 定 0.84 的依据，因为重新校准时唯一有用的就是这段实测口径：
+# BGE-M3 对中文短文本的相似度底噪偏高，只靠绝对阈值 0.5，「依据 5 处」里会混进
+# 3~4 处不相干章节，溯源反而不可信。0.84 来自实测（15 个切片、10 个问题）：
+# 无关章节最高 0.832（问「变量要声明类型吗」命中 OOP 章节），真正相关的邻节
+# 最低 0.853（问「列表和元组区别」命中列表节），取这段分界的中点。
 
 
 def _build_contexts(hits: list[RetrievedChunk]) -> str:
@@ -86,7 +86,9 @@ def _build_contexts(hits: list[RetrievedChunk]) -> str:
     return "\n\n".join(blocks)
 
 
-def _drop_low_confidence(hits: list[RetrievedChunk]) -> list[RetrievedChunk]:
+def _drop_low_confidence(
+    hits: list[RetrievedChunk], floor_ratio: float
+) -> list[RetrievedChunk]:
     """去掉与最佳命中差距过大的结果（绝对阈值之上再做一次相对筛选）。"""
     if not hits:
         return hits
@@ -94,7 +96,7 @@ def _drop_low_confidence(hits: list[RetrievedChunk]) -> list[RetrievedChunk]:
     if best <= 0:
         # 假向量/负相似度场景下相对比例没有意义，原样返回
         return hits
-    floor = best * RELATIVE_SCORE_FLOOR
+    floor = best * floor_ratio
     return [hit for hit in hits if hit.score >= floor]
 
 
@@ -128,6 +130,19 @@ def _declares_no_content(answer: str) -> bool:
     return answer.strip().upper().startswith(NO_CONTENT_MARKER)
 
 
+def _require_student_id(student_id: str) -> str:
+    """校验并归一化学员身份。
+
+    路由层用 `min_length=1` 拦过一次，但挡不住 `"   "`：空白 ID 会一路查到
+    「查无数据」，前端看到的是「没有会话」而不是「参数错了」，比直接 400 更难排查。
+    契约 §0.2 要求 `studentId` 必填，这里对四个入口统一兜底。
+    """
+    value = (student_id or "").strip()
+    if not value:
+        raise BadRequestError("studentId 不能为空")
+    return value
+
+
 def _render_history(records: list[MessageRecord]) -> str:
     """把历史消息压成 prompt 里的一段文字；没有历史时返回空串。"""
     if not records:
@@ -154,12 +169,17 @@ class TeachingQaService:
         retriever: ChunkRetrieverPort,
         repository: ConversationRepositoryPort,
         llm: LLMPort,
+        relative_score_floor: float,
         top_k: int = 5,
         score_threshold: float = 0.5,
     ) -> None:
         self._retriever = retriever
         self._repository = repository
         self._llm = llm
+        # 故意不给默认值：`Settings.teaching_relative_score_floor` 已经有默认 0.84，
+        # 这里再来一个就成了两个默认值——别人改配置却没传参时，行为与配置不一致，
+        # 而且这种错极难发现。宁可测试构造多写一个参数。
+        self._relative_score_floor = relative_score_floor
         self._top_k = top_k
         self._score_threshold = score_threshold
 
@@ -170,7 +190,8 @@ class TeachingQaService:
         student_id: str,
         question: str,
         conversation_id: str | None = None,
-    ) -> dict[str, object]:
+    ) -> AnswerResult:
+        student_id = _require_student_id(student_id)
         text = (question or "").strip()
         if not text:
             # 路由层已用 pydantic 拦一次，这里是给内部调用方的兜底
@@ -178,6 +199,15 @@ class TeachingQaService:
 
         requested = (conversation_id or "").strip()
         conversation = requested or new_id("conv")
+        if requested:
+            # 契约 §2：`conversationId` 由前端生成，只作分组键，归属必须单独校验。
+            # 已存在但属于别人 → 404/40400，且**不检索、不调模型、不写消息**。
+            # 不校验的后果不是「答错」，是 A 的消息被写进 B 的会话：
+            # 之后按会话查询、教师端查看、导出都会串数据。
+            # 报 404 而不是 403，是为了不泄露「这个会话 ID 存在」。
+            owner = self._repository.owner_of(requested)
+            if owner is not None and owner != student_id:
+                raise NotFoundError("会话不存在或无权访问")
         # 新会话不需要查历史（查了也一定是空），少一次数据库往返
         history = self._load_history(requested, student_id)
         prev_question = next(
@@ -195,21 +225,21 @@ class TeachingQaService:
             hits = self._retriever.search(
                 text, top_k=self._top_k, score_threshold=self._score_threshold
             )
-        hits = _drop_low_confidence(hits)
+        hits = _drop_low_confidence(hits, self._relative_score_floor)
 
+        sources: list[SourceRef] = []
         if hits:
-            sources = [SourceRef.from_chunk(hit).to_dict() for hit in hits]
             answer = self._generate(text, hits, history)
             if _declares_no_content(answer):
                 # 模型判定资料完全答不了 → 检索到的切片就是噪音，退回契约固定文案
-                sources = []
                 answer = FALLBACK_ANSWER
+            else:
+                sources = [SourceRef.from_chunk(hit) for hit in hits]
         else:
-            sources = []
             answer = FALLBACK_ANSWER
 
         self._save(conversation, student_id, text, answer, sources)
-        return {"conversationId": conversation, "answer": answer, "sources": sources}
+        return AnswerResult(conversation_id=conversation, answer=answer, sources=sources)
 
     def _load_history(self, conversation_id: str, student_id: str) -> list[MessageRecord]:
         """取最近几轮消息（时间正序）。新会话没有历史，返回空列表。"""
@@ -245,8 +275,11 @@ class TeachingQaService:
         student_id: str,
         question: str,
         answer: str,
-        sources: list[dict[str, object]],
+        sources: list[SourceRef],
     ) -> None:
+        # 落库用契约形状的 JSON（`sources` 列是给接口层直接拼响应用的），
+        # 序列化只在 SourceRef.to_dict 一处，避免应用层再手写一遍字段名。
+        stored_sources = [ref.to_dict() for ref in sources]
         # 两条消息必须能被稳定地区分出先后：同一微秒写入时按时间排序会乱，
         # 所以 assistant 显式 +1ms（对外仍按秒格式化，看不出来）。
         base = utcnow()
@@ -268,7 +301,7 @@ class TeachingQaService:
                     role="assistant",
                     message=answer,
                     create_time=base + timedelta(milliseconds=1),
-                    sources=sources,
+                    sources=stored_sources,
                 ),
             ]
         )
@@ -276,54 +309,28 @@ class TeachingQaService:
     # ---- 历史 ----
     def list_conversations(
         self, *, student_id: str, page: int, page_size: int
-    ) -> dict[str, object]:
-        result: ConversationPage = self._repository.list_conversations(
-            student_id, page=page, page_size=page_size
+    ) -> ConversationPage:
+        """返回一页会话摘要（时间仍是领域里的 datetime，格式化交给接口层）。"""
+        return self._repository.list_conversations(
+            _require_student_id(student_id), page=page, page_size=page_size
         )
-        return {
-            "items": [
-                {
-                    "conversationId": item.conversation_id,
-                    "lastMessage": item.last_message,
-                    "messageCount": item.message_count,
-                    "updatedAt": to_api_time(item.updated_at),
-                }
-                for item in result.items
-            ],
-            "total": result.total,
-            "page": result.page,
-            "pageSize": result.page_size,
-        }
 
     def get_conversation(
         self, *, conversation_id: str, student_id: str, page: int, page_size: int
-    ) -> dict[str, object]:
+    ) -> tuple[list[MessageRecord], int]:
         messages, total = self._repository.list_messages(
-            conversation_id, student_id, page=page, page_size=page_size
+            conversation_id,
+            _require_student_id(student_id),
+            page=page,
+            page_size=page_size,
         )
         if total == 0:
             raise NotFoundError("会话不存在或无权访问")
+        return messages, total
 
-        return {
-            "items": [
-                {
-                    "messageId": item.message_id,
-                    "role": item.role,
-                    "message": item.message,
-                    "sources": item.sources,
-                    "createTime": to_api_time(item.create_time),
-                }
-                for item in messages
-            ],
-            "total": total,
-            "page": page,
-            "pageSize": page_size,
-        }
-
-    def delete_conversation(
-        self, *, conversation_id: str, student_id: str
-    ) -> dict[str, object]:
-        deleted = self._repository.delete_conversation(conversation_id, student_id)
+    def delete_conversation(self, *, conversation_id: str, student_id: str) -> None:
+        deleted = self._repository.delete_conversation(
+            conversation_id, _require_student_id(student_id)
+        )
         if not deleted:
             raise NotFoundError("会话不存在或无权访问")
-        return {"conversationId": conversation_id, "deleted": True}

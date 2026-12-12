@@ -7,8 +7,9 @@ application 不再 import SQLAlchemy 或 ORM 实体。
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,7 +36,6 @@ from shared.infrastructure.db.models.business import (
 from shared.infrastructure.db.models.sync_cache import (
     Chapter,
     Course,
-    StudentVideoProgress,
     Video,
 )
 
@@ -61,7 +61,7 @@ class PracticeRepository(PracticeRepositoryPort):
         return int(self.session.scalar(stmt) or 0)
 
     def get_session(self, practice_id: str) -> PracticeSessionState | None:
-        row = self.session.get(PracticeSession, practice_id)
+        row = self.session.get(PracticeSession, practice_id, populate_existing=True)
         return None if row is None else _session_state(row)
 
     def list_history(
@@ -97,6 +97,7 @@ class PracticeRepository(PracticeRepositoryPort):
                     sessionType=draft.session_type,
                     status=draft.status,
                     startedAt=draft.started_at,
+                    submitStartedAt=None,
                 )
             )
             for question in questions:
@@ -140,19 +141,88 @@ class PracticeRepository(PracticeRepositoryPort):
             for row in self.session.scalars(stmt).all()
         }
 
+    def try_claim_submission(
+        self,
+        practice_id: str,
+        started_at: datetime,
+        lease_seconds: int,
+    ) -> bool:
+        """原子抢占提交锁。
+
+        - ``in_progress``：直接抢占为 ``submitting``；
+        - ``submitting`` 且 ``submit_started_at`` 早于租约截止：回收旧锁；
+        - ``submitted`` 或租约仍有效：返回 False。
+        """
+        cutoff = started_at - timedelta(seconds=max(int(lease_seconds), 0))
+        stmt = (
+            update(PracticeSession)
+            .where(PracticeSession.practiceId == practice_id)
+            .where(
+                or_(
+                    PracticeSession.status == "in_progress",
+                    and_(
+                        PracticeSession.status == "submitting",
+                        or_(
+                            PracticeSession.submitStartedAt.is_(None),
+                            PracticeSession.submitStartedAt < cutoff,
+                        ),
+                    ),
+                )
+            )
+            .values(status="submitting", submitStartedAt=started_at)
+        )
+        try:
+            result = self.session.execute(stmt)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return bool(result.rowcount == 1)
+
+    def release_submission(self, practice_id: str, started_at: datetime) -> None:
+        """释放本次请求持有的提交锁；锁已不是本次请求时不做任何事。"""
+        stmt = (
+            update(PracticeSession)
+            .where(
+                PracticeSession.practiceId == practice_id,
+                PracticeSession.status == "submitting",
+                PracticeSession.submitStartedAt == started_at,
+            )
+            .values(status="in_progress", submitStartedAt=None)
+        )
+        try:
+            self.session.execute(stmt)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
     def complete_session(
         self,
         practice_id: str,
         answers: Sequence[AnswerDraft],
         totals: SessionTotals,
+        *,
+        expected_submit_started_at: datetime,
     ) -> None:
-        """更新会话汇总并批量写入作答；唯一约束冲突转领域异常。"""
-        session = self.session.get(PracticeSession, practice_id)
+        """校验提交锁后更新汇总并批量写入作答；唯一约束冲突转领域异常。"""
+        session = self.session.get(
+            PracticeSession,
+            practice_id,
+            populate_existing=True,
+        )
         if session is None:
             raise NotFoundError("练习不存在")
+        if (
+            session.status != "submitting"
+            or session.submitStartedAt != expected_submit_started_at
+        ):
+            # 锁已被其他请求回收/完成，旧请求不能覆盖新结果。
+            raise DuplicatePracticeSubmission("提交锁已失效")
 
         session.status = "submitted"
         session.submittedAt = totals.submitted_at
+        session.submitStartedAt = None
         session.totalScore = totals.total_score
         session.fullScore = totals.full_score
         session.correctCount = totals.correct_count
@@ -184,20 +254,21 @@ class PracticeRepository(PracticeRepositoryPort):
             raise
 
     # ------------------------------------------------------------- 视频元数据
-    def list_completed_videos(
-        self,
-        student_id: str,
-        course_id: str | None = None,
-    ) -> Sequence[VideoView]:
-        """该生已学完的视频（含标题、时长、视频内容与摘要）。"""
-        completed_video_ids = select(StudentVideoProgress.videoId).where(
-            StudentVideoProgress.studentId == student_id,
-            StudentVideoProgress.completedAt.is_not(None),
+    def list_videos(self) -> Sequence[VideoView]:
+        """全部视频（含标题、时长、视频内容与摘要）。
+
+        产品确认默认全部视频视为已看完，不再按 ``student_video_progress`` 过滤。
+        """
+        stmt = select(Video).order_by(Video.courseId, Video.sortOrder, Video.videoId)
+        return [_video_view(row) for row in self.session.scalars(stmt).all()]
+
+    def list_course_videos(self, course_id: str) -> Sequence[VideoView]:
+        """课程下全部视频（含摘要），供章节考试聚合出题（FR-036）。"""
+        stmt = (
+            select(Video)
+            .where(Video.courseId == course_id)
+            .order_by(Video.sortOrder, Video.videoId)
         )
-        stmt = select(Video).where(Video.videoId.in_(completed_video_ids))
-        if course_id:
-            stmt = stmt.where(Video.courseId == course_id)
-        stmt = stmt.order_by(Video.sortOrder, Video.videoId)
         return [_video_view(row) for row in self.session.scalars(stmt).all()]
 
     def get_videos(self, video_ids: Sequence[str]) -> Mapping[str, VideoView]:
@@ -228,6 +299,7 @@ def _session_state(row: PracticeSession) -> PracticeSessionState:
         status=row.status,
         started_at=row.startedAt,
         submitted_at=row.submittedAt,
+        submit_started_at=row.submitStartedAt,
         total_score=row.totalScore,
         full_score=row.fullScore,
         correct_count=row.correctCount,

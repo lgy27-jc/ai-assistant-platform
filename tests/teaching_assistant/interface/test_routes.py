@@ -130,6 +130,34 @@ def test_history_is_isolated_by_student(client, use_retriever, fake_llm):
     assert listed["items"] == []
 
 
+def test_foreign_conversation_id_returns_404(client, use_retriever, fake_llm):
+    """A 的 conversationId 被 B 拿去提问：404/40400，且 A 的会话不受影响（契约 §2）。"""
+    use_retriever([])
+    conversation_id = client.post(
+        "/api/v1/teaching/ask",
+        json={"studentId": "stu_1", "question": "什么是多态？"},
+    ).json()["data"]["conversationId"]
+
+    stolen = client.post(
+        "/api/v1/teaching/ask",
+        json={
+            "studentId": "stu_2",
+            "question": "偷看别人的会话",
+            "conversationId": conversation_id,
+        },
+    )
+
+    assert stolen.status_code == 404
+    assert stolen.json()["code"] == 40400
+
+    detail = client.get(
+        f"/api/v1/teaching/conversations/{conversation_id}",
+        params={"studentId": "stu_1"},
+    ).json()["data"]
+    assert detail["total"] == 2
+    assert [item["message"] for item in detail["items"]][0] == "什么是多态？"
+
+
 def test_delete_conversation_then_404(client, use_retriever, fake_llm):
     use_retriever([])
     conversation_id = client.post(
@@ -166,6 +194,43 @@ def test_missing_conversation_returns_404(client, use_retriever):
 
 def test_student_id_is_required(client):
     response = client.get("/api/v1/teaching/conversations")
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
+
+
+def test_blank_student_id_is_rejected(client):
+    """`min_length=1` 挡不住纯空格；空白身份必须是参数错误，不能返回空列表。"""
+    response = client.get(
+        "/api/v1/teaching/conversations", params={"studentId": "   "}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
+
+
+def test_blank_student_id_in_body_is_rejected(client, use_retriever):
+    use_retriever([])
+
+    response = client.post(
+        "/api/v1/teaching/ask", json={"studentId": "   ", "question": "什么是多态？"}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 40000
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+def test_blank_student_id_on_message_and_delete_endpoints(client, method):
+    """会话详情 / 删除同样要拒空白身份 —— 四个入口共用服务层的 `_require_student_id`。
+
+    这两个入口以前没有用例：空白 ID 会先过 `min_length=1`，再在服务层被兜住。
+    它们和列表接口的差别在于路径里还有一个 `conversationId`，容易误以为
+    「路径参数够用、query 可以松」，所以单独锁一次。
+    """
+    response = getattr(client, method)(
+        "/api/v1/teaching/conversations/conv_any", params={"studentId": "   "}
+    )
 
     assert response.status_code == 400
     assert response.json()["code"] == 40000

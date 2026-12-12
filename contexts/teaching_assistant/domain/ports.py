@@ -61,3 +61,13 @@ class ConversationRepositoryPort(Protocol):
     def delete_conversation(self, conversation_id: str, student_id: str) -> int:
         """删除该学员的整个会话，返回删除的消息条数（0 表示不存在）。"""
         ...
+
+    def owner_of(self, conversation_id: str) -> str | None:
+        """返回该会话的归属学员 ID；会话不存在时返回 `None`。
+
+        与其它读取方法的关键区别：**不过滤 `student_id`**。
+        `ask` 写入前要区分「会话不存在」（按新会话处理）和「存在但属于别人」
+        （404，不写消息），带归属过滤的查询会把这两种情况都压成「查无数据」，
+        从而把 A 的消息写进 B 的 conversationId。
+        """
+        ...

@@ -23,6 +23,11 @@ interface/       schemas（请求/响应）、dependencies（装配）、routes�
 依赖方向：`interface → application → domain`，`infrastructure` 实现 `domain/ports.py` 的端口。
 `domain` 只依赖标准库，因此切块规则可以脱离数据库和向量库单测。
 
+**对外字段名只出现在 `interface/`**：应用服务返回领域对象（`AnswerResult` / `ConversationPage` /
+`MessageRecord`，snake_case，时间还是 `datetime`），由 `interface/routes.py` 翻译成
+`schemas` 里的 camelCase 响应模型并统一格式化成 `+08:00`。契约改字段时只需要动这一处；
+application 里出现 `conversationId` 这类名字就是分层串了。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -55,9 +60,10 @@ python -m contexts.teaching_assistant.infrastructure.ingest           # 全量�
 ## 回答策略
 
 1. 检索结果为空 → **不调 LLM**，返回固定文案「暂时无法回答，建议看视频或转人工」，`sources: []`；
-2. 有命中 → 先按绝对阈值 `teaching_score_threshold`（0.5）过滤，再按**相对下限 84%** 去掉
-   与最佳命中差距过大的结果——BGE-M3 对中文短文本的底噪偏高，只用绝对阈值时
-   「依据 5 处」会混进 3~4 处不相干章节；
+2. 有命中 → 先按绝对阈值 `teaching_score_threshold`（0.5）过滤，再按**相对下限**
+   `teaching_relative_score_floor`（默认 0.84）去掉与最佳命中差距过大的结果——
+   BGE-M3 对中文短文本的底噪偏高，只用绝对阈值时「依据 5 处」会混进 3~4 处不相干章节；
+   两个阈值都在 `Settings` 里，换语料改配置即可，不必改代码；
 3. 把保留下来的切片原文连同 `headingPath` 一起塞进 prompt，要求「只依据资料回答」；
 4. 追问时额外带两样东西：检索词并上上一轮问题（仅限显式指代/短追问），
    prompt 里带最近 3 轮对话且标注「上文只用于理解指代」；
@@ -99,8 +105,16 @@ python -m pytest -q
   （0.56~0.72）几乎重叠，靠阈值切不干净（问微积分会命中「推导式与生成器」0.54）。
   代价：判定依赖模型，**同一个追问在连续重复提问时可能先给部分回答、后转兜底**
   （上文里已有「资料没写」的结论，模型会顺着它下判断）。生成温度已设为 0 以降低抖动。
-- **相对下限 84% 是这份语料实测出来的**：换课件或换 embedding 模型必须重新测分界，否则会误杀或放噪音。
-- **删除是硬删**：`DELETE` 直接删消息行，没有软删除与回收站。
-- **`shared.vectorstore.search_similar` 不 load 集合**：进程重启后集合处于 `released`，
-  直接 search 会报 `code=101`。我在 `infrastructure/retriever.py` 里补了「首次检索前 load」，
-  但这是公共层的缺口，建议向组长提 issue，让 shared 统一处理。
+- **相对下限默认 0.84 是这份语料实测出来的**：数值在 `Settings.teaching_relative_score_floor`，
+  换课件或换 embedding 模型只改配置、不改代码，但**必须重新测分界**，否则会误杀或放噪音。
+- **`conversationId` 的归属单独校验**（契约 §2）：`ask` 收到非空 `conversationId` 时先查归属，
+  属于别人 → 404/40400，且不检索、不调模型、不写消息；不存在才按新会话处理。
+  端口方法 `owner_of` **故意不带 `student_id` 过滤**——带过滤会把「会话不存在」和
+  「会话属于别人」压成同一个结果，而这正是 A 的消息被写进 B 会话的成因。
+- **删除是硬删**：`DELETE` 直接删消息行，没有软删除与回收站。删完后该 `conversationId`
+  即视为「不存在」，任何学员再用它提问都会被当作新会话并占用这个 ID（契约未禁止，属预期行为）。
+- **集合 load 归 shared，本模块不再自己 load**：`shared.vectorstore.search_similar` 内部
+  `_ensure_loaded` 会在集合存在时先 `load_collection`，并按 `(milvus_uri, collection)` 进程内只 load 一次。
+  本模块曾经在 `infrastructure/retriever.py` 里自己补过一份 workaround，公共层修好后已删除——
+  两处都 load 只会多一次 RPC，还会让「谁负责 load」这件事没有唯一答案。
+  会话表没有独立主键、多轮/阈值这些限制照旧见上。

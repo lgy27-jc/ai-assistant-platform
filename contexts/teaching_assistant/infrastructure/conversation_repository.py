@@ -67,6 +67,12 @@ class SqlConversationRepository:
         if total == 0:
             return ConversationPage(items=[], total=0, page=page, page_size=page_size)
 
+        # 这里手写 offset/limit，而不是用 shared 的 `paginate_query`：
+        # 该函数内部走 `session.scalars(statement)`，只适配 `select(Model)` 单实体；
+        # 这里是 会话 ID + max(createTime) + count() 的多列聚合，用它只会返回第一列，
+        # `last_time` 和 `message_count` 会被静默丢掉。
+        # 这一点已由公共层在 `shared/infrastructure/web/pagination.py` 的文档中确认：
+        # 「聚合/多列分页请在调用方手写 offset/limit，不要依赖本函数」。
         last_time = func.max(ConversationMessage.createTime).label("last_time")
         statement = (
             select(
@@ -162,6 +168,27 @@ class SqlConversationRepository:
         )
         self._session.commit()
         return int(result.rowcount or 0)
+
+    def owner_of(self, conversation_id: str) -> str | None:
+        """按 `conversationId` 查归属学员，**故意不过滤 `userId`**。
+
+        取该会话最早一条消息的 `userId`：同一会话的消息必然属于同一学员
+        （写入前已校验归属），取任意一条都等价，取最早是为了结果稳定。
+        返回 `None` 表示这个会话 ID 从未被写入过。
+        """
+        owner = self._session.scalar(
+            select(ConversationMessage.userId)
+            .where(
+                ConversationMessage.source == SOURCE_TEACHING,
+                ConversationMessage.conversationId == conversation_id,
+            )
+            .order_by(
+                ConversationMessage.createTime.asc(),
+                ConversationMessage.messageId.asc(),
+            )
+            .limit(1)
+        )
+        return owner or None
 
     # ---- 内部 ----
     @staticmethod
