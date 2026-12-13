@@ -72,6 +72,42 @@ export function createChatView(kind, api, userId) {
   let historyError = "";
   let historyRequest = 0;
   let confirming = false;
+  let warmReady = false;
+  let warmSeconds = 0;
+
+  function warmupHint() {
+    if (!teaching || warmReady) return "";
+    return `<p class="notice warmup-notice">课件模型正在加载（已 ${warmSeconds} 秒），加载完成后即可提问。</p>`;
+  }
+
+  async function watchWarmUp() {
+    if (!teaching || warmReady) return;
+    const began = Date.now();
+    while (root?.isConnected && !warmReady) {
+      try {
+        const state = await api.warmup();
+        if (state?.status === "done") {
+          warmReady = true;
+          showConversation();
+          root?.querySelector("textarea")?.focus();
+          return;
+        }
+        if (state?.status === "failed" || Date.now() - began > 600000) {
+          warmReady = true; // 不让加载失败或超时把输入框永久锁死
+          showConversation();
+          return;
+        }
+      } catch {
+        // 状态接口不可用时按可提问处理，交给第一问暴露真实错误。
+        warmReady = true;
+        showConversation();
+        return;
+      }
+      warmSeconds = Math.round((Date.now() - began) / 1000);
+      showConversation();
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
 
   function showConversation(scrollBottom = false) {
     if (!root?.isConnected) return;
@@ -88,11 +124,13 @@ export function createChatView(kind, api, userId) {
         </div>` : ""}
       ${loadingMessages ? notice("正在加载会话…") : ""}
       ${awaitingReply ? notice("正在准备回答…") : ""}
+      ${warmupHint()}
     `;
     root.querySelector(".chat-error").innerHTML = error ? notice(error, "error") : "";
     const form = root.querySelector(".chat-form");
-    form.querySelector("button").disabled = busy;
-    form.querySelector("textarea").readOnly = busy;
+    const warming = teaching && !warmReady;
+    form.querySelector("button").disabled = busy || warming;
+    form.querySelector("textarea").readOnly = busy || warming;
     form.querySelector("textarea").value = draft;
     root.querySelector('[data-action="new"]').disabled = busy;
     if (scrollBottom) log.scrollTop = messages.length ? log.scrollHeight : 0;
@@ -332,6 +370,9 @@ export function createChatView(kind, api, userId) {
     });
 
     showConversation(true);
-    if (teaching) void loadHistory();
+    if (teaching) {
+      void loadHistory();
+      void watchWarmUp();
+    }
   };
 }
