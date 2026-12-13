@@ -31,11 +31,13 @@ jobs:
       - name: Package source
         run: |
           set -euo pipefail
-          tar czf source.tar.gz \
+          # 输出到工作区之外，避免 tar 读目录时输出文件被创建导致 "file changed" 错误。
+          tar czf "$RUNNER_TEMP/source.tar.gz" \
             --exclude=.git --exclude=.github --exclude=.tmpsec \
             --exclude=frontend/node_modules --exclude='*.db' --exclude='__pycache__' \
-            --exclude=source.tar.gz --exclude=wheels/*.whl \
+            --exclude='wheels/*.whl' \
             .
+          mv "$RUNNER_TEMP/source.tar.gz" source.tar.gz
           ls -lh source.tar.gz
 
       - name: Ensure Docker mirror on server
