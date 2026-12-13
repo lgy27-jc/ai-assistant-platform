@@ -241,6 +241,7 @@ class PracticeRepository(PracticeRepositoryPort):
                     maxScore=draft.max_score,
                     feedback=draft.feedback,
                     gradingStatus=draft.grading_status,
+                    rubricResult=draft.rubric_result,
                 )
             )
 

@@ -71,6 +71,7 @@ class AnswerDraft:
     max_score: float
     feedback: str
     grading_status: str
+    rubric_result: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

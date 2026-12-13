@@ -8,6 +8,7 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,6 +66,15 @@ class Settings(BaseSettings):
     weak_point_max: int = 3
     # 并发提交锁 lease：超过该时长可回收 submit_started_at；不自动重试活跃请求
     submit_lock_timeout_seconds: int = 600
+    grading_rubric_pilot: bool = False
+
+    @model_validator(mode="after")
+    def require_isolated_grading_pilot(self) -> "Settings":
+        if self.grading_rubric_pilot and (
+            self.environment != "dev" or self.database_url not in {"sqlite://", "sqlite:///:memory:"}
+        ):
+            raise ValueError("批改试运行只允许使用开发环境的 SQLite 内存库")
+        return self
 
     # ---- 固定 100 分制（组长统一策略，见 shared/common/util/scoring.py）----
     total_score: float = 100.0

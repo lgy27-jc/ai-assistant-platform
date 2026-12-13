@@ -22,6 +22,8 @@ class LLMResult:
     total_tokens: int = 0
     model: str = ""
     raw: Any = field(default=None, repr=False)
+    response_model: str | None = None
+    response_id: str | None = None
 
     @property
     def usage(self) -> dict[str, int]:
