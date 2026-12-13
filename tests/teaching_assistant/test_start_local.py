@@ -363,6 +363,25 @@ def test_free_space_falls_back_to_existing_parent(tmp_path, monkeypatch):
     assert start_local.free_space_mb(start_local.install_root()) == 1024.0
 
 
+def test_launchers_share_the_same_gate():
+    """两个启动器的版本闸门和安装根目录必须一致，否则同一仓库在两套系统上行为不同。"""
+    gate = "(3,10) <= sys.version_info[:2] <= (3,13)"
+    for name in ("start_local.cmd", "start_local.sh"):
+        text = (start_local.HERE / name).read_text(encoding="utf-8")
+        assert gate in text, f"{name} 的版本闸门漂了"
+        assert "AI_ASSISTANT_HOME" in text, f"{name} 没跟 install_root 的规则"
+
+
+def test_gitattributes_pins_launcher_line_endings():
+    """.sh 带 CR 在 Linux 上会报 bad interpreter；.cmd 用 LF 会让 goto 跳错位置。"""
+    lines = {}
+    for line in (start_local.HERE / ".gitattributes").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            lines[line.split()[0]] = line
+    assert "eol=lf" in lines["start_local.sh"]
+    assert "eol=crlf" in lines["start_local.cmd"]
+
+
 def test_docs_fingerprint_ignores_mtime_but_tracks_content(tmp_path, monkeypatch):
     """指纹只看内容：clone 会把 mtime 全改成 checkout 时间，靠时间戳等于每台新机器都误报。"""
     docs = tmp_path / "data" / "docs" / "python"
