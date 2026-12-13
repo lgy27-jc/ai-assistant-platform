@@ -43,7 +43,12 @@ _ANSWER_TEMPLATE = """{history}课程资料（按相关度排序）：
 4. 判定标准看「资料里有没有问题问的对象」，不看能不能给出结论：
    - 资料里出现了问题提到的对象（如问列表和元组，资料就讲了它们）→ **必须正常作答**，
      即使资料不足以得出结论，也要说明「资料没有 X，只说明了 Y」；
-   - 资料里根本没出现该对象（如问微积分，资料全是 Python）→ 第一行只输出 NO_CONTENT。
+   - 资料里根本没出现该对象（如问微积分，资料全是 Python）→ 第一行只输出 NO_CONTENT；
+5. 仅在「第 4 条判定为必须作答」的前提下才用本条：资料里的代码、示例输出、
+   「模拟 / 演示 / 测试」性质的固定文本是在举例，**不是事实** —— 可以引用来解释知识点，
+   但不能当成真实信息回答，尤其是日期、分数、姓名、数量这类取值。此时直接说明
+   「资料里只有示例数据，不是真实答案」，再说资料能证明什么，**不许把示例值当成结论开头**。
+   本条不放宽第 4 条：资料里根本没有问题问的对象时，仍然只输出 NO_CONTENT。
 """
 
 _HISTORY_TEMPLATE = """对话上文（只用来判断「它 / 这个 / 前者」指的是什么，**不能当作知识依据**）：
@@ -258,16 +263,34 @@ class TeachingQaService:
             question=question,
         )
         try:
-            # 温度 0：答疑要的是同一问题同一答案，0.2 会让「能不能答」的判定在两次调用间摇摆
-            result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
-        except Exception as exc:  # noqa: BLE001 - 上游实现各异，统一转 503
-            logger.exception("teaching llm call failed", extra={"question": question[:50]})
-            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from exc
+            return self._chat_once(prompt)
+        except Exception as first:  # noqa: BLE001 - 上游实现各异，重试后统一转 503
+            logger.warning(
+                "teaching llm call failed, retrying once",
+                extra={"error": type(first).__name__, "question": question[:50]},
+            )
+        try:
+            return self._chat_once(prompt)
+        except Exception as second:  # noqa: BLE001
+            logger.exception(
+                "teaching llm retry failed", extra={"question": question[:50]}
+            )
+            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from second
 
+    def _chat_once(self, prompt: str) -> str:
+        """单次调用并取非空正文；空回复也算失败，让外层重试。
+
+        需求 §11.1 要求「尝试备用方案（重试一次）」。**只重试、不做降级**：
+        契约没有定义助教模型失败时的响应文案，自己编一句降级话术，会让
+        「服务暂时不可用」和「课件里没写」在用户眼里变成同一件事。
+        """
+        # 温度 0：答疑要的是同一问题同一答案，0.2 会让「能不能答」的判定在两次调用间摇摆
+        result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
         answer = (result.content or "").strip()
         if not answer:
-            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工")
+            raise ValueError("empty completion")
         return answer
+
 
     def _save(
         self,

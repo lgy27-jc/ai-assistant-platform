@@ -441,7 +441,8 @@ def _as_points(value: Any) -> list[str]:
     if isinstance(value, str):
         text = value.strip()
         return [text] if text else []
-    if isinstance(value, (list, tuple)):
-        points = [str(item).strip() for item in value]
-        return [point for point in points if point]
+    if isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value):
+        points = [item.strip() for item in value]
+        if len({" ".join(point.split()).casefold() for point in points}) == len(points):
+            return points
     return []

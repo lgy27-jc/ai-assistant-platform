@@ -123,6 +123,7 @@ class PracticeAnswer(Base):
     score: Mapped[float | None] = mapped_column(Numeric(6, 2, asdecimal=False))
     maxScore: Mapped[float | None] = mapped_column("max_score", Numeric(6, 2, asdecimal=False))
     feedback: Mapped[str | None] = mapped_column(LongText)
+    rubricResult: Mapped[dict[str, Any] | None] = mapped_column("rubric_result", JSON(none_as_null=True))
     gradingStatus: Mapped[str] = mapped_column(
         "grading_status", String(16), default="auto", index=True
     )

@@ -34,6 +34,12 @@ def isolated_runtime(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_PROVIDER", "fake")
     monkeypatch.setenv("EMBEDDING_PROVIDER", "fake")
     monkeypatch.setenv("MILVUS_URI", str(tmp_path / "milvus.db"))
+    # 组长注入的课程目录会触网；所有测试统一关闭，需要时用 MockTransport 显式测。
+    monkeypatch.setenv("MBZ_PUBLIC_CATALOG_ENABLED", "false")
+    # .env 里有真实 MBZ 凭据；必须清空，否则组员 get_course_client 会走真实网络。
+    monkeypatch.setenv("MBZ_TOKEN", "")
+    monkeypatch.setenv("MBZ_MEMBER_MOBILE", "")
+    monkeypatch.setenv("MBZ_MEMBER_PASSWORD", "")
     monkeypatch.setenv("DEBUG", "false")
     reset_all()
     yield
@@ -71,6 +77,10 @@ def app(db_engine: Engine, fake_llm: FakeLLMAdapter):
     application.dependency_overrides[db_dep] = _db_override
     application.dependency_overrides[llm_dep] = lambda: fake_llm
     application.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: fake_llm)
+    # 默认禁止任何课程目录触网；需要真实数据的测试自行覆盖此依赖。
+    from contexts.self_practice.interface.dependencies import get_course_client
+
+    application.dependency_overrides[get_course_client] = lambda: None
     yield application
     application.dependency_overrides.clear()
 

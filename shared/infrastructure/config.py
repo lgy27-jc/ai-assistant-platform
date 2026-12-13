@@ -8,6 +8,7 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,6 +66,15 @@ class Settings(BaseSettings):
     weak_point_max: int = 3
     # 并发提交锁 lease：超过该时长可回收 submit_started_at；不自动重试活跃请求
     submit_lock_timeout_seconds: int = 600
+    grading_rubric_pilot: bool = False
+
+    @model_validator(mode="after")
+    def require_isolated_grading_pilot(self) -> "Settings":
+        if self.grading_rubric_pilot and (
+            self.environment != "dev" or self.database_url not in {"sqlite://", "sqlite:///:memory:"}
+        ):
+            raise ValueError("批改试运行只允许使用开发环境的 SQLite 内存库")
+        return self
 
     # ---- 固定 100 分制（组长统一策略，见 shared/common/util/scoring.py）----
     total_score: float = 100.0
@@ -80,9 +90,21 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
 
     # ---- 外部系统 ----
+    # 既有课程系统地址：留空时公共目录适配器回落到 https://www.mbz-edu.cn
     course_api_base_url: str = ""
     course_api_timeout: float = 10.0
     course_api_retries: int = 1
+    # 未配置 MBZ 凭据时是否注入免登录公共目录（已购语义仍走组员客户端）
+    mbz_public_catalog_enabled: bool = True
+    mbz_public_catalog_cache_minutes: int = 30
+    # 已购课程登录凭据（只在服务端 env/.env 使用，禁止下发到前端）
+    mbz_base_url: str = "https://www.mbz-edu.cn"
+    mbz_member_mobile: str = ""
+    mbz_member_password: str = ""
+    mbz_token: str = ""
+    mbz_token_header: str = "token"
+    mbz_page_size: int = 8
+    mbz_token_ttl_minutes: int = 30
     vip_report_url: str = ""
 
     # ---- Web ----

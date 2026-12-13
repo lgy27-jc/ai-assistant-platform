@@ -42,7 +42,7 @@ def build_essay_prompt(content: str, count: int) -> str:
     return f"""请基于下面的课程内容，生成 {count} 道论述题（简答题）。
 要求：
 {_QUALITY_RULES}5. 考察概念理解与原理说明，不要出成填空题。
-6. 每题参考答案拆成 3–5 条可判断的要点。
+6. 每题参考答案拆成 3–5 条可独立判分且不重复的文本要点。若顺序或条件关系本身是考点，完整保留该关系。
 7. 每题给出简短解析。
 输出 JSON（不要 Markdown 代码块）：
 {{"questions":[{{"stem":"题干","referenceAnswer":["要点1","要点2","要点3"],"explanation":"解析"}}]}}
@@ -57,7 +57,8 @@ def build_scenario_prompt(content: str, count: int = 1) -> str:
     return f"""请基于下面的课程内容，生成 {count} 道场景分析题。
 要求：
 {_QUALITY_RULES}5. 场景必须包含明确角色、目标与约束，贴近真实开发情境。
-6. 参考答案拆成若干条可判断的条件，允许满足同一组条件的不同解法。
+6. 参考答案拆成可独立判分且不重复的文本条件，接受满足同一组条件的不同解法。
+   若先后顺序本身是考点，完整写出顺序要求。不同操作的属性分别写明。
 7. 每题给出简短解析。
 输出 JSON（不要 Markdown 代码块）：
 {{"questions":[{{"scenario":"场景描述（角色/目标/约束）","stem":"请分析并给出方案","referenceAnswer":["条件1","条件2"],"explanation":"解析"}}]}}

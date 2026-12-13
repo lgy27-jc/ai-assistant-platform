@@ -14,10 +14,11 @@ from contexts.exam_grading.domain.scoring import (
     subjective_reference_text,
     validate_points,
 )
+from contexts.exam_grading.infrastructure.rubric_grading import grade_with_rubric
 from contracts.practice import GradeResult, Question, QuestionType
 from shared.common.exception import BadRequestError, InternalError
 from shared.infrastructure.config import Settings
-from shared.infrastructure.llm.json_chat import chat_json
+from shared.infrastructure.llm.json_chat import chat_json_meta
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.observability import get_logger
 
@@ -88,6 +89,12 @@ class GradingAdapter:
         if not isinstance(answer, str):
             raise InvalidAnswerError("主观题作答应为文本")
 
+        if question.gradingRubric is not None:
+            return grade_with_rubric(
+                question, answer, reference, question.gradingRubric,
+                llm=self._llm, timeout=self._settings.llm_timeout,
+            )
+
         evidence = json.dumps(
             {
                 "题干": question.stem,
@@ -97,8 +104,9 @@ class GradingAdapter:
             },
             ensure_ascii=False,
         )
+        attempts: list[dict[str, Any]] = []
         try:
-            grade = chat_json(
+            grade, _ = chat_json_meta(
                 self._llm,
                 evidence,
                 system=(
@@ -110,6 +118,7 @@ class GradingAdapter:
                 schema=SubjectiveGrade,
                 temperature=0.0,
                 timeout=self._settings.llm_timeout,
+                on_attempt=attempts.append,
             )
         except (BadRequestError, InternalError):
             # 业务错误必须交给提交方回滚，不能把整卷异常当作单题待复核。
@@ -128,8 +137,9 @@ class GradingAdapter:
                 question,
                 correct=False,
                 score=None,
-                feedback="本题暂未完成批改，待复核",
+                feedback="本题自动批改未完成",
                 reference=reference,
+                rubric_result={"source": "legacy", "outcome": "incomplete", "attempts": attempts},
             )
 
         score = scale_score(question.points, grade.score, 100)
@@ -139,6 +149,7 @@ class GradingAdapter:
             score=score,
             feedback=grade.feedback,
             reference=reference,
+            rubric_result={"source": "legacy", "outcome": "scored", "attempts": attempts},
         )
 
 
@@ -149,6 +160,7 @@ def _result(
     score: float | None,
     feedback: str,
     reference: str,
+    rubric_result: dict[str, Any] | None = None,
 ) -> GradeResult:
     return GradeResult(
         questionId=question.id,
@@ -158,4 +170,5 @@ def _result(
         feedback=feedback,
         needsManualReview=score is None,
         reference=reference,
+        rubricResult=rubric_result,
     )
