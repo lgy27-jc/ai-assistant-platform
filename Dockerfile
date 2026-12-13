@@ -9,7 +9,10 @@ WORKDIR /app
 
 COPY requirements.txt ./
 # 2 核 2G 部署：先装 CPU 版 torch，避免 sentence-transformers 拉入约 3GB 的 CUDA 依赖。
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+# PyTorch 作主索引取 +cpu wheel，PyPI 作额外索引提供通用构建依赖（如 flit_core）。
+RUN pip install --no-cache-dir "torch==2.14.1+cpu" \
+      --index-url https://download.pytorch.org/whl/cpu \
+      --extra-index-url https://pypi.org/simple \
     && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
