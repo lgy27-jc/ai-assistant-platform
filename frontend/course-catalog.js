@@ -1,3 +1,28 @@
+import { salesCourses } from "./sales-courses.js";
+
+// The public MBZ catalog and the local practice fixtures use different course IDs.
+// Artwork is keyed by direction so real courses still get the right illustration.
+export const directionThemes = new Map([
+  ["人工智能", { id: "c_python", english: "Artificial Intelligence" }],
+  ["前端开发", { id: "c_frontend", english: "Frontend Development" }],
+  ["后端开发", { id: "c_java", english: "Backend Development" }],
+  ["数据库开发", { id: "c_db", english: "Database Development" }],
+]);
+
+export function showcaseArtwork(direction) {
+  const theme = directionThemes.get(direction);
+  const art = courseCatalog.find(({ id }) => id === theme?.id);
+  return art ? { ...theme, image: art.image } : { id: "general", image: "learning-hero.webp" };
+}
+
+export function catalogArtwork(courseId) {
+  const direct = courseCatalog.find(({ id }) => id === courseId);
+  if (direct) return direct;
+  const direction = salesCourses.find(({ id }) => id === courseId)?.direction;
+  const theme = directionThemes.get(direction);
+  return theme ? courseCatalog.find(({ id }) => id === theme.id) : undefined;
+}
+
 export const courseCatalog = [
   {
     id: "c_python",

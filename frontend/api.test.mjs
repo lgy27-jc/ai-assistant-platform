@@ -113,3 +113,11 @@ test("咨询传递消息编号和选项快照，访客与学员身份分开", as
   await api.analytics();
   assert.equal(requests.at(-1).url.pathname, "/api/v1/analytics/student/" + encodeURIComponent(studentId));
 });
+
+test("公开课程快照使用码帮主真实分类，不保留演示岗位名", () => {
+  const fakeJobs = ["算法工程师", "Web 前端工程师", "Java 开发工程师", "数据库工程师", "Python 后端工程师"];
+  const classified = salesCourses.filter(course => course.direction && course.job);
+  assert.ok(classified.length > 0);
+  assert.ok(classified.every(course => !fakeJobs.includes(course.job)));
+  assert.ok(classified.every(course => /^\d+$/.test(course.id)));
+});

@@ -1,4 +1,4 @@
-import { courseCatalog } from "./course-catalog.js";
+import { catalogArtwork } from "./course-catalog.js";
 import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
@@ -146,7 +146,7 @@ export function createPracticeView(api, sessionType) {
   }
 
   function courseField() {
-    const portrait = courseCatalog.find(({ id }) => courseId === id)?.portrait;
+    const portrait = catalogArtwork(courseId)?.portrait;
     const options = courseList.map(({ courseId: id, title }) =>
       `<option value="${escape(id)}" ${courseId === id ? "selected" : ""}>${escape(title)}</option>`);
     return picker("学习课程", "courseId", options, portrait

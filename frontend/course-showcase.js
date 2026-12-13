@@ -1,6 +1,6 @@
 import { salesCourses } from "./sales-courses.js";
 import { courses } from "./config.js";
-import { courseCatalog } from "./course-catalog.js";
+import { courseCatalog, directionThemes, showcaseArtwork } from "./course-catalog.js";
 import { escape, icon } from "./ui.js";
 
 export function enableParallax(region) {
@@ -28,16 +28,8 @@ export function enableParallax(region) {
   region.addEventListener("pointercancel", reset);
 }
 
-// The public catalog and the student practice fixtures have different course IDs.
-const artwork = new Map([
-  ["人工智能", { id: "c_python", english: "Artificial Intelligence" }],
-  ["前端开发", { id: "c_frontend", english: "Frontend Development" }],
-  ["后端开发", { id: "c_java", english: "Backend Development" }],
-  ["数据库开发", { id: "c_db", english: "Database Development" }],
-]);
-
 function buildDirections() {
-  const grouped = new Map([...artwork.keys()].map(name => [name, []]));
+  const grouped = new Map([...directionThemes.keys()].map(name => [name, []]));
   for (const course of salesCourses) {
     if (!course.direction) continue;
     if (!grouped.has(course.direction)) grouped.set(course.direction, []);
@@ -46,12 +38,7 @@ function buildDirections() {
   const directions = [];
   for (const [name, items] of grouped) {
     if (!items.length) continue;
-    const theme = artwork.get(name);
-    const art = courseCatalog.find(({ id }) => id === theme?.id);
-    directions.push({
-      name, items, selectedIndex: 0,
-      art: art ? { ...theme, image: art.image } : { id: "general", image: "learning-hero.webp" },
-    });
+    directions.push({ name, items, selectedIndex: 0, art: showcaseArtwork(name) });
   }
   return directions;
 }

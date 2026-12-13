@@ -13,7 +13,7 @@ const chatContent = {
     title: "小聪助手",
     label: "你的学习目标",
     placeholder: "例如，我想从零开始做一个网站。",
-    prompts: ["零基础应该学什么？", "我想学 Web 前端", "有哪些 Java 后端课程？"],
+    prompts: ["零基础应该学什么？", "我想学前端开发", "有哪些 Java基础 课程？"],
   },
 };
 
