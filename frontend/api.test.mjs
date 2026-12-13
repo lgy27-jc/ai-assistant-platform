@@ -87,6 +87,12 @@ test("章节练习只提交本章摘要，批改和回顾使用同一学员", as
   assert.equal(requests[3].url.searchParams.get("studentId"), studentId);
 });
 
+test("未选择记录类型时不传 sessionType", async (t) => {
+  const requests = capture(t);
+  await api.history();
+  assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), { studentId });
+});
+
 test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
   const requests = capture(t);
   const turn = { message: "前端开发", clientMessageId: "msg", selection: { tableId: "table", itemId: "frontend" } };
