@@ -19,7 +19,7 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 - 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端需要配置 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD`。课程归属由后端的课程系统账号决定，切换学员 ID 不会切换该账号。凭据仅放在后端。未配置时显示服务端错误和请求编号，可在配置后重试。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
-- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理。使用 Node.js 22.13 或更新版本，无需启动后端。
+- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理；再运行 `node frontend/result-summary.test.mjs` 检查结果概览的「待评 / 已判 / 零分」口径。使用 Node.js 22.13 或更新版本，无需启动后端。
 
 ## 首页与课程展示
 

@@ -1,4 +1,5 @@
 import { catalogArtwork } from "./course-catalog.js";
+import { isPending, summarizeResult } from "./result-summary.js";
 import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
@@ -51,7 +52,7 @@ function questionNav(items, active, answers) {
       ${items.map((item, index) => {
         const state = answers
           ? answered(answers.get(item.id)) ? "已答" : "未答"
-          : item.needsManualReview || item.gradingStatus === "manual" ? "待批改"
+          : isPending(item) ? "待批改"
             : item.isCorrect === true ? "正确" : item.isCorrect === false ? "错误" : "已批改";
         return `<button type="button" data-action="jump" data-index="${index}" data-state="${state}"
           aria-label="第 ${index + 1} 题，${state}" ${index === active ? 'aria-current="step"' : ""}>${index + 1}</button>`;
@@ -65,12 +66,12 @@ function resultMarkup(result, questions, active) {
   const items = result.items ?? (result.results ?? []).map((item) => ({
     ...questions.find(({ id }) => id === item.questionId), ...item,
   }));
-  const needsReview = items.some(({ needsManualReview, gradingStatus }) => needsManualReview || gradingStatus === "manual");
+  const summary = summarizeResult({ ...result, items });
   return `<section class="panel result-summary" aria-label="得分概览">
-    <div><span class="subtle">得分</span><p class="score">${formatScore(result.totalScore)} <small>/ ${formatScore(result.fullScore)}</small></p></div>
-    <div><span class="subtle">答对题数</span><p class="score">${escape(result.correctCount ?? 0)} <small>/ ${escape(result.questionCount ?? items.length)}</small></p></div>
+    <div><span class="subtle">得分</span><p class="score">${escape(summary.scoreText)}</p></div>
+    <div><span class="subtle">答对题数</span><p class="score">${escape(summary.correctText)}</p></div>
   </section>
-  ${needsReview ? notice("部分题目未完成自动批改，请查看逐题结果。") : ""}
+  ${summary.pendingText ? notice(summary.pendingText) : ""}
   <div class="question-deck">
     ${questionNav(items, active)}
     <div class="review-questions">

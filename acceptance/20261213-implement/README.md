@@ -6,14 +6,15 @@
 > **工作区说明**：`tests/acceptance/` 与 `acceptance/20261213-implement/` 是本轮新增、**尚未提交**的文件。
 > 本机 `.git` 对当前用户不可写（`git add` 报 `index.lock: Permission denied`），提交需由有权限的会话执行：
 > `git add tests/acceptance acceptance/20261213-implement && git commit`。
-> 因此下文 SHA 指**被测代码**，不含本目录用例；门禁计数 451 = 原 438 + 新增 13。
+> 因此下文 SHA 指**被测代码**，不含本目录用例；验收轮门禁计数 451（原 438 + 新增 13），
+> 后续修复批次又新增 13 条用例，当前门禁为 464。
 
 ## 一、决策落地
 
 | 决策 | 落地方式 | 证据 |
 | --- | --- | --- |
 | Q1 读侧鉴权只记录缺口 | 新增断言用例，固定「历史/学情按 studentId 直读返回 200」的现状，不改产品代码 | [known-gaps.json](./evidence/known-gaps.json) · `test_read_side_has_no_ownership_check` |
-| Q2 只修一个 P0 | **未动用修复额度**：产品代码 0 处改动（`git status` 显示仅新增目录） | `git status --short` |
+| Q2 只修一个 P0 | 验收轮**未动用修复额度**（产品代码 0 处改动）；后续修复批次按决策改了 4 个产品文件，见第七节 | `git status --short` |
 | Q3 可控模型 | 学情 50% 断言全部由脚本模型产出（100 / 0 / 抛错待评），未调用真实 DeepSeek | [p0-cases.json](./evidence/p0-cases.json) |
 | Q4 隔离副本补演练 | 独立 MySQL 8.0.27（datadir `_mysql_drill`，端口 3307）完成新装、旧库升级、降级、再升级 | [mysql-drill.json](./evidence/mysql-drill.json) |
 | Q5 分线签收 | 三条线分别给结论，见第二节；不合并成一句「集成通过」 | 本文 |
@@ -98,3 +99,43 @@ python -m alembic upgrade 0002   # → head → downgrade 0002 → head
 - [mysql-drill.json](./evidence/mysql-drill.json)：迁移与回滚四步
 - [spa-smoke.json](./evidence/spa-smoke.json)：静态资源、路由、文件哈希、前端单测
 - [known-gaps.json](./evidence/known-gaps.json)：读侧鉴权缺口、待评卷显示 0 分、浏览器未覆盖
+
+## 七、修复批次（2026-12-13 决策落地）
+
+### A · 逐项语义对照（P1）— **未达标，按 Q2 止损延期**
+
+- [expected-sets.json](./expected-sets.json)：14 条样本的预期命中集合，逐条核对作答文本后冻结；
+  两条全错样本显式记为空集合。
+- [rubric-items-report.json](./evidence/rubric-items-report.json)：最新一次真实实跑（14:44）的逐项对照。
+- 结果：**总分 12/14，逐项裁决 138/140**。两处失败都是「多判一项」：
+  `scenario-90` 多判 `p8`（金额整数分），`scenario-80` 多判 `p9`（按门店与日期聚合）。
+- 结论：不调提示词、不改评分表；因止损未重跑真实模型，直接采用 14:44 那次实跑结果做逐项对照。
+  14/14 门槛保持未达成，逐项评分开关继续关闭。后续修复方向由 40 条独立评审集裁决。
+- **限制**：预期集合由自动化代理按作答文本推导（非独立教研签字），只证明「模型裁决与作答事实不一致」，
+  不能替代教研对参考答案正确性的判断。
+
+### B · 待评展示（P3）— 完成
+
+- 新增 `frontend/result-summary.js` 纯函数：全卷待评显示「待评」，部分待评显示「已判 x/y 分（整卷 100）」，
+  无待评保持原口径；结果页与回顾页共用，并显示「本卷 N 题待评」。
+- 5 条 node 用例，见 [p3-p5-display.json](./evidence/p3-p5-display.json)。
+
+### C · 补评命令（P4，单独交付）— 完成
+
+- `practice_review` 表 + 迁移 `0004_practice_review`；`scripts/regrade.py` 受控 CLI。
+- 补评、会话汇总、审计同事务；`operation_id` 幂等（复用到其他题目会被拒绝）；10 条用例；
+  SQLite 上完成 `upgrade → downgrade → upgrade` 演练，见 [p4-regrade.json](./evidence/p4-regrade.json)。
+
+### D · 学情口径文案（P5）— 完成
+
+- 学情页固定说明「待评题目暂不计入学情统计」，只改文案，未新增接口字段。
+
+### E · 身份与授权 ADR（P2）— 草案待评审
+
+- [identity-authorization-adr.md](../../docs/identity-authorization-adr.md)：定义签发方、凭据形态、
+  401/403 语义、越权测试清单与迁移顺序；一期明确不引入「自己发给自己」的 token。
+
+### 本轮修复后的门禁
+
+pytest 468（467 通过 / 0 失败 / 1 跳过）、前端 16（api 9 + result-summary 7）、Ruff 通过、架构约束退出码 0。
+注意：468 是「e93fa1e 已提交部分 + 未提交修复批次」的结果，提交后需在新的 SHA 上重跑。

@@ -1,0 +1,40 @@
+{
+  "run": "20261213-implement",
+  "kind": "p3-p5-display",
+  "changes": [
+    {
+      "id": "P3",
+      "files": ["frontend/result-summary.js", "frontend/practice.js", "frontend/result-summary.test.mjs"],
+      "behaviour": {
+        "allPending": "得分显示「待评」，答对题数显示「待评 N」",
+        "partialPending": "得分显示「已判 x/y 分（整卷 100）」，答对题数显示「已判答对 x/y」",
+        "noPending": "保持原「总分 / 满分」与「答对 / 总题」"
+      },
+      "pendingNotice": "结果页与回顾页复用同一摘要，提示「本卷 N 题待评」"
+    },
+    {
+      "id": "P5",
+      "files": ["frontend/analytics.js"],
+      "behaviour": "学情页在指标下方固定显示「待评题目暂不计入学情统计；正确率与主观题得分率只按已判作答计算。」"
+    }
+  ],
+  "tests": {
+    "command": "node frontend/result-summary.test.mjs",
+    "count": 7,
+    "passed": 7,
+    "cases": [
+      "全卷待评不显示 0 分",
+      "部分待评只统计已判部分并标注整卷满分",
+      "无待评保持原口径",
+      "真实零分不被当成待评",
+      "小数分保留两位",
+      "总分缺失时不冒充 0 分",
+      "manual 但已有分数仍算待评"
+    ]
+  },
+  "notDone": [
+    "浏览器渲染未验证（无 Playwright），只验证纯函数与模板字符串",
+    "未新增公开字段；全局「已排除 N 题」等 L04 字段批准后再做",
+    "历史列表（frontend/practice.js）仍显示 0 分：历史接口没有待评题数，见 known-gaps.json GAP-04"
+  ]
+}

@@ -2,22 +2,24 @@
   "run": "20261213-implement",
   "candidateSha": "e93fa1ead9caf1dba0498d15d189fdc4d9d16eb4",
   "branch": "codex/20261213-acceptance",
-  "workspaceNote": "被测代码为 e93fa1e 的工作树；tests/acceptance 与 acceptance/20261213-implement 为本轮新增、尚未提交（.git 不可写，提交被 ACL 阻断）。因此 SHA 指被测代码，不包含本目录用例。",
+  "workspaceState": "e93fa1e（已提交的验收轮）+ 未提交的修复批次：frontend/practice.js、frontend/analytics.js、shared/infrastructure/db/models/{__init__,practice_review}.py、scripts/regrade.py、alembic 0004。464 项门禁包含这些未提交改动；`.git` 对当前用户不可写，无法提交。",
+  "workspaceNote": "tests/acceptance 与 acceptance/20261213-implement 为本轮新增、尚未提交（.git 不可写，提交被 ACL 阻断）。因此 SHA 指被测代码基线，不包含本目录与修复批次改动。",
   "gates": [
     {
       "name": "pytest（tests + 售前测试）",
       "command": "python -m pytest tests contexts/sales_assistant/tests -q",
       "result": "pass",
-      "counts": {"tests": 451, "passed": 450, "failures": 0, "errors": 0, "skipped": 1},
-      "durationSeconds": 34.6,
+      "counts": {"tests": 468, "passed": 467, "failures": 0, "errors": 0, "skipped": 1},
+      "durationSeconds": 32.1,
       "skip": "需要显式启用的真实 MBZ 冒烟测试",
-      "note": "新增 13 条 tests/acceptance 用例后总数由 438 变为 451"
+      "note": "新增 13 条 P0、7 条逐项对照、10 条补评用例后，总数由 438 变为 468"
     },
     {
       "name": "前端单元测试",
-      "command": "node frontend/api.test.mjs",
+      "command": "node frontend/api.test.mjs && node frontend/result-summary.test.mjs",
       "result": "pass",
-      "counts": {"tests": 9, "pass": 9, "fail": 0}
+      "counts": {"files": 2, "tests": 16, "pass": 16, "fail": 0},
+      "note": "api 9 条 + result-summary 7 条；node --test 在本机沙箱会因 spawn EPERM 失败，直接执行文件"
     },
     {
       "name": "Ruff",

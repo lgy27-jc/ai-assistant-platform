@@ -15,7 +15,8 @@ function overview(profile) {
       <dt>${icon(symbol)}${label}</dt>
       <dd>${escape(value)}${Number.isFinite(total) ? ` <small>/ ${total}</small>` : ""}</dd>
     </div>`).join("")}
-  </dl>`;
+  </dl>
+  <p class="subtle analytics-rule">待评题目暂不计入学情统计；正确率与主观题得分率只按已判作答计算。</p>`;
 }
 
 function trendMarkup(trend, courseNames) {

@@ -44,6 +44,14 @@
       "current": "无浏览器自动化环境，P0-05 的交互、窄屏与视觉断言未执行",
       "decision": "按方案口径记「本地学生端未验完」，不以接口断言替代",
       "blocking": "学生端签收"
+    },
+    {
+      "id": "GAP-04",
+      "title": "历史列表对全待评卷仍显示 0 分",
+      "evidence": "frontend/practice.js 历史列表（本轮未改）",
+      "current": "历史接口只返回 totalScore/correctCount，没有待评题数，前端无法区分「0 分」与「全卷待评」",
+      "decision": "本轮 P3 只改结果页与回顾页；历史列表要么等 L04 字段（pendingReviewCount），要么由后端补一个只读计数",
+      "blocking": "无（展示一致性待补）"
     }
   ]
 }
