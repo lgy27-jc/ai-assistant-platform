@@ -28,10 +28,9 @@
       <div class="setup-body">
         <div id="setup-error" class="inline-alert" hidden></div>
         <div id="chapter-course-row" class="chapter-course-row" hidden>
-          <label for="chapter-course">课程 ID</label>
-          <input id="chapter-course" value="" placeholder="码帮主学院课程 ID">
-          <button type="button" class="button button-light" id="load-chapter-videos">加载该课程视频</button>
-          <span>从码帮主学院课程页复制课程 ID；未登录时无法读取已购视频。</span>
+          <label for="chapter-course">课程</label>
+          <select id="chapter-course"></select>
+          <span id="chapter-course-hint">已自动加载你在码帮主学院的已购课程，切换课程会重新加载视频。</span>
         </div>
         <div class="video-picker" id="video-picker"><p class="muted">正在加载可练习视频…</p></div>
         <div class="setup-actions"><span id="selection-count" class="muted">未选择视频</span><button type="button" class="button button-gold" id="generate-button" disabled>生成题目</button></div>

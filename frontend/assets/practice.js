@@ -32,7 +32,6 @@
       $('page-title').textContent = '章节考试';
       $('page-subtitle').textContent = '选择同一章节的视频摘要，生成固定题量考试。';
       $('picker-title').textContent = '选择章节视频';
-      $('chapter-course-row').hidden = false;
       $('generate-button').textContent = '生成章节考试';
     }
   }
@@ -70,26 +69,52 @@
     });
   }
 
+  async function loadChapterCourses() {
+    $('video-picker').innerHTML = '<p class="muted">正在加载已购课程…</p>';
+    try {
+      const data = await API.get('/practice/courses', { query: { studentId: API.studentId } });
+      const courses = (data && Array.isArray(data.courses)) ? data.courses : [];
+      if (!courses.length) {
+        $('video-picker').innerHTML = '<p class="muted">没有找到已购课程。</p>';
+        return;
+      }
+      const select = $('chapter-course');
+      select.innerHTML = courses.map((course) => (
+        '<option value="' + escapeHtml(course.courseId || '') + '">' +
+        escapeHtml(course.title || course.courseId || '未命名课程') + '</option>'
+      )).join('');
+      $('chapter-course-row').hidden = false;
+      await loadVideos();
+    } catch (error) {
+      $('video-picker').innerHTML = '<p class="muted">课程列表加载失败。</p>';
+      showError(API.describeError(error));
+    }
+  }
+
   async function loadVideos() {
     clearError();
     $('video-picker').innerHTML = '<p class="muted">正在加载可练习视频…</p>';
     $('generate-button').disabled = true;
     state.selected.clear();
     $('selection-count').textContent = '未选择视频';
-    let path = '/practice/available-videos?studentId=' + encodeURIComponent(API.studentId);
+    const query = { studentId: API.studentId };
     if (mode === 'chapter') {
       const courseId = ($('chapter-course').value || '').trim();
-      if (!courseId) { showError('章节考试需要先填写课程 ID。'); return; }
-      path += '&courseId=' + encodeURIComponent(courseId) + '&scope=course';
+      if (!courseId) {
+        $('video-picker').innerHTML = '<p class="muted">没有可用的已购课程。</p>';
+        return;
+      }
+      query.courseId = courseId;
+      query.scope = 'course';
     }
     try {
-      const data = await API.get(path);
+      const data = await API.get('/practice/available-videos', { query });
       state.videos = Array.isArray(data && data.videos) ? data.videos : [];
       renderVideos();
     } catch (error) {
       state.videos = [];
       $('video-picker').innerHTML = '<p class="muted">视频加载失败。</p>';
-      showError(error.message);
+      showError(API.describeError(error));
     }
   }
 
@@ -120,12 +145,16 @@
         const chapters = new Set(videos.map((video) => video.chapterId || ''));
         if (chapters.size !== 1 || ![...chapters][0]) { showError('章节考试只能选择同一章节的视频。'); return; }
         const chapterId = [...chapters][0];
-        const courseId = ($('chapter-course').value || '').trim();
+        const select = $('chapter-course');
+        const courseId = (select.value || '').trim();
+        if (!courseId) { showError('没有可用的已购课程。'); return; }
+        const option = select.selectedOptions[0];
+        const courseTitle = option ? option.textContent.trim() : courseId;
         data = await API.post('/practice/chapter-exam', {
           studentId: API.studentId,
           chapterId,
           courseId,
-          courseTitle: courseId,
+          courseTitle,
           videos: videos.map((video) => ({
             videoId: video.videoId,
             title: video.title || video.videoId,
@@ -146,7 +175,7 @@
       $('practice-panel').hidden = false;
       $('practice-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) {
-      showError(error.message);
+      showError(API.describeError(error));
     } finally {
       $('generate-button').disabled = false;
       $('generate-button').textContent = mode === 'chapter' ? '生成章节考试' : '生成题目';
@@ -216,7 +245,7 @@
       renderResults(data);
       succeeded = true;
     } catch (error) {
-      showError(error.message);
+      showError(API.describeError(error));
     } finally {
       $('submit-button').disabled = succeeded;
       $('submit-button').textContent = succeeded ? '已提交' : '重新提交';
@@ -247,9 +276,10 @@
   document.addEventListener('DOMContentLoaded', () => {
     if (!API.studentId) { window.location.replace('login.html'); return; }
     setModeUi();
-    $('load-chapter-videos').addEventListener('click', loadVideos);
+    $('chapter-course').addEventListener('change', () => { if (mode === 'chapter') loadVideos(); });
     $('generate-button').addEventListener('click', generate);
     $('question-form').addEventListener('submit', submit);
-    loadVideos();
+    if (mode === 'chapter') loadChapterCourses();
+    else loadVideos();
   });
 })();

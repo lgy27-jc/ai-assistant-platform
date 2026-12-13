@@ -9,7 +9,7 @@
 .setup-body { padding: 20px 24px 22px; }
 .chapter-course-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 17px; padding: 12px; color: #68767a; background: #f4f8f4; border: 1px solid #dfe9df; border-radius: 7px; font-size: 13px; }
 .chapter-course-row label { color: var(--navy); font-weight: 700; }
-.chapter-course-row input { min-height: 38px; width: 150px; padding: 6px 9px; border: 1px solid #cbd8d1; border-radius: 5px; background: #fff; }
+.chapter-course-row select { min-height: 38px; min-width: 220px; max-width: 100%; padding: 6px 9px; border: 1px solid #cbd8d1; border-radius: 5px; background: #fff; font: inherit; }
 .video-picker { display: grid; gap: 8px; max-height: 360px; overflow: auto; }
 .video-group { border: 1px solid #e4eae4; border-radius: 7px; overflow: hidden; }
 .video-group summary { cursor: pointer; padding: 10px 13px; color: var(--navy); background: #f8faf7; font-size: 14px; font-weight: 600; }

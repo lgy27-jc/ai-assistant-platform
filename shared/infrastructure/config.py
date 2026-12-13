@@ -87,6 +87,14 @@ class Settings(BaseSettings):
     # 未配置 MBZ 凭据时是否注入免登录公共目录（已购语义仍走组员客户端）
     mbz_public_catalog_enabled: bool = True
     mbz_public_catalog_cache_minutes: int = 30
+    # 已购课程登录凭据（只在服务端 env/.env 使用，禁止下发到前端）
+    mbz_base_url: str = "https://www.mbz-edu.cn"
+    mbz_member_mobile: str = ""
+    mbz_member_password: str = ""
+    mbz_token: str = ""
+    mbz_token_header: str = "token"
+    mbz_page_size: int = 8
+    mbz_token_ttl_minutes: int = 30
     vip_report_url: str = ""
 
     # ---- Web ----

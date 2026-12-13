@@ -80,7 +80,7 @@
       $('sales-hint').textContent = '意图：' + (data.intent || '未知') + '；回答由 consultant-agent 生成。';
     } catch (error) {
       pending.remove();
-      addMessage('assistant', '暂时无法回答：' + (error.message || '售前服务不可用'));
+      addMessage('assistant', '暂时无法回答：' + API.describeError(error));
       $('sales-hint').textContent = '请求失败，请检查 backend 与 sales 配置。';
     } finally {
       $('sales-send').disabled = false;

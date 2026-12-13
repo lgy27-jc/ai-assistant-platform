@@ -72,7 +72,7 @@
       renderWeak(data && data.weakPoints);
     } catch (error) {
       $('analytics-error').hidden = false;
-      $('analytics-error').textContent = '学情数据加载失败：' + error.message;
+      $('analytics-error').textContent = '学情数据加载失败：' + API.describeError(error);
       $('analytics-profile').innerHTML = '';
       $('trend-list').innerHTML = '<p class="empty-state">暂时无法加载。</p>';
       $('weak-list').innerHTML = '<p class="empty-state">暂时无法加载。</p>';

@@ -45,8 +45,10 @@
     $('chat-student').textContent = API.studentId;
     $('conversation-label').textContent = '会话：' + conversationId;
     try {
-      const data = await API.get('/teaching/conversations/' + encodeURIComponent(conversationId) +
-        '?studentId=' + encodeURIComponent(API.studentId) + '&page=1&pageSize=50');
+      const data = await API.get(
+        '/teaching/conversations/' + encodeURIComponent(conversationId),
+        { query: { studentId: API.studentId, page: 1, pageSize: 50 } },
+      );
       const items = Array.isArray(data && data.items) ? data.items : [];
       if (!items.length) return;
       $('chat-messages').innerHTML = '';
@@ -84,7 +86,7 @@
       setHint('回答完成。来源供参考，请结合课件核对。');
     } catch (error) {
       pending.remove();
-      addMessage('assistant', '暂时无法回答：' + (error.message || '服务不可用'));
+      addMessage('assistant', '暂时无法回答：' + API.describeError(error));
       setHint('请求失败，请稍后重试。', true);
     } finally {
       $('send-button').disabled = false;

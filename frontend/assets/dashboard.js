@@ -92,7 +92,7 @@
   async function loadLearning() {
     let sessions = [];
     try {
-      const data = await API.get('/practice/history?studentId=' + encodeURIComponent(API.studentId));
+      const data = await API.get('/practice/history', { query: { studentId: API.studentId } });
       sessions = Array.isArray(data && data.sessions) ? data.sessions : [];
     } catch (_) { /* 保留空历史，不伪造 */ }
 

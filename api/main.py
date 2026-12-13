@@ -66,34 +66,47 @@ def check_llm_configuration(settings: Settings) -> None:
         logger.error(f"不支持的 LLM_PROVIDER={provider!r}：只能是 deepseek 或 fake（测试）")
 
 
-def has_mbz_purchased_credentials() -> bool:
-    """组员的已购客户端可用凭据（token 或账号密码）是否已配置。"""
-    import os
-
+def has_mbz_purchased_credentials(settings: Settings | None = None) -> bool:
+    """是否已配置真实已购凭据（token 或账号密码）。"""
+    settings = settings or get_settings()
     return bool(
-        (os.getenv("MBZ_TOKEN") or "").strip()
-        or ((os.getenv("MBZ_MEMBER_MOBILE") or "").strip()
-            and (os.getenv("MBZ_MEMBER_PASSWORD") or "").strip())
+        (settings.mbz_token or "").strip()
+        or (
+            (settings.mbz_member_mobile or "").strip()
+            and (settings.mbz_member_password or "").strip()
+        )
     )
 
 
 def install_course_catalog(app: FastAPI, settings: Settings) -> bool:
-    """未配置已购凭据时注入免登录公共目录，让练习/考试拿到真实课件数据。
+    """组长侧装配：按凭据情况注入正确的课程目录，不修改组员代码。
 
-    这是组长侧装配：不修改组员代码，仅覆盖 FastAPI 依赖。
-    配置了凭据时保持组员的已购客户端，不改变"已购"语义。
+    - 有凭据：注入 ``PurchasedMbzCourseCatalog``，走真实登录 + 课程级响应 +
+      课程详情，修复组员客户端"把课程当视频"的旧假设；一次登录缓存 token。
+    - 无凭据：注入 ``PublicMbzCourseCatalog``，免登录拿真实课件内容。
+    - 开关关闭：保持组员原客户端（测试默认关闭，避免触网）。
     """
-    if not settings.mbz_public_catalog_enabled or has_mbz_purchased_credentials():
+    if not settings.mbz_public_catalog_enabled:
         return False
-    from composition.course_catalog import PublicMbzCourseCatalog
 
-    catalog = PublicMbzCourseCatalog(
-        settings, cache_ttl=settings.mbz_public_catalog_cache_minutes * 60
-    )
+    if has_mbz_purchased_credentials(settings):
+        from composition.purchased_catalog import PurchasedMbzCourseCatalog
+
+        catalog = PurchasedMbzCourseCatalog(settings)
+        mode = "purchased"
+    else:
+        from composition.course_catalog import PublicMbzCourseCatalog
+
+        catalog = PublicMbzCourseCatalog(
+            settings, cache_ttl=settings.mbz_public_catalog_cache_minutes * 60
+        )
+        mode = "public"
+
     app.dependency_overrides[get_course_client] = lambda: catalog
     logger.info(
-        "public MBZ course catalog injected",
-        base_url=settings.course_api_base_url or "https://www.mbz-edu.cn",
+        "MBZ course catalog injected",
+        mode=mode,
+        base_url=settings.course_api_base_url or settings.mbz_base_url,
     )
     return True
 
