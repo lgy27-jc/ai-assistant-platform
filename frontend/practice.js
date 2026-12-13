@@ -263,8 +263,7 @@ export function createPracticeView(api, sessionType) {
 
     return `<form class="panel practice-options">
       <fieldset ${busy ? "disabled" : ""} class="filter-fields">
-        ${courseField()}
-        ${byChapter ? chapterField() : ""}
+        ${byChapter ? chapterField() : courseField()}
         ${searchable ? `<label class="video-search">${icon("search")}
           <input type="search" aria-label="搜索视频或知识点" placeholder="搜索视频或知识点">
         </label>` : ""}
@@ -272,7 +271,6 @@ export function createPracticeView(api, sessionType) {
       ${hasVideos ? `<div class="video-heading">
         <strong id="video-heading">练习视频</strong>
         <span class="video-count" role="status">共 ${videos.length} 节</span>
-        <span>请选择 45–120 分钟</span>
       </div>` : ""}
       <div class="choice-list">
         <fieldset class="selection-fields" ${hasVideos ? 'aria-labelledby="video-heading"' : ""} ${busy ? "disabled" : ""}>
@@ -283,6 +281,7 @@ export function createPracticeView(api, sessionType) {
       ${taskError ? notice(taskError, "error") : ""}
       <div class="practice-actions">
         <p class="selection-status subtle" role="status"></p>
+        ${hasVideos && !byChapter ? '<span class="duration-limit subtle">建议 45–120 分钟</span>' : ""}
         <button type="submit" class="button primary" disabled>${busy === "generating" ? "正在出题…" : "生成题目"}</button>
       </div>
     </form>`;
@@ -345,6 +344,8 @@ export function createPracticeView(api, sessionType) {
 
   function render() {
     if (!root?.isConnected) return;
+    // 出题/交卷后占用整页，避免侧栏等无关信息干扰作答。
+    document.body.classList.toggle("exam-focused", Boolean(attempt));
     root.querySelectorAll(".workspace-tabs button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.action === tab));
       button.disabled = Boolean(busy);
@@ -575,9 +576,15 @@ export function createPracticeView(api, sessionType) {
       switch (target.name) {
         case "courseId": courseId = target.value; void loadVideos(); break;
         case "chapterId":
+          // 一个课程模块即一个章节：切换章节就是切换课程，需重新拉取该模块视频。
           chapterId = target.value;
-          refreshSelection();
-          root.querySelector(".choice-list").scrollTop = 0;
+          if (byChapter && chapterId && chapterId !== courseId) {
+            courseId = chapterId;
+            void loadVideos();
+          } else {
+            refreshSelection();
+            root.querySelector(".choice-list")?.scrollTo({ top: 0 });
+          }
           break;
         case "videoId":
           if (target.checked) checked.add(target.value);

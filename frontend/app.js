@@ -20,6 +20,7 @@ const pageNames = new Map([
   ["center/practice", "自主练习"],
   ["center/chapter", "章节练习"],
   ["center/analytics", "学情分析"],
+  ["center/profile", "用户信息"],
 ]);
 const main = document.querySelector("main");
 const navigation = document.querySelectorAll(".site-nav a");
@@ -35,7 +36,9 @@ const views = {
   "center/practice": createPracticeView(api, "practice"),
   "center/chapter": createPracticeView(api, "chapter_exam"),
   "center/analytics": (container) => mountAnalytics(container, api),
+  "center/profile": null, // set below, needs local profile state
 };
+views["center/profile"] = mountProfile;
 consultation.mount(createChatView("sales", api, visitorId));
 
 let currentPage;
@@ -43,123 +46,152 @@ let landing;
 let courseShowcase;
 let scrollFrame;
 
-function setupProfile(frame) {
-  const dialog = frame.querySelector("#user-info");
+let mbzUser = readLocal("mbz-profile", null);
+
+function renderIdentity() {
+  const frame = main.querySelector(".center");
+  if (!frame) return;
   const identity = frame.querySelector(".center-identity");
-  const nameNode = dialog.querySelector(".profile-identity strong");
-  const accountNode = dialog.querySelector(".profile-identity bdi");
-  const studentNode = dialog.querySelector(".profile-student-id bdi");
-  const loginForm = dialog.querySelector(".profile-login");
-  const loginError = loginForm.querySelector(".notice");
-  const logoutButtons = frame.querySelectorAll('[data-action="logout"], [data-action="profile-logout"]');
-  const activity = dialog.querySelector(".profile-activity");
-  let user = readLocal("mbz-profile", null);
-  let loading = false;
+  const logoutButton = frame.querySelector('[data-action="logout"]');
+  const name = mbzUser?.name || (settings.mode === "demo" ? "演示学员" : "未登录");
+  const account = mbzUser?.phone || "";
+  identity.textContent = account ? `${name} · ${account}` : `${name} · 点击用户信息登录`;
+  logoutButton.hidden = !mbzUser;
+}
 
-  function renderUser() {
-    const name = user?.name || (settings.mode === "demo" ? "演示学员" : "未登录");
-    const account = user?.phone || "";
-    identity.textContent = account ? `${name} · ${account}` : `${name} · 点击用户信息登录`;
-    nameNode.textContent = name;
-    accountNode.textContent = account || "未登录";
-    studentNode.textContent = settings.studentId;
-    loginForm.hidden = Boolean(user);
-    logoutButtons.forEach(button => { button.hidden = !user; });
-    activity.hidden = !user;
+async function refreshProfile() {
+  if (!mbzToken()) return;
+  try {
+    const result = normalizeProfile(await fetchProfile(), mbzUser?.phone || "");
+    mbzUser = { ...result, vip: result.vip ?? mbzUser?.vip };
+    writeLocal("mbz-profile", mbzUser);
+    const study = await fetchStudy().catch(() => null);
+    if (study) writeLocal("mbz-study", study);
+  } catch (error) {
+    if (error.unauthorized) {
+      logout();
+      mbzUser = null;
+    }
   }
+  renderIdentity();
+}
 
-  async function refreshProfile() {
-    if (!mbzToken()) return;
-    try {
-      const result = normalizeProfile(await fetchProfile(), user?.phone || "");
-      user = { ...result, vip: result.vip ?? user?.vip };
-      writeLocal("mbz-profile", user);
-      const study = await fetchStudy().catch(() => null);
-      if (study) writeLocal("mbz-study", study);
-    } catch (error) {
-      if (error.unauthorized) {
-        logout();
-        user = null;
+function signOut() {
+  logout();
+  localStorage.removeItem("mabangzhi:mbz-profile");
+  localStorage.removeItem("mabangzhi:mbz-study");
+  mbzUser = null;
+  renderIdentity();
+  if (currentPage === "center/profile") renderCenter(currentPage);
+}
+
+function mountProfile(container) {
+  const user = mbzUser;
+  if (!user) {
+    container.innerHTML = `<section class="panel profile-card">
+      <div class="panel-header"><h2>登录码帮主学院</h2></div>
+      <form class="profile-login">
+        <label>手机号<input name="mobile" type="tel" inputmode="tel" autocomplete="username" required></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+        <p class="notice" role="alert" hidden></p>
+        <button class="button primary" type="submit">登录</button>
+      </form>
+    </section>`;
+    const form = container.querySelector(".profile-login");
+    const errorNode = form.querySelector(".notice");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      errorNode.hidden = true;
+      const mobile = form.elements.mobile.value.trim();
+      const password = form.elements.password.value;
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "登录中…";
+      try {
+        await login(mobile, password);
+        mbzUser = normalizeProfile(await fetchProfile(), mobile);
+        writeLocal("mbz-profile", mbzUser);
+        writeLocal("mbz-study", await fetchStudy().catch(() => null));
+        writeLocal("settings", { ...settings, studentId: mbzUser.phone || mobile });
+        location.reload();
+      } catch (error) {
+        errorNode.textContent = error.message;
+        errorNode.hidden = false;
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "登录";
       }
-    }
-    renderUser();
+    });
+    return;
   }
 
-  loginForm.addEventListener("submit", async event => {
+  container.innerHTML = `<div class="profile-page">
+    <section class="panel profile-card">
+      <div class="panel-header"><h2>你的基本信息</h2></div>
+      <form class="profile-edit">
+        <label>昵称<input name="nickname" value="${escapeAttr(user.name)}" maxlength="40"></label>
+        <label>电话<input name="phone" value="${escapeAttr(user.phone)}" maxlength="40"></label>
+        <label>注册日期<input value="${escapeAttr(user.registeredAt || '')}" disabled></label>
+        <p class="notice" role="status" hidden></p>
+        <button class="button primary" type="submit">保存修改</button>
+      </form>
+    </section>
+    <section class="panel profile-card">
+      <div class="panel-header"><h2>学习状态</h2></div>
+      <div class="profile-activity" role="status"><p class="empty-state">正在加载学习记录…</p></div>
+    </section>
+  </div>`;
+
+  const form = container.querySelector(".profile-edit");
+  const noticeNode = form.querySelector(".notice");
+  form.addEventListener("submit", event => {
     event.preventDefault();
-    loginError.hidden = true;
-    const mobile = loginForm.elements.mobile.value.trim();
-    const password = loginForm.elements.password.value;
-    if (!mobile || !password) return;
-    const submit = loginForm.querySelector('[type="submit"]');
-    submit.disabled = true;
-    submit.textContent = "登录中…";
-    try {
-      await login(mobile, password);
-      user = normalizeProfile(await fetchProfile(), mobile);
-      writeLocal("mbz-profile", user);
-      writeLocal("mbz-study", await fetchStudy().catch(() => null));
-      writeLocal("settings", { ...settings, studentId: user.phone || mobile });
-      location.reload();
-    } catch (error) {
-      loginError.textContent = error.message;
-      loginError.hidden = false;
-    } finally {
-      submit.disabled = false;
-      submit.textContent = "登录";
-    }
+    mbzUser = {
+      ...mbzUser,
+      name: form.elements.nickname.value.trim() || mbzUser.name,
+      phone: form.elements.phone.value.trim() || mbzUser.phone,
+    };
+    writeLocal("mbz-profile", mbzUser);
+    // 电话作为本地学员标识，修改后同步后端查询口径。
+    writeLocal("settings", { ...settings, studentId: mbzUser.phone || settings.studentId });
+    noticeNode.textContent = "已保存到本浏览器。";
+    noticeNode.hidden = false;
+    renderIdentity();
   });
 
-  function signOut() {
-    logout();
-    localStorage.removeItem("mabangzhi:mbz-profile");
-    localStorage.removeItem("mabangzhi:mbz-study");
-    user = null;
-    activity.textContent = "";
-    renderUser();
-  }
-
-  frame.addEventListener("click", event => {
-    if (event.target.closest('[data-action="logout"], [data-action="profile-logout"]')) signOut();
+  const activity = container.querySelector(".profile-activity");
+  void api.analytics().then(({ profile }) => {
+    const rows = [
+      ["book", "学习课程", Number.isFinite(profile.courseCount) ? `${profile.courseCount} 门` : "—"],
+      ["play", "已学视频", Number.isFinite(profile.completedVideoCount) ? `${profile.completedVideoCount} 节` : "—"],
+      ["history", "最近学习", formatDate(profile.lastActiveAt)],
+    ];
+    activity.innerHTML = `<dl>${rows.map(([symbol, label, value]) =>
+      `<div><dt>${icon(symbol)}${label}</dt><dd>${value}</dd></div>`
+    ).join("")}</dl>`;
+  }).catch(() => {
+    activity.innerHTML = '<p class="empty-state">暂时无法获取学习记录。</p>';
   });
+}
 
-  frame.querySelector(".profile-button").addEventListener("click", async () => {
-    dialog.showModal();
-    if (!user) return;
-    if (loading) return;
-    loading = true;
-    activity.textContent = "正在加载学习记录…";
-    try {
-      const { profile } = await api.analytics();
-      const rows = [
-        ["book", "学习课程", Number.isFinite(profile.courseCount) ? `${profile.courseCount} 门` : "—"],
-        ["play", "已学视频", Number.isFinite(profile.completedVideoCount) ? `${profile.completedVideoCount} 节` : "—"],
-        ["history", "最近学习", formatDate(profile.lastActiveAt)],
-      ];
-      activity.innerHTML = `<dl>${rows.map(([symbol, label, value]) =>
-        `<div><dt>${icon(symbol)}${label}</dt><dd>${value}</dd></div>`
-      ).join("")}</dl>`;
-    } catch {
-      activity.textContent = "暂时无法获取学习记录。";
-    } finally {
-      loading = false;
-    }
-  });
-
-  renderUser();
-  void refreshProfile();
+function escapeAttr(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function renderCenter(page) {
   if (!main.querySelector(".center")) {
     main.replaceChildren(document.querySelector("#center-frame").content.cloneNode(true));
-    setupProfile(main.querySelector(".center"));
+    main.querySelector(".center").addEventListener("click", event => {
+      if (event.target.closest('[data-action="logout"]')) signOut();
+    });
   }
   main.querySelector(".center").dataset.view = page.split("/")[1] || "overview";
-  for (const link of main.querySelectorAll(".center-nav a")) {
+  for (const link of main.querySelectorAll(".center-nav a, .profile-button")) {
     if (link.hash === `#${page}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  renderIdentity();
   const content = main.querySelector(".center-content");
   if (page === "center") {
     content.replaceChildren(document.querySelector("#center-overview").content.cloneNode(true));
@@ -285,4 +317,6 @@ window.visualViewport?.addEventListener("resize", syncKeyboard);
 document.addEventListener("focusin", syncKeyboard);
 
 showPage(false);
+renderIdentity();
+void refreshProfile();
 void consultation.introduce();

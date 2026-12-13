@@ -18,29 +18,31 @@ function overview(profile) {
   </dl>`;
 }
 
-function trendMarkup(trend) {
+function trendMarkup(trend, courseNames) {
   return trend.length ? `<ul class="trend-list">
-    ${trend.map(({ chapterTitle, chapterId, periodDate, accuracy }) => `
-      <li>
-        <div><strong>${escape(chapterTitle || chapterId)}</strong><small>${escape(periodDate)}</small></div>
-        ${Number.isFinite(accuracy) ? `<meter aria-label="${escape(chapterTitle || chapterId)}正确率" min="0" max="1" value="${Math.min(1, Math.max(0, accuracy))}"></meter>` : ""}
+    ${trend.map(({ chapterTitle, chapterId, periodDate, accuracy }) => {
+      const name = courseNames.get(chapterId) || chapterTitle || chapterId || "未分章";
+      return `<li>
+        <div><strong>${escape(name)}</strong><small>${escape(periodDate)}</small></div>
+        ${Number.isFinite(accuracy) ? `<meter aria-label="${escape(name)}正确率" min="0" max="1" value="${Math.min(1, Math.max(0, accuracy))}"></meter>` : ""}
         <span>${formatPercent(accuracy)}</span>
-      </li>
-    `).join("")}
+      </li>`;
+    }).join("")}
   </ul>` : empty("暂无章节正确率。");
 }
 
-function weakMarkup(items) {
+function weakMarkup(items, courseNames) {
   return items.length ? `<ul class="weak-list">
-    ${items.map(({ chapterTitle, chapterId, accuracy, reason }) => `
-      <li><div><strong>${escape(chapterTitle || chapterId)}</strong><span>${formatPercent(accuracy)}</span></div>
+    ${items.map(({ chapterTitle, chapterId, accuracy, reason }) => {
+      const name = courseNames.get(chapterId) || chapterTitle || chapterId || "未分章";
+      return `<li><div><strong>${escape(name)}</strong><span>${formatPercent(accuracy)}</span></div>
         ${reason ? `<p>${escape(reason)}</p>` : ""}
-      </li>
-    `).join("")}
+      </li>`;
+    }).join("")}
   </ul>` : empty("当前暂无需要重点复习的章节。");
 }
 
-function details({ profile, masteryTrend = [], weakPoints = [] }) {
+function details({ profile, masteryTrend = [], weakPoints = [] }, courseNames) {
   const start = `<a class="button primary" href="#center/practice">开始练习 ${icon("arrow")}</a>`;
   const hasRecords = masteryTrend?.length || weakPoints?.length || Number.isFinite(profile.overallAccuracy)
     || Number.isFinite(profile.subjectiveAverageScore);
@@ -53,11 +55,11 @@ function details({ profile, masteryTrend = [], weakPoints = [] }) {
   return `<div class="analytics-layout">
     <section class="analytics-panel" aria-labelledby="trend-heading">
       <h2 id="trend-heading">${icon("analytics")} 掌握趋势</h2>
-      ${trendMarkup(masteryTrend ?? [])}
+      ${trendMarkup(masteryTrend ?? [], courseNames)}
     </section>
     <section class="analytics-panel" aria-labelledby="weak-heading">
       <h2 id="weak-heading">${icon("book")} 建议复习</h2>
-      ${weakMarkup(weakPoints ?? [])}
+      ${weakMarkup(weakPoints ?? [], courseNames)}
     </section>
   </div>
   <div class="analytics-actions">
@@ -73,8 +75,25 @@ export function mountAnalytics(container, api) {
   async function load() {
     content.innerHTML = notice("正在加载学情…");
     try {
-      const data = await api.analytics();
-      if (content.isConnected) content.innerHTML = overview(data.profile) + details(data);
+      const [data, purchased] = await Promise.all([
+        api.analytics(),
+        api.purchasedCourses().catch(() => ({ courses: [] })),
+      ]);
+      // 学情里的 chapterId 可能来自课程模块，也可能来自视频所属章节；
+      // 两种编号都映射到课程名，避免前端出现原始 ID。
+      const courseNames = new Map();
+      await Promise.all(purchased.courses.map(async course => {
+        courseNames.set(course.courseId, course.title);
+        try {
+          const { videos } = await api.availableVideos(course.courseId, "course");
+          for (const video of videos ?? []) {
+            if (video.chapterId) courseNames.set(video.chapterId, course.title);
+          }
+        } catch {
+          // 课程目录拉取失败时只保留 courseId 映射，不影响学情主体展示。
+        }
+      }));
+      if (content.isConnected) content.innerHTML = overview(data.profile) + details(data, courseNames);
     } catch (failure) {
       if (content.isConnected) content.innerHTML = notice(failure.message, "error") + retry("reload");
     }
