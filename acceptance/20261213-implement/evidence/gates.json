@@ -1,0 +1,45 @@
+{
+  "run": "20261213-implement",
+  "candidateSha": "e93fa1ead9caf1dba0498d15d189fdc4d9d16eb4",
+  "branch": "codex/20261213-acceptance",
+  "workspaceNote": "被测代码为 e93fa1e 的工作树；tests/acceptance 与 acceptance/20261213-implement 为本轮新增、尚未提交（.git 不可写，提交被 ACL 阻断）。因此 SHA 指被测代码，不包含本目录用例。",
+  "gates": [
+    {
+      "name": "pytest（tests + 售前测试）",
+      "command": "python -m pytest tests contexts/sales_assistant/tests -q",
+      "result": "pass",
+      "counts": {"tests": 451, "passed": 450, "failures": 0, "errors": 0, "skipped": 1},
+      "durationSeconds": 34.6,
+      "skip": "需要显式启用的真实 MBZ 冒烟测试",
+      "note": "新增 13 条 tests/acceptance 用例后总数由 438 变为 451"
+    },
+    {
+      "name": "前端单元测试",
+      "command": "node frontend/api.test.mjs",
+      "result": "pass",
+      "counts": {"tests": 9, "pass": 9, "fail": 0}
+    },
+    {
+      "name": "Ruff",
+      "command": "python -m ruff check --no-cache .",
+      "result": "pass",
+      "output": "All checks passed!"
+    },
+    {
+      "name": "架构约束",
+      "command": "python -m importlinter.cli lint",
+      "result": "pass",
+      "exitCode": 0,
+      "note": "import-linter 2.15；控制台输出未落盘，以退出码 0 记录"
+    }
+  ],
+  "reproducibility": {
+    "python": "D:\\soft\\anaconda3.2\\envs\\assistant\\python.exe",
+    "node": "v24.22.3",
+    "workarounds": [
+      "PYTHONUTF8=1：alembic.ini 含非 GBK 字符",
+      "PYTHONPATH=D:\\new-assistant 且 -p pt_fs_mode：本机沙箱下 0o700 目录会被 ACL 拒绝，pytest 临时目录需改用默认模式",
+      "TEMP/TMP 指向已存在的可写目录"
+    ]
+  }
+}

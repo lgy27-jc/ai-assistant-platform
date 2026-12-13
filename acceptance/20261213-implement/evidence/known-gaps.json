@@ -1,0 +1,49 @@
+{
+  "run": "20261213-implement",
+  "realDependencies": [
+    {
+      "dependency": "MBZ 公开课程目录",
+      "command": "python -m scripts.check_mbz",
+      "mode": "public（无已购凭据）",
+      "observed": "courses=32, videos=774, with_summary=8, with_content=8",
+      "result": "pass"
+    },
+    {
+      "dependency": "MBZ 已购课程（登录态）",
+      "result": "blocked",
+      "reason": "无测试账号与凭据；本轮不接触真实账号"
+    },
+    {
+      "dependency": "真实 DeepSeek 固定 14 条复测",
+      "result": "uncovered",
+      "reason": "P1-03，本轮未复跑",
+      "reference": "仓库外：D:\\new-assistant\\acceptance\\implement-20261213-144447\\验收结论.md（最近一次 12/14：scenario-90=100、scenario-80=90）"
+    }
+  ],
+  "knownGaps": [
+    {
+      "id": "GAP-01",
+      "title": "学情与历史读侧无归属校验",
+      "evidence": "tests/acceptance/test_p0_student_flow.py::test_read_side_has_no_ownership_check",
+      "current": "GET /api/v1/practice/history?studentId=<任意> 与 GET /api/v1/analytics/student/{studentId} 均返回 200，不校验调用者身份",
+      "decision": "Q1：本轮只记录缺口，不修复；权威身份与资源授权为独立工作流",
+      "blocking": "真实学生数据上线阻断项"
+    },
+    {
+      "id": "GAP-02",
+      "title": "待评卷的卷面汇总显示 0.0 分",
+      "evidence": "test_scores_persist_and_analytics_match 中的 pending 断言",
+      "current": "逐题 score=null、needsManualReview=true，但 totalScore/correctCount 汇总为 0.0/0",
+      "observation": "建议页面用 needsManualReview/gradingStatus 区分「待评」与「零分」；本轮不改聚合口径，这是展示层建议而非本轮验收项",
+      "blocking": "无（展示层要求）"
+    },
+    {
+      "id": "GAP-03",
+      "title": "浏览器端到端未覆盖",
+      "evidence": "spa-smoke.json",
+      "current": "无浏览器自动化环境，P0-05 的交互、窄屏与视觉断言未执行",
+      "decision": "按方案口径记「本地学生端未验完」，不以接口断言替代",
+      "blocking": "学生端签收"
+    }
+  ]
+}
