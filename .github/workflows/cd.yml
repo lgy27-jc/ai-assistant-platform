@@ -108,19 +108,19 @@ jobs:
                 environment:
                   ENVIRONMENT: prod
                   DATABASE_URL: sqlite:////data/ai_assistant.db
-                  LLM_PROVIDER: ${LLM_PROVIDER}
-                  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
-                  DEEPSEEK_API_BASE: ${DEEPSEEK_API_BASE}
-                  LLM_MODEL: ${LLM_MODEL}
+                  LLM_PROVIDER: "${LLM_PROVIDER}"
+                  DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY}"
+                  DEEPSEEK_API_BASE: "${DEEPSEEK_API_BASE}"
+                  LLM_MODEL: "${LLM_MODEL}"
                   EMBEDDING_PROVIDER: local
                   EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
                   EMBEDDING_DEVICE: cpu
                   HF_HOME: /data/hf
-                  HF_ENDPOINT: ${HF_ENDPOINT}
+                  HF_ENDPOINT: "${HF_ENDPOINT}"
                   MILVUS_URI: /data/milvus.db
-                  CORS_ORIGINS: ${CORS_ORIGINS}
+                  CORS_ORIGINS: "${CORS_ORIGINS}"
                   SALES_FAQ_MODE: markdown
-                  MBZ_TOKEN: ${MBZ_TOKEN}
+                  MBZ_TOKEN: "${MBZ_TOKEN}"
                 volumes:
                   - backend_data:/data
                 ports:
