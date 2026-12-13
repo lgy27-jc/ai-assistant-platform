@@ -73,6 +73,7 @@ export function createClient(settings) {
     removeConversation: (id) => request(`/teaching/conversations/${encodeURIComponent(id)}`, {
       method: "DELETE", query: studentQuery,
     }),
+    warmup: () => request("/teaching/warmup"),
     analytics: () => request(`/analytics/student/${encodeURIComponent(studentId)}`),
     purchasedCourses: () => request("/practice/courses", { query: studentQuery }).then(normalizePurchasedCourses),
     availableVideos: (courseId, scope) => request("/practice/available-videos", {
