@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from contexts.self_practice.interface.dependencies import get_course_client
-from shared.infrastructure.dependencies import LazyLLM, db_dep, llm_dep, lazy_llm_dep
+from shared.infrastructure.dependencies import LazyLLM, db_dep, lazy_llm_dep, llm_dep
 from shared.infrastructure.llm import FakeLLMAdapter
 from shared.infrastructure.testing import build_test_engine
 

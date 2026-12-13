@@ -1,0 +1,30 @@
+[
+  {
+    "id": "overwrite-only",
+    "answer": "作业重跑时覆盖该门店与日期的旧日报结果。",
+    "aggregationEvidence": null,
+    "overwriteEvidence": "作业重跑时覆盖该门店与日期的旧日报结果。",
+    "expected": 80
+  },
+  {
+    "id": "aggregation-only",
+    "answer": "按门店和日期两个维度分别聚合。",
+    "aggregationEvidence": "按门店和日期两个维度分别聚合。",
+    "overwriteEvidence": null,
+    "expected": 80
+  },
+  {
+    "id": "both-operations",
+    "answer": "按门店和日期两个维度分别聚合。作业重跑时覆盖该门店与日期的旧日报结果。",
+    "aggregationEvidence": "按门店和日期两个维度分别聚合。",
+    "overwriteEvidence": "作业重跑时覆盖该门店与日期的旧日报结果。",
+    "expected": 90
+  },
+  {
+    "id": "equivalent-aggregation",
+    "answer": "对每个（门店号，营业日）组合分别计算金额合计。",
+    "aggregationEvidence": "对每个（门店号，营业日）组合分别计算金额合计。",
+    "overwriteEvidence": null,
+    "expected": 80
+  }
+]

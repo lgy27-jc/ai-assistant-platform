@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.rules import redact_contacts
-from contexts.sales_assistant.infrastructure.catalog import CourseCatalog, local_tree
+from contexts.sales_assistant.infrastructure.catalog import CourseCatalog
 from contexts.sales_assistant.infrastructure.faq import MarkdownFaq, load_faq
 from shared.infrastructure.config import Settings
 from shared.infrastructure.db.models import Course
@@ -17,7 +17,7 @@ from shared.infrastructure.testing import build_test_engine
 
 
 @pytest.mark.parametrize("timeout", [True, False])
-def test_course_empty_or_retry_and_fallback(monkeypatch, timeout):
+def test_course_empty_or_retry_and_fallback(monkeypatch, timeout, synthetic_course_tree):
     monkeypatch.setattr("shared.infrastructure.http.client.time.sleep", lambda _: None)
     engine = build_test_engine("sqlite://")
     settings = Settings(course_api_base_url="http://courses.test", course_api_timeout=0.01)
@@ -39,7 +39,7 @@ def test_course_empty_or_retry_and_fallback(monkeypatch, timeout):
                 settings.course_api_base_url, transport=httpx.MockTransport(respond), retries=1
             ),
         )
-        direction, job = local_tree().job("be_python")
+        direction, job = synthetic_course_tree.job("be_python")
         job = job.model_copy(update={"courseIds": ("remote-course-id",)})
         result = catalog.courses(direction, job)
         assert calls == [
