@@ -1,0 +1,162 @@
+name: CD
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAMESPACE: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/backend
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/nginx
+          tags: |
+            type=sha,format=short
+            type=raw,value=latest
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/backend:${{ steps.meta.outputs.version }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/backend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push nginx
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./deploy/nginx.Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/nginx:${{ steps.meta.outputs.version }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/nginx:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      IMAGE_TAG: ${{ needs.build.outputs.version }}
+      IMAGE_NAMESPACE: ${{ github.repository }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      MBZ_TOKEN: ${{ secrets.MBZ_TOKEN }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          command_timeout: 15m
+          envs: IMAGE_TAG,IMAGE_NAMESPACE,DEEPSEEK_API_KEY,MBZ_TOKEN,DEPLOY_PATH
+          script: |
+            set -eu
+            export LLM_PROVIDER="${LLM_PROVIDER:-deepseek}"
+            export DEEPSEEK_API_BASE="${DEEPSEEK_API_BASE:-https://api.deepseek.com}"
+            export LLM_MODEL="${LLM_MODEL:-deepseek-chat}"
+            export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+            export CORS_ORIGINS="${CORS_ORIGINS:-*}"
+
+            mkdir -p "$DEPLOY_PATH"
+            cd "$DEPLOY_PATH"
+
+            cat > compose.yaml <<YAML
+            services:
+              backend:
+                image: ghcr.io/${IMAGE_NAMESPACE}/backend:${IMAGE_TAG}
+                environment:
+                  ENVIRONMENT: prod
+                  DATABASE_URL: sqlite:////data/ai_assistant.db
+                  LLM_PROVIDER: ${LLM_PROVIDER}
+                  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+                  DEEPSEEK_API_BASE: ${DEEPSEEK_API_BASE}
+                  LLM_MODEL: ${LLM_MODEL}
+                  EMBEDDING_PROVIDER: local
+                  EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
+                  EMBEDDING_DEVICE: cpu
+                  HF_HOME: /data/hf
+                  HF_ENDPOINT: ${HF_ENDPOINT}
+                  MILVUS_URI: /data/milvus.db
+                  CORS_ORIGINS: ${CORS_ORIGINS}
+                  SALES_FAQ_MODE: markdown
+                  MBZ_TOKEN: ${MBZ_TOKEN}
+                volumes:
+                  - backend_data:/data
+                ports:
+                  - "127.0.0.1:8000:8000"
+                restart: unless-stopped
+              nginx:
+                image: ghcr.io/${IMAGE_NAMESPACE}/nginx:${IMAGE_TAG}
+                ports:
+                  - "80:80"
+                depends_on:
+                  - backend
+                restart: unless-stopped
+            volumes:
+              backend_data:
+            YAML
+
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            docker compose -f compose.yaml pull
+            docker compose -f compose.yaml up -d
+            docker compose -f compose.yaml ps
+
+      - name: Health check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          script: |
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1/api/v1/health >/dev/null; then
+                echo "health ok"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "health check failed"
+            docker compose ps || true
+            exit 1
