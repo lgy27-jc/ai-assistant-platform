@@ -41,6 +41,7 @@ def _payload(current, items, *, total=2, pages=2):
     }
 
 
+@pytest.mark.usefixtures("real_course_catalog")
 def test_local_mbz_catalog_snapshot_contract():
     snapshot = json.loads((DATA_DIR / "course_tree.json").read_text(encoding="utf-8"))
     assert type(snapshot["version"]) is int and snapshot["version"] > 0
@@ -59,6 +60,7 @@ def test_local_mbz_catalog_snapshot_contract():
             assert all(course.isascii() and course.isdecimal() for course in job.courseIds)
 
 
+@pytest.mark.usefixtures("real_course_catalog")
 def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache():
     java = {
         "id": JAVA_SE,

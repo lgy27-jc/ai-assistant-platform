@@ -356,6 +356,7 @@ def test_course_fallback_is_consistent_in_json_and_sse(
         assert "/getFrontCourseList" not in paths
 
 
+@pytest.mark.usefixtures("real_course_catalog")
 @pytest.mark.parametrize("sse", [False, True])
 def test_unknown_job_from_real_catalog_returns_no_courses(runtime, sse):
     client, _ = runtime

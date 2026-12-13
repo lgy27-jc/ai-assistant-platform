@@ -3,6 +3,17 @@ import pytest
 from contexts.sales_assistant.domain.models import CourseTree, Direction, Job
 from contexts.sales_assistant.infrastructure import catalog
 
+REAL_CATALOG_DIR = catalog.DATA_DIR
+
+
+@pytest.fixture
+def real_course_catalog(monkeypatch):
+    """Use the production snapshot for tests that verify real MBZ IDs."""
+    monkeypatch.setattr(catalog, "DATA_DIR", REAL_CATALOG_DIR)
+    catalog.local_tree.cache_clear()
+    yield
+    catalog.local_tree.cache_clear()
+
 
 @pytest.fixture
 def synthetic_course_tree(monkeypatch):
@@ -18,5 +29,6 @@ def synthetic_course_tree(monkeypatch):
         )),
         Direction(id="database", name="数据库开发"),
     ))
-    monkeypatch.setattr(catalog, "local_tree", lambda: tree)
-    return tree
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog, "local_tree", lambda: tree)
+        yield tree
