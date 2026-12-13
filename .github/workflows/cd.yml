@@ -70,6 +70,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # 国内服务器直连 GHCR 的 blob CDN 只有约 14KB/s，会拖垮部署。
+      # 构建机（境外）拉取镜像后导出为归档，经 SSH 直传服务器 docker load，绕开该限速。
+      - name: Export images to archive
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          BACKEND="${REGISTRY}/${IMAGE_NAMESPACE}/backend:${VERSION}"
+          NGINX="${REGISTRY}/${IMAGE_NAMESPACE}/nginx:${VERSION}"
+          docker pull "$BACKEND"
+          docker pull "$NGINX"
+          docker save "$BACKEND" "$NGINX" | gzip -1 > images.tar.gz
+          ls -lh images.tar.gz
+
+      - name: Upload image archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-images
+          path: images.tar.gz
+          retention-days: 1
+
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -81,6 +102,24 @@ jobs:
       MBZ_TOKEN: ${{ secrets.MBZ_TOKEN }}
       DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
     steps:
+      - name: Download image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: deploy-images
+
+      - name: Verify archive
+        run: ls -lh images.tar.gz
+
+      - name: Transfer image archive to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          source: images.tar.gz
+          target: ${{ secrets.DEPLOY_PATH }}
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -137,8 +176,8 @@ jobs:
               backend_data:
             YAML
 
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            docker compose -f compose.yaml pull
+            # 镜像已由构建机导出并经 scp 直传，直接 load 到本地，避免服务器慢速拉取 GHCR。
+            docker load -i images.tar.gz
             docker compose -f compose.yaml up -d
             docker compose -f compose.yaml ps
 
