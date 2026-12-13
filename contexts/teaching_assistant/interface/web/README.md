@@ -143,20 +143,31 @@ var SID = params.get("sid") || localStorage.getItem("mpz_sid") || "stu_1";
 ### 一条命令（补齐环境 → 起服务 → 等就绪 → 开页面）
 
 Windows 上**双击 `contexts/teaching_assistant/start_local.cmd`** 就够了，不需要先装依赖。
+macOS / Linux 用同一个脚本的 `.sh` 版本：
+
+```bash
+./contexts/teaching_assistant/start_local.sh          # 首次会建运行时并装依赖
+TA_PYTHON=/usr/local/bin/python3.12 ./contexts/teaching_assistant/start_local.sh
+```
+
 手动跑（用你自己机器上的 3.10~3.13）：
 
 ```bash
 python contexts/teaching_assistant/start_local.py
 ```
 
-`.cmd` 会先用本机 Python 建一个独立运行时（`%LOCALAPPDATA%\ai-assistant\venv`），
-之后所有依赖都装在那里面，不动系统 Python、不动 PATH。为什么不用现成的解释器：
-装 400MB 依赖进"PATH 上碰巧第一个"的 Python，既污染环境又不可复现。
+两个启动器做同样四件事：找 3.10–3.13、建独立运行时、装依赖、把参数原样交给
+`start_local.py`。**规则必须两边同步改**（版本闸门、探查顺序、安装根目录），
+否则同一个仓库在两套系统上会给出不同行为——`test_start_local.py` 里有一条用例锁着版本闸门。
+
+`.cmd` / `.sh` 会先用本机 Python 建一个独立运行时（`%LOCALAPPDATA%\ai-assistant\venv`、
+macOS/Linux 是 `~/.ai-assistant/venv`），之后所有依赖都装在那里面，不动系统 Python、不动 PATH。
+为什么不用现成的解释器：装 400MB 依赖进"PATH 上碰巧第一个"的 Python，既污染环境又不可复现。
 
 ### Python 版本：3.10 – 3.13，实测过三个
 
 **3.14 及以上会被直接拦下**并提示装 3.12——torch 没有对应轮子，放进去只会得到一屏
-pip 报错，看不出是版本问题。`.cmd` 探查顺序是 3.12 → 3.11 → 3.10 → 3.13，
+pip 报错，看不出是版本问题。`.cmd` 和 `.sh` 的探查顺序都是 3.12 → 3.11 → 3.10 → 3.13，
 同时装了多个版本时优先 3.12。
 
 | 版本 | 装依赖（400MB） | 预热（新 venv、冷盘首次） | 第一问 | 第二问 | 判定 |
@@ -181,6 +192,9 @@ set TA_PYTHON=D:\conda\envs\assistant\python.exe
 contexts\teaching_assistant\start_local.cmd
 ```
 
+`.sh` 没有这个坑：它按 `python3.12 → python3.11 → python3.10 → python3.13 → python3 → python`
+探 PATH，conda / pyenv / uv 的 Python 只要在 PATH 上就能被找到，匹配不到再 `TA_PYTHON` 兜底。
+
 启动器按顺序做：
 
 0. **一次性补齐环境**（第二次起完全跳过，总耗时 15 秒）：
@@ -198,8 +212,8 @@ contexts\teaching_assistant\start_local.cmd
 
    | 项 | 要求 | 不满足会怎样 |
    |---|---|---|
-   | 磁盘 | 约 **2.1GB**（venv 1.2GB + 依赖 400MB + 模型 391MB + 库 20MB），建议留 4GB | 启动器会先查剩余空间并直说"只剩 X MB"，不会让你在 pip 或下载的中途失败 |
-   | C 盘紧张 | `set AI_ASSISTANT_HOME=D:\ai-assistant` 再启动 | venv 和模型会一起搬到那块盘（`.cmd` 与脚本读同一个变量） |
+   | 磁盘 | 落盘约 **1.7GB**（venv 1340MB 含依赖 + 模型 391MB + 库 20MB），加上 pip 的 400MB wheel 缓存，预检按 2.4GB 卡，建议留 4GB | 启动器会先查剩余空间并直说"只剩 X MB"，不会让你在 pip 或下载的中途失败 |
+   | C 盘紧张 | `set AI_ASSISTANT_HOME=D:\ai-assistant` 再启动（macOS/Linux：`export`） | venv 和模型会一起搬到那块盘（`.cmd`、`.sh` 与脚本读同一个变量） |
    | 网络 | 首次能访问 pypi（走清华源）与 modelscope | 依赖/模型下不来；完全离线的机器用 `--model-dir` 指一份拷过来的模型目录 |
 
 1. 端口已有服务就**复用它**（实测 0.25 秒返回，不会重复起进程、不会重复吃内存）；
@@ -229,8 +243,10 @@ contexts\teaching_assistant\start_local.cmd
 | `.env` 写的是旧模型 | 「.env 写的是 BAAI/bge-m3，实际用 …bge-base-zh-v1.5」 | 不用改，这是有意的强制对齐 |
 | Python 是 3.14+ | 「太新，torch 还没有对应轮子」 | 装 3.12 再用它跑 |
 | 模型下到一半断了 | 「第 N 次中断…3 秒后接着下」 | 不用管，会从断点续 |
-| 已存在的 venv 是坏版本 | 「Existing runtime uses an unsupported Python, rebuilding it」 | 不用管，`.cmd` 自己删掉重建 |
+| 已存在的 venv 是坏版本 | 「Existing runtime uses an unsupported Python, rebuilding it」/「现有运行时用的不是 3.10–3.13，删掉重建」 | 不用管，启动器自己删掉重建 |
 | 英文 Windows（代码页不是 936） | 没有报错——`.cmd` 先 `chcp 65001` 并把输出钉成 UTF-8 | 正常；若仍看到 `?`，是终端字体不支持中文，不影响运行 |
+| macOS/Linux 报 `bad interpreter: ^M` | 文件被按 Windows 行尾检出，`/bin/sh` 把 CR 当命令的一部分 | `.gitattributes` 已钉 `eol=lf`；老克隆重新检出：`git rm --cached -r . && git reset --hard` |
+| Debian/Ubuntu 建 venv 失败 | 「sudo apt install python3-venv」 | 装 `python3-venv`（精简镜像常缺这个包） |
 | 仓库里的快照换了（体积不同） | 无明显提示，直接重新解压一次 | 不用管，这是跟上新库；你自己 `--refresh-vectors` 建的库不会被覆盖 |
 
 缺 key 为什么直接拒绝启动、而不是警告后放行：页面能打开会让人以为一切正常，
@@ -244,6 +260,8 @@ contexts\teaching_assistant\start_local.cmd
 
 预热完成后它会**自己缩到任务栏**（不是消失了）。所以正常形态是：任务栏里留着一个
 `python.exe` 窗口，服务就在跑；要停就把它关掉，要回看日志就点开它。
+macOS/Linux 上没有"缩窗口"这一步（没有对应 API），前台就是前台：`Ctrl+C` 停服务，
+或者另开一个终端 `curl http://127.0.0.1:8000/health` 看它还活着没有。
 
 也正因为如此，**别把服务起在一个用完就收的临时终端里**——那个终端的生命周期
 就是服务的生命周期，窗口一收，下次刷新就是拒绝连接。
