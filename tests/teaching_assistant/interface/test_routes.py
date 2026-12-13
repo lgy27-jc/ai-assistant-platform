@@ -240,12 +240,12 @@ def test_blank_student_id_on_message_and_delete_endpoints(client, method):
 def test_ui_page_warms_up_model_in_background(client, monkeypatch):
     """打开试用页要顺带触发预热。
 
-    预热挂在页面上而不是第一问，是因为首次加载 25 秒起步，用户会以为卡死。
-    这条只锁「接线」：`/ui` 真的把 `warm_up` 排进了后台任务。
+    预热挂在页面上而不是第一问，是因为首次加载 20~90 秒，用户会以为卡死。
+    这条只锁「接线」：`/ui` 真的调了 `start_warm_up`，而且不等它跑完。
     预热本身的行为见 `infrastructure/test_warmup.py`。
     """
     called: list[str] = []
-    monkeypatch.setattr(routes, "warm_up", lambda: called.append("warm"))
+    monkeypatch.setattr(routes, "start_warm_up", lambda: called.append("warm"))
 
     response = client.get("/api/v1/teaching/ui")
 
@@ -253,3 +253,32 @@ def test_ui_page_warms_up_model_in_background(client, monkeypatch):
     # 页面必须照常返回，不能因为预热而变慢或失败
     assert "text/html" in response.headers["content-type"]
     assert called == ["warm"]
+
+
+def test_warmup_status_is_queryable_and_not_blocking(client, monkeypatch):
+    """页面靠 `/warmup` 判断能不能提问，所以它必须**立刻**返回状态。
+
+    这条防的是退化：有人图省事在这里直接调 `warm_up`，接口就会阻塞 60 秒，
+    页面轮询变成排队，比原来的干等更糟。
+    """
+    seen: list[str] = []
+
+    def fake_start() -> bool:
+        seen.append("start")
+        return True
+
+    monkeypatch.setattr(routes, "start_warm_up", fake_start)
+    monkeypatch.setattr(
+        routes,
+        "warmup_status",
+        lambda: {"status": "running", "elapsedSeconds": 3.2, "error": None},
+    )
+
+    response = client.get("/api/v1/teaching/warmup")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["status"] == "running"
+    assert data["elapsedSeconds"] == 3.2
+    # 空闲时顺手补一次触发，避免轮询先于 /ui 的预热而永远停在 idle
+    assert seen == ["start"]

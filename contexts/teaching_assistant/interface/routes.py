@@ -15,16 +15,17 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
 from shared.common.util.time_util import to_api_time
 from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params
 
 from ..domain.models import MessageRecord, SourceRef
-from ..infrastructure.warmup import warm_up
+from ..infrastructure.warmup import start_warm_up
+from ..infrastructure.warmup import status as warmup_status
 from .dependencies import ServiceDep
 from .schemas import (
     AskData,
@@ -87,14 +88,27 @@ def _message_item(record: MessageRecord) -> MessageItem:
 
 
 @router.get("/ui", include_in_schema=False, summary="答疑小助手页面（内部试用）")
-def ui(background: BackgroundTasks) -> FileResponse:
-    """返回试用页，并在**响应发出之后**后台预热模型。
+def ui() -> FileResponse:
+    """返回试用页，并顺手把预热排到后台线程。
 
-    预热挂在页面而不是第一问，是因为首次加载要 25 秒起步（见 `warmup.py`），
+    预热挂在页面而不是第一问，是因为首次加载要 20~90 秒（见 `warmup.py`），
     用户容易以为是卡死。页面本身不受影响：异常只会记日志，不会让页面打不开。
+    `start_warm_up` 立刻返回，所以这里不需要 BackgroundTasks——占着线程池
+    等 60 秒反而会挤掉同期的其它请求。
     """
-    background.add_task(warm_up)
+    start_warm_up()
     return FileResponse(_WEB_PAGE)
+
+
+@router.get("/warmup", include_in_schema=False, summary="预热状态（试用页轮询用）")
+def warmup_state() -> ApiResponse[Any]:
+    """页面每秒钟问一次：模型还要加载多久、能不能开始提问。
+
+    **空闲时顺手触发一次**：`/ui` 的预热是响应之后才排上的，轮询可能先到，
+    这里兜一下，页面就不会因为时序问题永远停在"加载中"。
+    """
+    start_warm_up()
+    return ok(warmup_status())
 
 
 @router.post("/ask", response_model=ApiResponse[AskData], summary="向助教提问")
