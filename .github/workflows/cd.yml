@@ -34,6 +34,7 @@ jobs:
           tar czf source.tar.gz \
             --exclude=.git --exclude=.github --exclude=.tmpsec \
             --exclude=frontend/node_modules --exclude='*.db' --exclude='__pycache__' \
+            --exclude=source.tar.gz --exclude=wheels/*.whl \
             .
           ls -lh source.tar.gz
 
