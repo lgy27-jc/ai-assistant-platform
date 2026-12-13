@@ -231,6 +231,19 @@
   }
   .send:hover { background: var(--brand-dark); }
   .send:disabled { opacity: .45; cursor: default; }
+  /* 预热条：加载没完之前挡在输入框上方，避免用户打在"假死"的框里干等 */
+  .warm {
+    max-width: 860px; margin: 0 auto 8px; font-size: 12px; color: #6f7b74;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .warm[hidden] { display: none; }
+  .warm .dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--brand);
+    flex: 0 0 6px; animation: breathing 1.2s ease-in-out infinite;
+  }
+  .warm.bad { color: #a2402f; }
+  .warm.bad .dot { background: #c0392b; animation: none; }
+  @keyframes breathing { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
   .hint {
     max-width: 860px; margin: 7px auto 0; font-size: 11px; color: #98a29c;
     display: flex; justify-content: space-between; gap: 10px;
@@ -286,6 +299,7 @@
     <div class="thread empty" id="thread"></div>
 
     <div class="composer">
+      <div class="warm" id="warm" hidden><span class="dot"></span><span id="warmText"></span></div>
       <div class="box">
         <textarea id="input" rows="1"
           placeholder="描述你的问题，例如「多头注意力和单头注意力有什么区别」"></textarea>
@@ -748,6 +762,62 @@
     el.style.height = Math.min(el.scrollHeight, 140) + "px";
   }
 
+  /* ---------------- 预热状态 ---------------- */
+  // 为什么锁输入框：冷盘加载要 60~90 秒，用户打字只要 10 秒，第一问还是干等同样久，
+  // 观感就是"点了没反应"。锁住并显示已加载秒数，把等待变成看得见的事。
+  // 注意这**不减少总耗时**，只是不再让人怀疑页面坏了。
+  var warmPolling = false;
+  var INPUT_PLACEHOLDER = $("input").placeholder;
+
+  function warmLock(on) {
+    $("input").disabled = on;
+    $("send").disabled = on;
+    $("input").placeholder = on ? "模型正在加载，马上就能提问…" : INPUT_PLACEHOLDER;
+  }
+
+  async function watchWarmUp() {
+    if (warmPolling) return;
+    warmPolling = true;
+    var began = Date.now();
+    var secs = 0;
+    warmLock(true);
+    $("warm").classList.remove("bad");
+    $("warm").hidden = false;
+    $("warmText").textContent = "正在加载课件模型…";
+
+    while (warmPolling) {
+      var st = null;
+      try { st = await api("/warmup"); } catch (e) { st = null; }
+
+      if (st && st.status === "done") {
+        warmPolling = false;
+        $("warm").hidden = true;
+        warmLock(false);
+        warmHintShown = true; // 已经预热完，第一问不必再提示"要等 1 分钟"
+        $("input").focus();
+        return;
+      }
+      if (st && st.status === "failed") {
+        warmPolling = false;
+        $("warm").classList.add("bad");
+        $("warmText").textContent = "模型没能提前加载，第一问会当场加载（会慢一些）";
+        warmLock(false);
+        return;
+      }
+      secs = Math.round((Date.now() - began) / 1000);
+      if (secs > 600) { // 兜底：十分钟还没完，别把输入框永远锁死
+        warmPolling = false;
+        $("warm").classList.add("bad");
+        $("warmText").textContent = "加载超时，先放开输入，第一问会自己加载";
+        warmLock(false);
+        return;
+      }
+      $("warmText").textContent =
+        "正在加载课件模型，已 " + secs + " 秒（首次启动约 1 分钟，之后每问 2~3 秒）";
+      await new Promise(function (r) { setTimeout(r, 1000); });
+    }
+  }
+
   /* ---------------- 绑定 ---------------- */
   $("sidText").textContent = SID;
   $("hintRight").textContent = "学员 " + SID;
@@ -777,6 +847,7 @@
   /* ---------------- 启动 ---------------- */
   (async function boot() {
     renderEmpty();
+    watchWarmUp();
     await loadSessions();
     var hashId = (location.hash.match(/^#s=(.+)$/) || [])[1] || params.get("s");
     if (hashId) {
