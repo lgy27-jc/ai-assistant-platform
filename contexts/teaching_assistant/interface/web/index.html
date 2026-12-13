@@ -312,6 +312,9 @@
 
   var state = { conv: null, sessions: [], titles: new Map(), busy: false };
   var hydrating = false;
+  // 首次提问要等模型加载（实测 25 秒起步，冷盘 1~2 分钟），只在第一问提示一次，
+  // 之后都走"正在检索课件"，否则用户分不清是在算还是卡死。
+  var warmHintShown = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -594,14 +597,16 @@
     return wrap;
   }
 
-  function pendingBlock() {
+  function pendingBlock(slowFirst) {
     var wrap = document.createElement("div");
     wrap.className = "turn bot";
     wrap.id = "pending";
     wrap.innerHTML =
       '<div class="ava">智</div>' +
       '<div class="body">' +
-        '<div class="meta">码帮智答疑<span class="sep">·</span>正在检索课件</div>' +
+        '<div class="meta">码帮智答疑<span class="sep">·</span>' +
+          (slowFirst ? "首次提问要先加载课件模型，约需 1 分钟" : "正在检索课件") +
+        "</div>" +
         '<div class="card"><div class="typing"><i></i><i></i><i></i></div></div>' +
       "</div>";
     return wrap;
@@ -705,7 +710,8 @@
     if (emptyEl) emptyEl.remove();
 
     thread.appendChild(userBlock(question));
-    var pending = pendingBlock();
+    var pending = pendingBlock(!warmHintShown);
+    warmHintShown = true;
     thread.appendChild(pending);
     scrollBottom();
 

@@ -17,13 +17,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import FileResponse
 
 from shared.common.util.time_util import to_api_time
 from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params
 
 from ..domain.models import MessageRecord, SourceRef
+from ..infrastructure.warmup import warm_up
 from .dependencies import ServiceDep
 from .schemas import (
     AskData,
@@ -86,7 +87,13 @@ def _message_item(record: MessageRecord) -> MessageItem:
 
 
 @router.get("/ui", include_in_schema=False, summary="答疑小助手页面（内部试用）")
-def ui() -> FileResponse:
+def ui(background: BackgroundTasks) -> FileResponse:
+    """返回试用页，并在**响应发出之后**后台预热模型。
+
+    预热挂在页面而不是第一问，是因为首次加载要 25 秒起步（见 `warmup.py`），
+    用户容易以为是卡死。页面本身不受影响：异常只会记日志，不会让页面打不开。
+    """
+    background.add_task(warm_up)
     return FileResponse(_WEB_PAGE)
 
 
