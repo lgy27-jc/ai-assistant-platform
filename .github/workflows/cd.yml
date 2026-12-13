@@ -100,6 +100,16 @@ jobs:
 
             cd "$DEPLOY_PATH/src"
 
+            # 预下载纯 CPU torch wheel 到构建上下文：Dockerfile 检测到本地 wheel 会直接用它，
+            # 避免 pip 在容器内从网络下载慢速 CDN 导致构建卡住（curl 下载更稳且可重试）。
+            mkdir -p wheels
+            TORCH_WHL="wheels/torch-2.14.1+cpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+            if [ ! -f "$TORCH_WHL" ]; then
+              curl -fsSL --retry 5 --retry-delay 3 -o "$TORCH_WHL" \
+                "https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+            fi
+            ls -lh wheels/
+
             echo "=== build backend (cpu torch via CN mirrors) ==="
             docker build \
               --build-arg TORCH_WHEEL=https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl \
