@@ -1,19 +1,34 @@
 FROM python:3.10-slim
 
+# 构建源可通过 build-arg 覆盖，默认指向国内镜像，便于 2G 服务器本地构建。
+# TORCH_WHEEL 必须是纯 CPU wheel（阿里云镜像的 +cpu 版，约 188MB，无 CUDA 依赖）；
+# 不能用通用 PyPI 的 torch，那会拉入 3GB+ 的 nvidia-* 依赖。
+ARG TORCH_WHEEL=https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl
+ARG PIP_INDEX=https://mirrors.aliyun.com/pypi/simple
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    PIP_TIMEOUT=20 \
+    PIP_RETRIES=10 \
     HF_HOME=/data/hf
 
 WORKDIR /app
 
 COPY requirements.txt ./
-# 2 核 2G 部署：先装 CPU 版 torch，避免 sentence-transformers 拉入约 3GB 的 CUDA 依赖。
-# PyTorch 作主索引取 +cpu wheel，PyPI 作额外索引提供通用构建依赖（如 flit_core）。
-RUN pip install --no-cache-dir "torch==2.14.1+cpu" \
-      --index-url https://download.pytorch.org/whl/cpu \
-      --extra-index-url https://pypi.org/simple \
-    && pip install --no-cache-dir -r requirements.txt
+# 2 核 2G 部署：先装纯 CPU 版 torch（无 CUDA 依赖），再用通用源装其余依赖。
+# 优先用构建上下文里预置的 wheels/torch-cpu.whl（服务器本地构建，避免慢速网络下载卡死）；
+# 没有该文件时回退到 TORCH_WHEEL URL（CI 构建）。
+# 第一条命令不能加通用 PyPI 源，否则 pip 会选到带 nvidia-* 的 CUDA 版。
+COPY wheels/ /tmp/wheels/
+RUN WHEEL=$(ls /tmp/wheels/*.whl 2>/dev/null | head -1); \
+    if [ -n "$WHEEL" ]; then \
+      pip install --no-cache-dir "$WHEEL"; \
+    else \
+      pip install --no-cache-dir "${TORCH_WHEEL}"; \
+    fi \
+    && pip install --no-cache-dir -r requirements.txt --index-url "${PIP_INDEX}" \
+    && rm -rf /tmp/wheels
 
 COPY . .
 
