@@ -135,6 +135,22 @@
 .profile-activity dt { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .profile-activity .icon { width: 18px; color: var(--blue); }
 .profile-activity dd { margin: 0; color: var(--ink); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.profile-student-id { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.profile-login, .profile-actions { padding: 0 var(--pad) 18px; }
+.profile-login { display: grid; gap: 12px; }
+.profile-login label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.profile-login input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.profile-login .notice { margin: 0; }
+.profile-dialog .profile-login button[type="submit"], .profile-dialog .profile-actions button {
+  display: inline-flex;
+  width: auto;
+  min-height: 40px;
+  padding-inline: 18px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.profile-actions { padding-top: 6px; }
+.logout-button { margin-top: 10px; font-size: 13px; }
 .center-content { min-width: 0; min-height: 0; }
 .workspace, .learning-section {
   display: flex;

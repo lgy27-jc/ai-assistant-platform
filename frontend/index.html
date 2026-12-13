@@ -138,6 +138,7 @@
           <button class="profile-button" type="button" aria-label="用户信息" title="用户信息" aria-haspopup="dialog" aria-controls="user-info">
             <span data-icon="user"></span><span>用户信息</span>
           </button>
+          <button class="logout-button button secondary" type="button" data-action="logout" hidden>退出登录</button>
         </div>
         <div class="center-content"></div>
         <dialog id="user-info" class="profile-dialog" aria-labelledby="profile-heading">
@@ -150,10 +151,20 @@
           <div class="profile-identity">
             <div>
               <strong></strong>
-              <span>学员 ID　<bdi></bdi></span>
+              <span>账号　<bdi></bdi></span>
+              <small class="profile-student-id">学员 ID　<bdi></bdi></small>
             </div>
           </div>
+          <form class="profile-login" hidden>
+            <label>手机号<input name="mobile" type="tel" inputmode="tel" autocomplete="username" required></label>
+            <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+            <p class="notice" role="alert" hidden></p>
+            <button class="button primary" type="submit">登录</button>
+          </form>
           <div class="profile-activity" role="status"></div>
+          <div class="profile-actions">
+            <button class="button secondary" type="button" data-action="profile-logout" hidden>退出登录</button>
+          </div>
         </dialog>
       </section>
     </template>

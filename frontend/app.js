@@ -6,6 +6,7 @@ import { salesCourses } from "./sales-courses.js";
 import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
 import { newId, readLocal, resolveSettings, writeLocal } from "./config.js";
+import { login, logout, normalizeProfile, profile as fetchProfile, study as fetchStudy, token as mbzToken } from "./mbz-session.js";
 import { mountMyCourses } from "./my-courses.js";
 import { createPracticeView } from "./practice.js";
 import { formatDate, icon } from "./ui.js";
@@ -44,15 +45,87 @@ let scrollFrame;
 
 function setupProfile(frame) {
   const dialog = frame.querySelector("#user-info");
-  const name = settings.mode === "demo" ? "演示学员" : "学员";
-  frame.querySelector(".center-identity").textContent = `${name} · ${settings.studentId}`;
-  dialog.querySelector(".profile-identity strong").textContent = name;
-  dialog.querySelector(".profile-identity bdi").textContent = settings.studentId;
-
+  const identity = frame.querySelector(".center-identity");
+  const nameNode = dialog.querySelector(".profile-identity strong");
+  const accountNode = dialog.querySelector(".profile-identity bdi");
+  const studentNode = dialog.querySelector(".profile-student-id bdi");
+  const loginForm = dialog.querySelector(".profile-login");
+  const loginError = loginForm.querySelector(".notice");
+  const logoutButtons = frame.querySelectorAll('[data-action="logout"], [data-action="profile-logout"]');
   const activity = dialog.querySelector(".profile-activity");
+  let user = readLocal("mbz-profile", null);
   let loading = false;
+
+  function renderUser() {
+    const name = user?.name || (settings.mode === "demo" ? "演示学员" : "未登录");
+    const account = user?.phone || "";
+    identity.textContent = account ? `${name} · ${account}` : `${name} · 点击用户信息登录`;
+    nameNode.textContent = name;
+    accountNode.textContent = account || "未登录";
+    studentNode.textContent = settings.studentId;
+    loginForm.hidden = Boolean(user);
+    logoutButtons.forEach(button => { button.hidden = !user; });
+    activity.hidden = !user;
+  }
+
+  async function refreshProfile() {
+    if (!mbzToken()) return;
+    try {
+      const result = normalizeProfile(await fetchProfile(), user?.phone || "");
+      user = { ...result, vip: result.vip ?? user?.vip };
+      writeLocal("mbz-profile", user);
+      const study = await fetchStudy().catch(() => null);
+      if (study) writeLocal("mbz-study", study);
+    } catch (error) {
+      if (error.unauthorized) {
+        logout();
+        user = null;
+      }
+    }
+    renderUser();
+  }
+
+  loginForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    loginError.hidden = true;
+    const mobile = loginForm.elements.mobile.value.trim();
+    const password = loginForm.elements.password.value;
+    if (!mobile || !password) return;
+    const submit = loginForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    submit.textContent = "登录中…";
+    try {
+      await login(mobile, password);
+      user = normalizeProfile(await fetchProfile(), mobile);
+      writeLocal("mbz-profile", user);
+      writeLocal("mbz-study", await fetchStudy().catch(() => null));
+      writeLocal("settings", { ...settings, studentId: user.phone || mobile });
+      location.reload();
+    } catch (error) {
+      loginError.textContent = error.message;
+      loginError.hidden = false;
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "登录";
+    }
+  });
+
+  function signOut() {
+    logout();
+    localStorage.removeItem("mabangzhi:mbz-profile");
+    localStorage.removeItem("mabangzhi:mbz-study");
+    user = null;
+    activity.textContent = "";
+    renderUser();
+  }
+
+  frame.addEventListener("click", event => {
+    if (event.target.closest('[data-action="logout"], [data-action="profile-logout"]')) signOut();
+  });
+
   frame.querySelector(".profile-button").addEventListener("click", async () => {
     dialog.showModal();
+    if (!user) return;
     if (loading) return;
     loading = true;
     activity.textContent = "正在加载学习记录…";
@@ -72,6 +145,9 @@ function setupProfile(frame) {
       loading = false;
     }
   });
+
+  renderUser();
+  void refreshProfile();
 }
 
 function renderCenter(page) {

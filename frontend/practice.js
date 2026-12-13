@@ -122,12 +122,14 @@ export function createPracticeView(api, sessionType) {
   let busy = "";
   let taskError = "";
 
+  // 一个课程模块就是一个章节：按 courseId 分组，章节名直接用课程标题。
   function groupChapters(videos) {
     const groups = new Map();
     for (const video of videos) {
-      if (!video.chapterId) continue;
-      if (!groups.has(video.chapterId)) groups.set(video.chapterId, []);
-      groups.get(video.chapterId).push(video);
+      const key = courseId || video.courseId;
+      if (!key) continue;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(video);
     }
     return groups;
   }
@@ -154,8 +156,8 @@ export function createPracticeView(api, sessionType) {
   }
 
   function chapterField() {
-    const options = Array.from(chapters, ([id, group]) => {
-      const label = group[0].chapterTitle || `${group[0].title}（首节）`;
+    const options = Array.from(chapters, ([id]) => {
+      const label = courseList.find((course) => course.courseId === id)?.title || "本章课程";
       return `<option value="${escape(id)}" ${id === chapterId ? "selected" : ""}>${escape(label)}</option>`;
     });
     return picker("练习章节", "chapterId", options, icon("book"));
