@@ -225,6 +225,10 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 - 开关：`MBZ_PUBLIC_CATALOG_ENABLED=false` 关闭装配（测试默认关闭）；
   `MBZ_TOKEN` / `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD` 任一存在即走已购模式；
   `MBZ_TOKEN_TTL_MINUTES` 控制 token 缓存（默认 30 分钟）。
+- **生产已购数据同步**：真实学生需要有 `student_course` 已购记录才能出题/考试。
+  用 `python -m scripts.sync_purchased_courses --student-id stu_1`（凭据走 `MBZ_*`
+  环境变量）或多个学生用 `--mapping students.json`，从码帮主已购接口拉取并幂等
+  写入 `student_course`；`--purge-missing` 才删除接口已不再返回的记录（默认只增不改）。
 - 销售本地演示建议 `SALES_FAQ_MODE=markdown`；完整变量见 [.env.example](.env.example)。
 - 真实数据冒烟：`MBZ_LIVE_SMOKE=1 pytest tests/composition/test_live_mbz_smoke.py -q`；
   快速检查：`python -m scripts.check_llm`（真实 DeepSeek）、`python -m scripts.check_mbz`（课程目录）。
