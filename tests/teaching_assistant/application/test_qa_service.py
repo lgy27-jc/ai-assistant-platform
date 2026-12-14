@@ -4,6 +4,7 @@ from datetime import datetime
 
 import pytest
 
+from contexts.teaching_assistant.application import qa_service
 from contexts.teaching_assistant.application.qa_service import TeachingQaService
 from contexts.teaching_assistant.domain.models import (
     FALLBACK_ANSWER,
@@ -419,8 +420,12 @@ def test_follow_up_borrows_previous_question_for_retrieval():
     assert "列表可变，元组不可变。" in llm.calls[0]["prompt"]
 
 
-def test_independent_question_does_not_borrow_history():
-    """「微积分怎么求导」很短，但它是新话题，不能借上文。"""
+def test_independent_question_does_not_borrow_history_for_retrieval():
+    """「微积分怎么求导」自带对象，是独立问题，检索词不能拼上一轮。
+
+    历史仍然带着（见下一条），但**检索**不能借：借了会把上一轮的话题词混进
+    向量查询，实测能把封装类的题拉去 Anaconda。
+    """
     repository = StubRepository(recent=_history(("user", "列表和元组有什么区别？")))
     retriever = StubRetriever([_hit()])
 
@@ -429,6 +434,44 @@ def test_independent_question_does_not_borrow_history():
     )
 
     assert retriever.calls == [("微积分怎么求导", 3, 0.5)]
+
+
+def test_history_sits_after_contexts_in_prompt():
+    """历史必须在**资料之后**：放最前面会让模型判成跑题、只输出 NO_CONTENT。
+
+    12-14 实测（768）：同一问题、同一份资料，历史在前 → NO_CONTENT；挪到资料
+    后面 → 正常作答；只留上一轮问题（更短）也照样 NO_CONTENT。所以这不是排版
+    偏好，是唯一挡住那个误判的机制，谁把 `{history}` 挪回开头这条就会挂。
+    """
+    repository = StubRepository(
+        recent=_history(("user", "集合怎么去重"), ("assistant", "集合适合去重。"))
+    )
+    llm = FakeLLMAdapter(["答案"])
+
+    _service(StubRetriever([_hit()]), repository, llm).ask(
+        student_id="stu_1", question="Python 的封装", conversation_id="conv_1"
+    )
+
+    prompt = llm.calls[0]["prompt"]
+    assert "对话上文" in prompt, "历史必须带着：不带它，漏判的短追问会照着跑偏的资料编答案"
+    assert prompt.index("课程资料") < prompt.index("对话上文")
+    assert prompt.index("对话上文") < prompt.index("回答要求")
+
+
+@pytest.mark.parametrize("question", ["再举个例子", "举个例子", "为什么", "详细点", "再说说"])
+def test_bare_follow_up_phrase_borrows_context(question):
+    """整句就是追问、自己没主题词的，必须借上文。
+
+    12-14 实测：「再举个例子」不被认成追问时，检索命中「7.5 再看一个非常常见的
+    例子」，模型就照着**广播规则**作答——答错了话题却不兜底，比兜底更危险。
+    """
+    assert qa_service._needs_context(question) is True
+
+
+@pytest.mark.parametrize("question", ["集合怎么去重", "为什么列表不可变", "举个关于封装的具体例子"])
+def test_question_with_own_subject_is_not_follow_up(question):
+    """自带主题的句子不算追问——「怎么/为什么」出现在有对象的句子里时不能借上文。"""
+    assert qa_service._needs_context(question) is False
 
 
 def test_other_word_is_not_treated_as_pronoun():

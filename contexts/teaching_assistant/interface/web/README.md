@@ -1,7 +1,13 @@
 # 试用页接入说明（前端）
 
-`index.html` 不是前端工程：它是**一个单文件 HTML**，由 FastAPI 直接返回给浏览器。
+试用页是**两跳**：`/ui` 返回一个几十字节的跳转页（顺手把预热排到后台），真正的前端是
+仓库里的 `frontend/`（免构建的静态 SPA），由后端在 `/api/v1/teaching/preview/` **同源托管**。
 没有 npm、没有构建、没有独立端口，改完存盘刷新即可生效（`--reload` 模式下甚至不用重启）。
+
+**为什么从「另起静态服务」改成同源托管**：原跳转页写死后端 8000、前端 5173，
+要求用户另外跑 `python -m http.server 5173`；只起后端时那个地址直接 404（实测）。
+更麻烦的是后端一换端口，页面能打开但接口全连不上——因为前端把 API 地址钉死在 `:8000`。
+同源之后 `site.origin` 就是真实端口，换端口自动跟随，也不需要第二个进程。
 
 本文档只讲「地址从哪来、要改改哪里」，接口字段以 `docs/api-contract.md` §2 为准。
 
@@ -11,28 +17,46 @@
 
 | 层 | 写在哪 | 当前值 | 说明 |
 |---|---|---|---|
-| 页面路径 | `contexts/teaching_assistant/interface/routes.py` 中 `@router.get("/ui")` | `/ui` | 这个端点不进 OpenAPI（`include_in_schema=False`），因为它不是契约的一部分 |
+| 页面入口 | `contexts/teaching_assistant/interface/routes.py` 中 `@router.get("/ui")` | `/ui` | 这个端点不进 OpenAPI（`include_in_schema=False`），因为它不是契约的一部分 |
 | 路由前缀 | `api/routes/__init__.py` 中 `"contexts.teaching_assistant.interface.routes", "/api/v1/teaching"` | `/api/v1/teaching` | **公共层**，改动要找组长 |
 | 主机与端口 | 启动命令，不在代码里 | `--port 8000` | 见 `README.md` 的「60 秒启动」 |
 
-页面自己调接口的基址是第四处，写在 HTML 里：
+还有第四处：前端的挂载点。
 
-```javascript
-// contexts/teaching_assistant/interface/web/index.html（约第 308 行）
-var API = "/api/v1/teaching";
+```python
+# contexts/teaching_assistant/interface/routes.py
+router.mount("/preview", StaticFiles(directory=str(_FRONTEND_DIR), html=True))
 ```
 
-它是**同源相对路径**，所以端口变了、换机器、换 IP 都不用改这里。
+跳转页用它**相对**寻址：
+
+```javascript
+// contexts/teaching_assistant/interface/web/index.html
+location.replace("./preview/index.html#center/teaching");
+```
+
+`/ui` 在 `/api/v1/teaching/` 下，所以 `./preview/` 正好落在挂载点。
+这里**不许写死端口**——这条链能跨端口工作，全靠它是相对路径。改动挂载路径时，
+`index.html` 里的 `./preview/` 必须同步改，否则跳转 404。
+
+前端自己调接口的基址在 `frontend/config.js`：
+
+```javascript
+baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000"
+```
+
+非 5173 时取 `site.origin`，也就是当前页面的源，所以端口变了、换机器、换 IP 都不用改这里。
 
 ## 二、按目的改哪里
 
 | 目的 | 改哪里 | 要注意 |
 |---|---|---|
-| 换端口 | 只改启动命令里的 `--port` | 其他一处都不用动 |
-| 让别人从局域网访问 | 启动时加 `--host 0.0.0.0` | 同时确认防火墙放行该端口 |
-| 改路由前缀（`/api/v1` → `/v2`） | `api/routes/__init__.py` **和** `index.html` 里的 `var API` | **两处必须同步**。只改一处，页面能打开，但所有请求 404 |
-| 改页面路径（`/ui` → 别的） | `routes.py` 的 `@router.get("/ui")` | 只是路径，不影响接口 |
-| 改页面样式或交互 | 只改 `index.html` | 单文件，无依赖、无 CDN，断网可用 |
+| 换端口 | 只改启动命令里的 `--port` | 同源托管 + `site.origin`，其他一处都不用动 |
+| 改前端页面/样式 | `frontend/` 下的文件 | 免构建、无 CDN，存盘刷新即生效 |
+| 改入口跳转 | `interface/web/index.html` | 必须保持**相对路径**，写死端口就回到死链 |
+| 改挂载点（`/preview` → 别的） | `routes.py` 的 `mount` **和** `index.html` 里的 `./preview/` | **两处必须同步**，只改一处跳转就 404 |
+| 改路由前缀（`/api/v1` → `/v2`） | 公共层，找组长 | 相对路径会自动跟随，前端不用改 |
+| 让别人从局域网访问 | 启动时加 `--host 0.0.0.0` | ⚠️ 无鉴权、`sid` 即身份，等于把该学员会话全公开，别放到公网 |
 
 ## 三、页面用到的接口
 
@@ -49,15 +73,19 @@ var API = "/api/v1/teaching";
 
 `conversationId` 必须属于该 `studentId`：拿别人的 ID 提问返回 404/40400，且不会写入任何消息，前端按「会话不存在」处理即可。
 
-## 四、sid 的取值顺序
+## 四、sid（学员 ID）从哪来
 
-```javascript
-var SID = params.get("sid") || localStorage.getItem("mpz_sid") || "stu_1";
-```
+**URL 上的 `?sid=` 已经不起作用了**，保留它只是为了旧链接不报错。
 
-优先级是 **URL 参数 > localStorage > 默认 `stu_1`**，且取到的值会写回 localStorage。
+现在的取值只有两条路，都在前端里：
 
-所以第一次用 `?sid=stu_2` 打开后，之后不带参数再开还是 `stu_2`。要换人测试必须带参数，或者清 localStorage。
+1. 默认 `stu_1`（`frontend/config.js` 的 `studentId`）；
+2. 前端自己存下来的设置——`localStorage["mabangzhi:settings"].studentId`，
+   登录后会被手机号覆盖（`app.js` 里的 `mbzUser.phone`）。
+
+所以**要换学员测试，得清掉浏览器的 `mabangzhi:settings`**，或者在前端里重新登录，
+改 URL 没用了。这跟旧的单文件页面不同：旧页面是 `params.get("sid") || localStorage["mpz_sid"] || "stu_1"`，
+那套代码已经随 `index.html` 重写一起删掉了。
 
 ## 五、实测表现（2026-12-12，7 个课程集合 / 1012 块）
 
@@ -238,7 +266,7 @@ contexts\teaching_assistant\start_local.cmd
 
 | 现象 | 启动器说什么 | 怎么办 |
 |---|---|---|
-| 8000 有人在听但 `/health` 不通 | 「两种可能：别的程序占着／本项目的旧服务卡住了」 | 换 `--port 8001`，或关掉旧服务窗口 |
+| 8000 有人在听但 `/health` 不通 | 「两种可能：别的程序占着／本项目的旧服务卡住了」 | **先关掉任务栏里那个 python 窗口**再启动。别直接换 `--port`：两个实例共用 `./milvus.db`，milvus-lite 单进程独占，新实例会抢锁失败、第一问直接 500 |
 | `.env` 里 key 是空的 | 「配置不完整，先别起服务」，**并拒绝启动** | 填上 `DEEPSEEK_API_KEY` 再重启 |
 | `.env` 写的是旧模型 | 「.env 写的是 BAAI/bge-m3，实际用 …bge-base-zh-v1.5」 | 不用改，这是有意的强制对齐 |
 | Python 是 3.14+ | 「太新，torch 还没有对应轮子」 | 装 3.12 再用它跑 |

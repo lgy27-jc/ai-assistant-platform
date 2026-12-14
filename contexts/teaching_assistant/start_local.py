@@ -44,6 +44,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -639,10 +640,59 @@ def launch_service(python: str, port: int, folder: Path | None = None) -> subpro
         return None
 
 
-def wait_ready(base_url: str, timeout: float) -> str:
-    """轮询 /warmup，直到 done / failed / 超时。返回最终状态。
+@dataclass(frozen=True)
+class WarmUpResult:
+    """预热轮询的最终结果。
+
+    为什么不只返回状态字符串：`failed` 也需要知道**为什么**失败，才能把
+    "Open local milvus failed" 翻成"向量库被另一个实例占着"。状态之外的
+    两个时间也分开记——`elapsed` 是服务进程自己算的预热耗时（复用别人起的
+    实例时那是它**上次**的数），`polled` 是本次真等了几秒。
+    """
+
+    status: str  # done / failed / timeout
+    elapsed: float | None = None
+    error: str | None = None
+    polled: float = 0.0
+
+
+# 向量库被占用的报错标志。milvus-lite 是单进程独占的文件数据库，第二个实例
+# 拿到的是文件锁失败，pymilvus 原样抛出 `ConnectionConfigException:
+# (code=1, message=Open local milvus failed...)`，普通用户读不出这层意思。
+_VECTOR_LOCK_HINTS = (
+    "open local milvus",
+    "connectionconfigexception",
+    "failed to open database",
+)
+
+
+def warmup_advice(error: str) -> str:
+    """把预热错误翻成"现在该做什么"；翻不出来就返回空串，不猜。
+
+    只翻译有确证的一类（向量库抢锁，12-14 实测：8021 在跑时起 8022，预热
+    6.8 秒后 failed、第一问 500）。其余错误照原样打印，编造建议比不给更糟。
+    """
+    low = (error or "").lower()
+    if not any(hint in low for hint in _VECTOR_LOCK_HINTS):
+        return ""
+    return (
+        "  原因：向量库被另一个进程占着。milvus.db 是单进程独占的文件数据库，"
+        "两个实例不能共用一份。\n"
+        "  影响：不是变慢——第一问会直接报错。\n"
+        "  只想用一个：关掉任务栏里旧的 python 服务窗口，再启动一次。\n"
+        "  要同时跑两个：启动前把 MILVUS_URI 指到另一份库（例如 ./milvus_8022.db），"
+        "会重新解压一次快照，约 100 秒。"
+    )
+
+
+def wait_ready(base_url: str, timeout: float) -> WarmUpResult:
+    """轮询 /warmup，直到 done / failed / 超时。
 
     `/warmup` 在空闲时会顺手触发预热，所以这个函数同时也是"开始预热"的开关。
+
+    **不在这里打印"已就绪"**：同一个 `done` 有两种含义（刚加载完 20 秒 /
+    复用一个早就预热好的实例，等了 0.6 秒），只有调用方知道是哪种。
+    之前在这里统一打"模型已就绪，用时约 24.3 秒"，复用时会让人以为又等了一遍。
     """
     began = time.time()
     last_print = -1.0
@@ -650,17 +700,47 @@ def wait_ready(base_url: str, timeout: float) -> str:
         data = _get_json(f"{base_url}/api/v1/teaching/warmup")
         if data and data.get("code") == 0:
             state = data.get("data") or {}
-            status = state.get("status")
+            status = str(state.get("status") or "")
             if status in ("done", "failed"):
-                print(f"\r模型已就绪，用时约 {state.get('elapsedSeconds')} 秒" + " " * 20)
-                return str(status)
+                elapsed = state.get("elapsedSeconds")
+                return WarmUpResult(
+                    status=status,
+                    elapsed=float(elapsed) if elapsed is not None else None,
+                    error=state.get("error"),
+                    polled=round(time.time() - began, 1),
+                )
             secs = int(time.time() - began)
             if secs != last_print and secs % 2 == 0:
                 last_print = secs
                 print(f"\r正在加载课件模型… {secs} 秒", end="", flush=True)
         time.sleep(1)
-    print(f"\r预热等待超时（{timeout:.0f} 秒），页面仍可打开，第一问会自己加载")
-    return "timeout"
+    return WarmUpResult(status="timeout", polled=round(time.time() - began, 1))
+
+
+def report_warmup(result: WarmUpResult, *, reused: bool) -> None:
+    """把预热结果说成人话。四种情况分开，一种都不许混。
+
+    为什么值得单拆一个函数：之前 `done` 和 `failed` 都打印"模型已就绪"，
+    12-14 实测里后者接着第一问就 500，用户拿着"已就绪"去问，以为是自己的问题。
+    文案的对错在这里和在业务代码里一样重要——它决定了用户下一步做什么。
+    """
+    clear = " " * 24  # 抹掉进度行：`\r` 只回到行首，不清尾
+    if result.status == "done":
+        if reused:
+            print(f"\r服务已就绪：复用端口上已在跑的实例，本次等了 {result.polled:.0f} 秒"
+                  f"（没有重新加载模型）{clear}")
+        else:
+            took = f"{result.elapsed:.0f} 秒" if result.elapsed is not None else "不到 1 秒"
+            print(f"\r模型已就绪，用时约 {took}{clear}")
+    elif result.status == "failed":
+        print(f"\r预热失败：{result.error or '服务没有给出原因'}{clear}")
+        advice = warmup_advice(result.error or "")
+        if advice:
+            print(advice)
+        else:
+            print("  页面能打开，第一问会重新加载一次（会较慢）；再失败时页面里会有具体报错。")
+    else:
+        print(f"\r预热等待超时（{result.polled:.0f} 秒），页面仍可打开，第一问会自己加载{clear}")
 
 
 def minimize_console(pid: int) -> bool:
@@ -807,18 +887,18 @@ def main(argv: list[str] | None = None) -> int:
             print("服务 120 秒内没起来，看那个新开的服务窗口里的报错")
             return 1
 
-    status = wait_ready(base, args.timeout)
+    reuse = proc is None  # 能走到这里 proc 还是 None，说明端口上本来就有服务在跑
+    result = wait_ready(base, args.timeout)
+    report_warmup(result, reused=reuse)
 
     # 只在新起服务、且预热成功时最小化：失败要留着窗口看报错，
     # 复用别人的服务则不能去动人家窗口。
-    if proc is not None and status == "done" and not args.keep_console:
+    if proc is not None and result.status == "done" and not args.keep_console:
         if minimize_console(proc.pid):
             print("服务窗口已最小化，要回看日志点任务栏的那个窗口；")
             print("要停服务就关掉它。")
 
     url = f"{base}/api/v1/teaching/ui?sid={args.sid}"
-    if status == "failed":
-        print("预热失败：页面能打开，但第一问会当场加载（会较慢）")
     if args.no_browser:
         print(f"页面地址：{url}")
     else:

@@ -31,12 +31,16 @@ _SYSTEM_PROMPT = (
     "不要引入资料以外的知识，不要编造例子、数字或结论。"
 )
 
-_ANSWER_TEMPLATE = """{history}课程资料（按相关度排序）：
+# 历史段的位置在**资料之后**，这是实测结论不是审美：12-14 用 768 跑同一问题、
+# 同一份资料，只改历史位置——放最前面输出 NO_CONTENT（判成跑题），挪到资料后面
+# 正常作答。原因是资料里相关的那条常排第 4，前面是跨课程噪音，历史排在开头会把
+# 模型注意力锚到上一轮话题；放到后面时它先读资料，历史只用来解析指代。
+_ANSWER_TEMPLATE = """课程资料（按相关度排序）：
 {contexts}
 
 问题：{question}
 
-回答要求：
+{history}回答要求：
 1. 只依据上面的资料，不要引入资料以外的知识，不要推测；
 2. 第一句先给结论，再分点说明；
 3. 不要复述全部资料，只讲与问题相关的部分；
@@ -68,6 +72,20 @@ _PRONOUNS = ("它", "他", "她", "这个", "那个", "这些", "那些", "上�
 # 短追问的结尾语气词：「优势呢」「有什么区别吗」这类省略了主语的问法。
 _FOLLOW_UP_TAILS = ("呢", "吗", "吧")
 _FOLLOW_UP_MAX_CHARS = 8
+
+# 整句就是个追问、自己不含任何主题词的问法。**不能靠"含「怎么 / 为什么」就借上文"**：
+# 「集合怎么去重」自带对象，属独立问题，借上文会把上一轮的话题词混进检索词。
+# 只有「为什么」单独成句时才真需要上一轮提供对象。
+_FOLLOW_UP_EXACT = frozenset(
+    {
+        "为什么", "为啥", "怎么", "如何", "然后", "接着", "继续说", "详细点",
+        "具体点", "举个例子", "再举个例子", "举个例", "再来一个", "再说说", "展开说说",
+    }
+)
+# 这些开头且不超过 8 字：主题只能来自上一轮（「再举一个例子」「详细说说」）。
+# 12-14 实测：「再举个例子」不被认成追问时，检索会命中「7.5 再看一个非常常见的例子」
+# 并**照着广播规则作答**——比退兜底更糟，用户会以为答对了。
+_FOLLOW_UP_PREFIXES = ("再举", "举个", "详细说", "具体说", "展开说", "多说", "再说")
 
 # 模型判定「资料完全答不了」时输出的机器标记（prompt 里指定，便于程序判定）。
 # 为什么不用「课程资料里没有相关内容」这类措辞匹配：模型经常在一句话里说
@@ -124,11 +142,13 @@ def _needs_context(question: str) -> bool:
     if any(word in probe for word in _PRONOUNS):
         return True
     core = text.rstrip("？?。！!～~ ")
-    return (
-        len(core) <= _FOLLOW_UP_MAX_CHARS
-        and bool(core)
-        and core.endswith(_FOLLOW_UP_TAILS)
-    )
+    if not core:
+        return False
+    if core in _FOLLOW_UP_EXACT:
+        return True
+    if len(core) <= _FOLLOW_UP_MAX_CHARS and core.startswith(_FOLLOW_UP_PREFIXES):
+        return True
+    return len(core) <= _FOLLOW_UP_MAX_CHARS and core.endswith(_FOLLOW_UP_TAILS)
 
 
 def _declares_no_content(answer: str) -> bool:
@@ -227,7 +247,8 @@ class TeachingQaService:
 
         # 检索词：追问时把上一轮问题并进来，否则「它俩哪个更快」这种句子没有主题词，
         # 向量检索无从下手；并进来之后主题词由上一轮提供，当前问句负责限定角度。
-        query = f"{prev_question} {text}" if prev_question and _needs_context(text) else text
+        follow_up = _needs_context(text)
+        query = f"{prev_question} {text}" if prev_question and follow_up else text
         hits = self._retriever.search(
             query, top_k=self._top_k, score_threshold=self._score_threshold
         )
@@ -240,6 +261,9 @@ class TeachingQaService:
 
         sources: list[SourceRef] = []
         if hits:
+            # 历史总是带着——干扰已经靠"放在资料之后"解决（见 `_ANSWER_TEMPLATE`）。
+            # 试过更省事的「不是追问就不带」，NO_CONTENT 确实没了，但「再举个例子」
+            # 这类漏判的短追问会直接照着跑偏的检索结果编答案，比兜底更危险。
             answer = self._generate(text, hits, history)
             if _declares_no_content(answer):
                 # 模型判定资料完全答不了 → 检索到的切片就是噪音，退回契约固定文案

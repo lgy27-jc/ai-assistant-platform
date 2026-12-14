@@ -32,7 +32,7 @@ def test_wait_ready_stops_when_warmup_finishes(monkeypatch):
     )
     monkeypatch.setattr(start_local, "_get_json", lambda url, timeout=5.0: next(calls))
 
-    assert start_local.wait_ready("http://x", timeout=30) == "done"
+    assert start_local.wait_ready("http://x", timeout=30).status == "done"
 
 
 def test_minimize_console_tolerates_missing_window():
@@ -56,7 +56,7 @@ def test_wait_ready_gives_up_on_failed(monkeypatch):
 
     monkeypatch.setattr(start_local, "_get_json", fake_get)
 
-    assert start_local.wait_ready("http://x", timeout=300) == "failed"
+    assert start_local.wait_ready("http://x", timeout=300).status == "failed"
 
 
 def test_wait_ready_survives_unreachable_service(monkeypatch):
@@ -64,7 +64,83 @@ def test_wait_ready_survives_unreachable_service(monkeypatch):
     replies = iter([None, None, {"code": 0, "data": {"status": "done", "elapsedSeconds": 9.0}}])
     monkeypatch.setattr(start_local, "_get_json", lambda url, timeout=5.0: next(replies))
 
-    assert start_local.wait_ready("http://x", timeout=10) == "done"
+    assert start_local.wait_ready("http://x", timeout=10).status == "done"
+
+
+def test_wait_ready_carries_upstream_error(monkeypatch):
+    """失败原因要带出来：只回一个 failed，调用方就没法给建议，用户只能看堆栈。"""
+    monkeypatch.setattr(
+        start_local,
+        "_get_json",
+        lambda url, timeout=5.0: {
+            "code": 0,
+            "data": {
+                "status": "failed",
+                "elapsedSeconds": 6.8,
+                "error": "ConnectionConfigException: (code=1, message=Open local milvus failed)",
+            },
+        },
+    )
+    result = start_local.wait_ready("http://x", timeout=30)
+    assert result.status == "failed"
+    assert "Open local milvus failed" in (result.error or "")
+    assert result.elapsed == 6.8
+
+
+def test_report_failed_never_says_ready(capsys):
+    """12-14 实测的坑：failed 也打"模型已就绪"，用户信了，第一问直接 500。"""
+    start_local.report_warmup(
+        start_local.WarmUpResult(status="failed", error="boom", polled=6.8), reused=False
+    )
+    out = capsys.readouterr().out
+    assert "预热失败" in out
+    assert "就绪" not in out
+
+
+def test_report_vector_lock_gives_actionable_advice(capsys):
+    """抢锁必须说清"不是变慢、是会报错"，并给出两条能立刻做的路。"""
+    start_local.report_warmup(
+        start_local.WarmUpResult(
+            status="failed",
+            error="ConnectionConfigException: (code=1, message=Open local milvus failed)",
+            polled=6.8,
+        ),
+        reused=False,
+    )
+    out = capsys.readouterr().out
+    assert "另一个进程" in out
+    assert "不是变慢" in out
+    assert "MILVUS_URI" in out
+
+
+def test_report_unknown_failure_does_not_invent_advice(capsys):
+    """翻不出来的错误不许编建议：猜错的指导比没有更浪费时间。"""
+    start_local.report_warmup(
+        start_local.WarmUpResult(status="failed", error="KeyError: 'foo'"), reused=False
+    )
+    out = capsys.readouterr().out
+    assert "KeyError" in out
+    assert "MILVUS_URI" not in out
+
+
+def test_report_reuse_does_not_replay_last_warmup_time(capsys):
+    """复用已有实例时那个 24.3 秒是它**上次**的，会让人以为又等了一遍。"""
+    start_local.report_warmup(
+        start_local.WarmUpResult(status="done", elapsed=24.3, polled=0.6), reused=True
+    )
+    out = capsys.readouterr().out
+    assert "复用" in out
+    assert "24.3" not in out
+
+
+def test_report_fresh_start_keeps_warmup_time(capsys):
+    """新起的实例才该报预热耗时——那是用户真等的时间。"""
+    start_local.report_warmup(
+        start_local.WarmUpResult(status="done", elapsed=24.3, polled=24.4), reused=False
+    )
+    out = capsys.readouterr().out
+    assert "模型已就绪" in out
+    assert "24" in out
 
 
 def test_model_is_cached_requires_complete_weight(tmp_path, monkeypatch):
