@@ -1,0 +1,180 @@
+{
+  "run": "20261214-mysql-concurrency",
+  "runId": "1e2af2",
+  "startedAt": "2026-12-14T02:39:15.960387",
+  "startedAtNote": "UTC；本机为 Asia/Shanghai (+08:00)",
+  "sha": "9e6f168",
+  "baseUrl": "http://127.0.0.1:8010",
+  "dsn": "mysql+pymysql://root@127.0.0.1:3307/conc_20261214?charset=utf8mb4",
+  "server": {
+    "version": "8.0.27",
+    "port": 3307,
+    "datadir": "D:\\new-assistant\\_mysql_conc\\data\\",
+    "isolation": "REPEATABLE-READ"
+  },
+  "cases": [
+    {
+      "case": "A-双客户端同卷并发-第1轮",
+      "required": true,
+      "checks": {
+        "twoClientsResponded": true,
+        "oneOkOneConflict": true,
+        "conflictCodeIs40910": true,
+        "clientsOverlapped": true,
+        "singleScore": true,
+        "oneAnswerPerQuestion": true
+      },
+      "passed": true,
+      "detail": {
+        "practiceId": "conc-26-1e2af2-r1",
+        "codes": [200, 409],
+        "startSkewMs": 1.0,
+        "skewLimitMs": 100.0,
+        "conflictMessage": "该练习正在提交，请稍后刷新",
+        "responses": [
+          {"status": 200, "code": 0, "message": "ok", "traceId": "10624951272840e0bff04540b15c4db3", "elapsedMs": 277.05},
+          {"status": 409, "code": 40910, "message": "该练习正在提交，请稍后刷新", "traceId": "940d433f55a946fb8c49d70ed327c06b", "elapsedMs": 272.89}
+        ],
+        "db": {
+          "status": "submitted",
+          "totalScore": 100.0,
+          "fullScore": 100.0,
+          "correctCount": 26,
+          "questionCount": 26,
+          "submitStartedAt": null,
+          "answerRows": 26,
+          "distinctQuestions": 26,
+          "manualRows": 0,
+          "answerTotal": 100.0
+        }
+      }
+    },
+    {
+      "case": "A-双客户端同卷并发-第2轮",
+      "required": true,
+      "checks": {
+        "twoClientsResponded": true,
+        "oneOkOneConflict": true,
+        "conflictCodeIs40910": true,
+        "clientsOverlapped": true,
+        "singleScore": true,
+        "oneAnswerPerQuestion": true
+      },
+      "passed": true,
+      "detail": {
+        "practiceId": "conc-26-1e2af2-r2",
+        "codes": [200, 409],
+        "startSkewMs": 1.01,
+        "skewLimitMs": 100.0,
+        "conflictMessage": "该练习正在提交，请稍后刷新",
+        "responses": [
+          {"status": 200, "code": 0, "message": "ok", "traceId": "fc43ee69e8d34ce6920f23c9403652d2", "elapsedMs": 55.08},
+          {"status": 409, "code": 40910, "message": "该练习正在提交，请稍后刷新", "traceId": "4f93a3c8c2854bce9b7e1f1cae02fb6a", "elapsedMs": 50.19}
+        ],
+        "db": {
+          "status": "submitted",
+          "totalScore": 100.0,
+          "fullScore": 100.0,
+          "correctCount": 26,
+          "questionCount": 26,
+          "submitStartedAt": null,
+          "answerRows": 26,
+          "distinctQuestions": 26,
+          "manualRows": 0,
+          "answerTotal": 100.0
+        }
+      }
+    },
+    {
+      "case": "B-快照预检失败后可重投（锁前，非锁内恢复）",
+      "required": true,
+      "checks": {
+        "failureIs500": true,
+        "failureLeavesNoRows": true,
+        "failureKeepsDraft": true,
+        "failureReleasesLock": true,
+        "retrySucceeds": true,
+        "retryWritesAllQuestions": true,
+        "retryKeepsObjectiveScore": true
+      },
+      "passed": true,
+      "detail": {
+        "first": {"status": 500, "code": 50000, "message": "试卷数据异常，请联系工作人员"},
+        "afterFailure": {
+          "status": "in_progress",
+          "totalScore": null,
+          "fullScore": 100.0,
+          "correctCount": 0,
+          "questionCount": 2,
+          "submitStartedAt": null,
+          "answerRows": 0,
+          "distinctQuestions": 0,
+          "manualRows": 0,
+          "answerTotal": 0
+        },
+        "second": {"status": 200, "code": 0},
+        "afterRetry": {
+          "status": "submitted",
+          "totalScore": 50.0,
+          "fullScore": 100.0,
+          "correctCount": 1,
+          "questionCount": 2,
+          "submitStartedAt": null,
+          "answerRows": 2,
+          "distinctQuestions": 2,
+          "manualRows": 1,
+          "answerTotal": 50.0
+        }
+      }
+    },
+    {
+      "case": "C-崩溃后租约回收（附加观察）",
+      "required": false,
+      "checks": {
+        "reclaimSucceeds": true,
+        "submitted": true,
+        "singleScore": true,
+        "lockCleared": true
+      },
+      "passed": true,
+      "detail": {
+        "response": {"status": 200, "code": 0},
+        "db": {
+          "status": "submitted",
+          "totalScore": 100.0,
+          "fullScore": 100.0,
+          "correctCount": 1,
+          "questionCount": 1,
+          "submitStartedAt": null,
+          "answerRows": 1,
+          "distinctQuestions": 1,
+          "manualRows": 0,
+          "answerTotal": 100.0
+        }
+      }
+    }
+  ],
+  "sqlCheck": {
+    "session": {
+      "status": "submitted",
+      "totalScore": 100.0,
+      "fullScore": 100.0,
+      "correctCount": 26,
+      "questionCount": 26,
+      "submitStartedAt": null,
+      "answerRows": 26,
+      "distinctQuestions": 26,
+      "manualRows": 0,
+      "answerTotal": 100.0
+    },
+    "duplicateQuestionRows": 0,
+    "reviewRows": 0
+  },
+  "failures": [],
+  "passed": true,
+  "requiredCases": [
+    "A-双客户端同卷并发-第1轮",
+    "A-双客户端同卷并发-第2轮",
+    "B-快照预检失败后可重投（锁前，非锁内恢复）"
+  ]
+}

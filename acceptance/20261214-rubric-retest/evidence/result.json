@@ -1,0 +1,130 @@
+{
+  "run": "20261214-rubric-retest",
+  "runId": "367935",
+  "sha": null,
+  "modelRequested": "deepseek-chat",
+  "responseModels": ["deepseek-flash"],
+  "summary": {
+    "samples": 2,
+    "scoresMatched": 1,
+    "verdictsMatched": 19,
+    "verdictsTotal": 20,
+    "passed": false
+  },
+  "samples": [
+    {
+      "id": "scenario-90",
+      "kind": "scenario",
+      "expectedScore": 90,
+      "actualScore": 90.0,
+      "scoreOk": true,
+      "expectedItems": ["p1", "p10", "p2", "p3", "p4", "p5", "p6", "p7", "p9"],
+      "actualItems": ["p1", "p10", "p2", "p3", "p4", "p5", "p6", "p7", "p9"],
+      "missing": [],
+      "extra": [],
+      "verdictsMatched": 10,
+      "itemsOk": true,
+      "feedback": "满足 9/10 个评分要点。未满足：金额以整数分计算。",
+      "needsManualReview": false,
+      "storedStatus": "auto",
+      "traceId": "fdf3c633280d418abe47454399c2d3ac",
+      "audit": {
+        "version": "equal-binary-v1",
+        "outcome": "scored",
+        "items": [
+          {"id": "p1", "weight": 1, "satisfied": true, "quote": "原始行缺订单号就直接丢弃。"},
+          {"id": "p2", "weight": 1, "satisfied": true, "quote": "按门店号与订单号的组合确定同一订单。"},
+          {"id": "p3", "weight": 1, "satisfied": true, "quote": "同一订单保留事件时间最新的那条。"},
+          {"id": "p4", "weight": 1, "satisfied": true, "quote": "事件时间一致时取入库序号大的。"},
+          {"id": "p5", "weight": 1, "satisfied": true, "quote": "先完成去重，再从结果中筛选已付款交易。"},
+          {"id": "p6", "weight": 1, "satisfied": true, "quote": "不计入全额退款交易。"},
+          {"id": "p7", "weight": 1, "satisfied": true, "quote": "用最终保留记录的事件时间，按北京时间划分日期。"},
+          {"id": "p8", "weight": 1, "satisfied": false, "quote": null},
+          {"id": "p9", "weight": 1, "satisfied": true, "quote": "按门店和日期两个维度分别聚合。"},
+          {"id": "p10", "weight": 1, "satisfied": true, "quote": "作业重跑时覆盖该门店与日期的旧日报结果。"}
+        ],
+        "attempts": [
+          {"attempt": 1, "modelRequested": "deepseek-chat", "modelResponse": "deepseek-flash", "responseId": "9c353dd1-2903-4614-8f19-e1ac22e3f30e", "status": "accepted"}
+        ]
+      }
+    },
+    {
+      "id": "scenario-80",
+      "kind": "scenario",
+      "expectedScore": 80,
+      "actualScore": 90.0,
+      "scoreOk": false,
+      "expectedItems": ["p1", "p10", "p2", "p3", "p4", "p6", "p7", "p8"],
+      "actualItems": ["p1", "p10", "p2", "p3", "p4", "p6", "p7", "p8", "p9"],
+      "missing": [],
+      "extra": ["p9"],
+      "verdictsMatched": 9,
+      "itemsOk": false,
+      "feedback": "满足 9/10 个评分要点。未满足：先完成去重，再保留已付款交易。",
+      "needsManualReview": false,
+      "storedStatus": "auto",
+      "traceId": "4da6b0410f824a3ab7799add46e48b45",
+      "audit": {
+        "version": "equal-binary-v1",
+        "outcome": "scored",
+        "items": [
+          {"id": "p1", "weight": 1, "satisfied": true, "quote": "原始行缺订单号就直接丢弃。"},
+          {"id": "p2", "weight": 1, "satisfied": true, "quote": "按门店号与订单号的组合确定同一订单。"},
+          {"id": "p3", "weight": 1, "satisfied": true, "quote": "同一订单保留事件时间最新的那条。"},
+          {"id": "p4", "weight": 1, "satisfied": true, "quote": "事件时间一致时取入库序号大的。"},
+          {"id": "p5", "weight": 1, "satisfied": false, "quote": null},
+          {"id": "p6", "weight": 1, "satisfied": true, "quote": "不计入全额退款交易。"},
+          {"id": "p7", "weight": 1, "satisfied": true, "quote": "用最终保留记录的事件时间，按北京时间划分日期。"},
+          {"id": "p8", "weight": 1, "satisfied": true, "quote": "把金额表示为整数分再求和。"},
+          {"id": "p9", "weight": 1, "satisfied": true, "quote": "覆盖该门店与日期的旧日报结果"},
+          {"id": "p10", "weight": 1, "satisfied": true, "quote": "作业重跑时覆盖该门店与日期的旧日报结果。"}
+        ],
+        "attempts": [
+          {"attempt": 1, "modelRequested": "deepseek-chat", "modelResponse": "deepseek-flash", "responseId": "0b57e12f-dac5-4256-95bb-0b0aba601622", "status": "accepted"}
+        ]
+      }
+    }
+  ],
+  "calls": [
+    {
+      "case": "scenario-90",
+      "promptSha256": "b3f32935efe42431",
+      "promptChars": 1193,
+      "responseId": "9c353dd1-2903-4614-8f19-e1ac22e3f30e",
+      "responseModel": "deepseek-flash",
+      "tokens": 1111,
+      "output": {"verdicts": [
+        {"id": "p1", "satisfied": true, "evidence": "原始行缺订单号就直接丢弃。"},
+        {"id": "p2", "satisfied": true, "evidence": "按门店号与订单号的组合确定同一订单。"},
+        {"id": "p3", "satisfied": true, "evidence": "同一订单保留事件时间最新的那条。"},
+        {"id": "p4", "satisfied": true, "evidence": "事件时间一致时取入库序号大的。"},
+        {"id": "p5", "satisfied": true, "evidence": "先完成去重，再从结果中筛选已付款交易。"},
+        {"id": "p6", "satisfied": true, "evidence": "不计入全额退款交易。"},
+        {"id": "p7", "satisfied": true, "evidence": "用最终保留记录的事件时间，按北京时间划分日期。"},
+        {"id": "p8", "satisfied": false, "evidence": null},
+        {"id": "p9", "satisfied": true, "evidence": "按门店和日期两个维度分别聚合。"},
+        {"id": "p10", "satisfied": true, "evidence": "作业重跑时覆盖该门店与日期的旧日报结果。"}
+      ]}
+    },
+    {
+      "case": "scenario-80",
+      "promptSha256": "a490733a9fe1fdd1",
+      "promptChars": 1172,
+      "responseId": "0b57e12f-dac5-4256-95bb-0b0aba601622",
+      "responseModel": "deepseek-flash",
+      "tokens": 1093,
+      "output": {"verdicts": [
+        {"id": "p1", "satisfied": true, "evidence": "原始行缺订单号就直接丢弃。"},
+        {"id": "p2", "satisfied": true, "evidence": "按门店号与订单号的组合确定同一订单。"},
+        {"id": "p3", "satisfied": true, "evidence": "同一订单保留事件时间最新的那条。"},
+        {"id": "p4", "satisfied": true, "evidence": "事件时间一致时取入库序号大的。"},
+        {"id": "p5", "satisfied": false, "evidence": null},
+        {"id": "p6", "satisfied": true, "evidence": "不计入全额退款交易。"},
+        {"id": "p7", "satisfied": true, "evidence": "用最终保留记录的事件时间，按北京时间划分日期。"},
+        {"id": "p8", "satisfied": true, "evidence": "把金额表示为整数分再求和。"},
+        {"id": "p9", "satisfied": true, "evidence": "覆盖该门店与日期的旧日报结果"},
+        {"id": "p10", "satisfied": true, "evidence": "作业重跑时覆盖该门店与日期的旧日报结果。"}
+      ]}
+    }
+  ]
+}
