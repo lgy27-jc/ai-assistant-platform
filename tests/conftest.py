@@ -60,6 +60,37 @@ def db_session(db_engine: Engine) -> Session:
 
 
 @pytest.fixture()
+def seed_purchase():
+    """给学员补已购记录（v1.5 出题/考试准入前置），供需要的用例显式调用。
+
+    用法：
+        def test_x(db_session, seed_purchase):
+            seed_purchase(db_session, "stu_1", "c_1")
+            ...
+
+    故意不做成 autouse：未购 403 用例必须能在没有已购记录的环境下验证准入。
+    """
+    from datetime import datetime, timezone
+
+    from shared.infrastructure.db.models import StudentCourse
+
+    def _seed(session: Session, student_id: str, course_id: str) -> StudentCourse:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        row = StudentCourse(
+            id=f"t_purchase_{student_id}_{course_id}"[:64],
+            studentId=student_id,
+            courseId=course_id,
+            purchasedAt=now,
+            syncedAt=now,
+        )
+        session.add(row)
+        session.flush()
+        return row
+
+    return _seed
+
+
+@pytest.fixture()
 def fake_llm() -> FakeLLMAdapter:
     return FakeLLMAdapter(default_reply="fake reply")
 

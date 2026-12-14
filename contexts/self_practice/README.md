@@ -23,8 +23,8 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/practice/courses` | 已购课程（外部课程接口；标题缺失时回退本地缓存） |
-| GET | `/api/v1/practice/available-videos` | 可选视频（默认全部视为已看完；含 `contentMd/summary/durationSeconds/contentMissing`） |
+| GET | `/api/v1/practice/courses` | 已购课程（真实已购目录或本地 `student_course`；不含公共目录） |
+| GET | `/api/v1/practice/available-videos` | 已购课程下的可选视频（默认全部视为已看完；含 `contentMd/summary/durationSeconds/contentMissing`） |
 | POST | `/api/v1/practice/generate` | 发起自主练习 |
 | POST | `/api/v1/practice/grade` | 提交判分 |
 | POST | `/api/v1/practice/chapter-exam` | 发起章节考试 |
@@ -35,6 +35,13 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 
 ## 关键业务规则
 
+0. **只有已购课程可以出题/考试**：`POST /generate` 与 `POST /chapter-exam` 在配额与
+   LLM 之前校验课程已购；未购买返回 403/40300，不读课件、不占配额、不调用模型。
+   已购来源只有两类：真实已购目录（配置 MBZ 凭据时）或本地 `student_course`
+   同步表（按 `studentId`）。公共课程目录 `PublicMbzCourseCatalog` 不代表已购，
+   由 application 按类名排除（该适配器在 composition，本上下文不修改）。
+   `generate` 的 `courseId` 可省略，此时由 `videos[].videoId`
+   反推唯一课程；无法反推则 400。
 1. **出题上下文以请求 `courseDocument` 为准**（需求 FR-012/FR-016）。有值时直接清洗出题，
    为空时才回退本地/外部 `contentMd`；`videos[].videoId` 用于会话归属、课程/章节解析。
    多视频合并在一次出题调用中完成；来源不明的题 `videoId` 保持 `null`，不做按序轮转。
@@ -56,8 +63,9 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
    与外部接口元数据；单章节固定 20/5/1/1（无代码块 20/5/0/1），补题不足 503/50001。
 8. **批改生产者未交付**：`composition.dependencies.grading_adapter_dep` 把
    `RuntimeError` 转成 50001，提交判分返回明确的 503；判分装配不再依赖出题端口。
-9. **自主练习章节归属**：仅当请求的全部视频都命中本地缓存、章节 ID 非空白且一致时，
-   才记录会话章节。否则保留题目自身的来源，无来源题只计入学情总体成绩。
+9. **自主练习章节归属**：仅当请求的全部视频都能在本地缓存或外部已购目录核验、
+   章节 ID 非空白且一致时，才记录会话章节。否则保留题目自身的来源，
+   无来源题只计入学情总体成绩。
 
 ## 与外部课程接口的关系
 
@@ -73,24 +81,27 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 - 可选 `MBZ_BASE_URL`（默认 `https://www.mbz-edu.cn`）、`MBZ_TOKEN_HEADER`（默认 `token`）、
   `MBZ_PAGE_SIZE`（默认 8）。
 
-未配置任何凭据时 `get_course_client()` 返回 `None`：
+未配置任何凭据时 `get_course_client()` 返回 `None`，且 `create_app` 不再注入公共目录：
 
-- `GET /practice/courses` 返回 502/50200，提示配置账号或 token；
-- `GET /practice/available-videos` 回退本地 `video` 同步缓存（不按观看进度过滤）。
+- `GET /practice/courses` 从本地 `student_course` 返回该学员的已购课程；没有记录返回空列表；
+- `GET /practice/available-videos` 回退本地 `video` 表，但只返回已购课程下的视频；
+- `POST /generate` / `POST /chapter-exam` 对未购课程返回 403/40300。
 
 回退与数据来源：
 
 - `available-videos`：外部接口可用时优先返回外部视频（按 `courseId` 过滤）；未配置、
-  请求失败或该课程无数据时回退本地 `video` 表。`contentMissing=true` 表示该视频没有
-  `contentMd` 缓存。
-- `courses`：外部课程接口；标题为空时回退本地 `course.title`。
+  请求失败或该课程无数据时回退本地 `video` 表。不论来源，都只返回已购课程视频；
+  `contentMissing=true` 表示该视频没有 `contentMd` 缓存。
+- `courses`：真实已购目录优先；无凭据时用本地 `student_course`；标题为空时回退
+  `course.title`。公共目录 `PublicMbzCourseCatalog` 不参与授权。
 - 练习出题：请求 `courseDocument` 优先；为空时用本地 `video.contentMd`，再回退外部接口的
   `courseDocument`；部分视频缺失写 `warnings`，全部缺失 404/40410。
 - 章节考试：请求 `summary` 优先；为空时回退外部接口的 `summary`；单章节校验同时使用
   本地与外部 `chapterId`。
 - 外部接口的 `duration` 是秒（浮点），统一四舍五入为 `durationSeconds`；`summary` 和
   `courseDocument` 是教研在视频侧预置的内容。
-- 外部客户端使用后端配置的单一账号，不按 `studentId` 区分；`studentId` 仅用于会话归属。
+- 真实已购目录使用后端配置的单一账号，不按 `studentId` 区分；本地 `student_course`
+  才按学生区分。两者都只用于判断课程是否已购。
 
 本地自动化测试用 `FakeHttp` 覆盖 JSON 解析；外部接口可用、未配置凭据、请求失败三种场景
 需要真实 MBZ 账号在联调环境验证。

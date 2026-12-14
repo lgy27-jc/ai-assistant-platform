@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "directions": [
+    {
+      "id": "ai",
+      "name": "人工智能",
+      "jobs": [
+        {"id": "ai_algo", "name": "算法工程师", "courseIds": ["c_python"]},
+        {"id": "ai_data", "name": "数据分析师", "courseIds": ["c_python", "c_db"]}
+      ]
+    },
+    {
+      "id": "frontend",
+      "name": "前端开发",
+      "jobs": [
+        {"id": "fe_web", "name": "Web 前端工程师", "courseIds": ["c_frontend"]},
+        {"id": "fe_full", "name": "全栈工程师", "courseIds": ["c_frontend", "c_java"]}
+      ]
+    },
+    {
+      "id": "backend",
+      "name": "后端开发",
+      "jobs": [
+        {"id": "be_java", "name": "Java 开发工程师", "courseIds": ["c_java"]},
+        {"id": "be_python", "name": "Python 后端工程师", "courseIds": ["c_python"]}
+      ]
+    },
+    {
+      "id": "database",
+      "name": "数据库开发",
+      "jobs": [
+        {"id": "db_dba", "name": "数据库工程师", "courseIds": ["c_db"]},
+        {"id": "db_dev", "name": "数据开发工程师", "courseIds": ["c_db", "c_python"]}
+      ]
+    }
+  ]
+}

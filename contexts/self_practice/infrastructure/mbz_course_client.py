@@ -85,6 +85,8 @@ _DURATION_KEYS = ("duration", "durationSeconds", "totalDuration", "totalDuration
 class MbzCourseClient:
     """按账号登录并查询已购课程 / 视频的外部接口客户端。"""
 
+    purchase_authoritative = True
+
     def __init__(
         self,
         *,

@@ -1,0 +1,19 @@
+{
+  "run": "20261213-implement",
+  "purpose": "Q4：在隔离副本补 0003_rubric_result 的升级与回滚演练",
+  "instance": {
+    "server": "MySQL 8.0.27（C:\\tools\\mysql\\mysql-8.0.27-winx64）",
+    "isolation": "独立 datadir D:\\new-assistant\\_mysql_drill\\data，端口 3307，root 空密码，仅本次演练使用",
+    "sharedInstance": "未触碰（共享 3306 实例凭据未知，本轮不连接）"
+  },
+  "steps": [
+    {"step": "fresh-install", "database": "acc_20261213", "command": "alembic upgrade head", "expect": "0001 -> 0002 -> 0003", "observed": "alembic_version=0003_rubric_result；practice_answer.rubric_result 为 JSON NULL", "result": "pass"},
+    {"step": "legacy-upgrade", "database": "acc_old", "command": "alembic upgrade 0002 -> 写入历史作答(score=72) -> alembic upgrade head", "expect": "到达 0003 且历史分保留、新列为 NULL", "observed": "version=0003_rubric_result；answer ans-old-1 score=72.00；rubric_result=NULL", "result": "pass"},
+    {"step": "downgrade", "database": "acc_old", "command": "alembic downgrade 0002", "expect": "回到 0002，删除 rubric_result 列，历史数据保留", "observed": "version=0002_submit_started_at；rubric_result 列不存在；score=72.00 保留", "result": "pass"},
+    {"step": "re-upgrade", "database": "acc_old", "command": "alembic upgrade head -> 写入 rubric_result", "expect": "列恢复且可写新值", "observed": "version=0003_rubric_result；json_object 写入成功", "result": "pass"}
+  ],
+  "notes": [
+    "alembic 需以 PYTHONUTF8=1 运行：alembic.ini 含非 GBK 字符，Windows 默认 locale 会 UnicodeDecodeError。",
+    "旧库升级路径与 2026-12-12 历史演练结论一致（历史分保留、新列可空）。"
+  ]
+}

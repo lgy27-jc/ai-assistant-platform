@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from api.main import create_app
 from contexts.sales_assistant.application.agent import agent_policy
 from contexts.sales_assistant.domain.rules import redact_contacts
-from contexts.sales_assistant.infrastructure.catalog import CourseCatalog, local_tree
+from contexts.sales_assistant.infrastructure.catalog import CourseCatalog
 from contexts.sales_assistant.infrastructure.demo_tables import DemoBase, LeadTouch, SalesRep
 from contexts.sales_assistant.tests.model_stub import planning_model
 from shared.infrastructure.config import Settings, get_settings
@@ -210,6 +210,7 @@ def test_explicitly_unacceptable_sse_uses_json(runtime):
     assert body(response)["table"]["kind"] == "direction"
 
 
+@pytest.mark.usefixtures("synthetic_course_tree")
 def test_course_and_lead_replay_across_transports(runtime):
     client, engine = runtime
     opened = body(send(client, "想学编程"))
@@ -249,6 +250,7 @@ def test_course_and_lead_replay_across_transports(runtime):
         )
 
 
+@pytest.mark.usefixtures("synthetic_course_tree")
 def test_faq_followup_invite_decline_handoff_and_new_window(runtime):
     client, _ = runtime
     demo = body(send(client, "可以试听吗？"))
@@ -311,7 +313,9 @@ def test_explicit_handoff_is_saved_even_when_model_skips_the_tool(runtime):
 
 
 @pytest.mark.parametrize("failed_path", ("/getAllSubject", "/getFrontCourseList"))
-def test_course_fallback_is_consistent_in_json_and_sse(runtime, monkeypatch, failed_path):
+def test_course_fallback_is_consistent_in_json_and_sse(
+    runtime, monkeypatch, failed_path, synthetic_course_tree
+):
     client, _ = runtime
     settings = Settings(
         environment="dev", database_url="sqlite://", course_api_base_url="http://courses.test"
@@ -324,7 +328,7 @@ def test_course_fallback_is_consistent_in_json_and_sse(runtime, monkeypatch, fai
         if request.url.path == failed_path:
             return httpx.Response(503)
         assert request.url.path == "/getAllSubject"
-        tree = local_tree().model_dump(mode="json")
+        tree = synthetic_course_tree.model_dump(mode="json")
         for direction in tree["directions"]:
             for job in direction["jobs"]:
                 job["courseIds"] = ["remote-course-id"]
@@ -350,6 +354,28 @@ def test_course_fallback_is_consistent_in_json_and_sse(runtime, monkeypatch, fai
     assert failed_path in paths
     if failed_path == "/getAllSubject":
         assert "/getFrontCourseList" not in paths
+
+
+@pytest.mark.usefixtures("real_course_catalog")
+@pytest.mark.parametrize("sse", [False, True])
+def test_unknown_job_from_real_catalog_returns_no_courses(runtime, sse):
+    client, _ = runtime
+    # The stub deliberately asks for an unknown job. The real snapshot supplies the lookup.
+    model = FakeLLMAdapter([
+        '{"action":"catalog","job":"未知岗位"}',
+        '{"action":"respond"}',
+        '{"answer":"稍等。"}',
+    ])
+    client.app.dependency_overrides[llm_dep] = lambda: model
+    response = send(client, "想找一个不存在的岗位", sse=sse)
+    if sse:
+        event, payload = stream_events(response)[-1]
+        assert event == "done"
+        result = payload["data"]
+    else:
+        result = body(response)
+    assert result["courses"] == []
+    assert "暂时没有找到匹配的课程" in result["answer"]
 
 
 def test_course_duration_uses_synced_minutes_and_user_schedule(runtime):

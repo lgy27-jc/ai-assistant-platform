@@ -1,5 +1,5 @@
 # 团队统一依赖（唯一来源）；基线 Python 3.10（conda env: assistant）。
-# 开发默认 SQLite + Milvus Lite；上线切 MySQL（pymysql + alembic + Docker 已就位）。
+# 开发与部署统一使用 SQLite + Milvus Lite；不依赖 MySQL 服务。
 
 # --- Web / 数据 ---
 fastapi>=0.115,<1.0
@@ -8,7 +8,6 @@ pydantic>=2.7,<3.0
 pydantic-settings>=2.4,<3.0
 SQLAlchemy>=2.0,<3.0
 alembic>=1.13,<2.0
-pymysql>=1.1,<2.0
 python-multipart>=0.0.9,<1.0
 httpx>=0.27,<1.0
 

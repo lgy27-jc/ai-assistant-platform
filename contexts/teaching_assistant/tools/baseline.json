@@ -1,0 +1,694 @@
+{
+  "generated_at": "2026-12-14T03:13:39+00:00",
+  "settings": {
+    "embedding_provider": "local",
+    "embedding_model": "C:/Users/Windows/AppData/Local/ai-assistant/models/bge-base-zh-v1.5",
+    "score_threshold": 0.48,
+    "relative_floor": 0.84,
+    "top_k": 5
+  },
+  "summary": {
+    "total": 40,
+    "scored": 34,
+    "top1_ok": 31,
+    "top1_rate": 0.9118,
+    "recall": 34,
+    "recall_rate": 1.0,
+    "bad": 0,
+    "noise_total": 19,
+    "noise_avg": 0.559,
+    "fallback_expected": 1,
+    "fallback_ok": 0,
+    "known": 1,
+    "fallback": 0
+  },
+  "cases": [
+    {
+      "id": "A1",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "dl"
+      ],
+      "rank": 1,
+      "noise": 1,
+      "known": false
+    },
+    {
+      "id": "A2",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A3",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "dl",
+        "agent",
+        "python",
+        "python"
+      ],
+      "rank": 1,
+      "noise": 2,
+      "known": false
+    },
+    {
+      "id": "A4",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "agent",
+        "agent",
+        "python"
+      ],
+      "rank": 1,
+      "noise": 2,
+      "known": false
+    },
+    {
+      "id": "A5",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "python"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A6",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "python"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A7",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A8",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "agent",
+        "agent",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A9",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "agent",
+        "agent",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A10",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "agent",
+        "agent",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A11",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 1,
+      "noise": 3,
+      "known": false
+    },
+    {
+      "id": "A12",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "agent",
+        "agent",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A13",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "agent"
+      ],
+      "got": [
+        "agent",
+        "agent",
+        "agent",
+        "agent",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A14",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "rag"
+      ],
+      "got": [
+        "rag",
+        "rag",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A15",
+      "kind": "A",
+      "verdict": "⚠️",
+      "expect": [
+        "rag"
+      ],
+      "got": [
+        "agent",
+        "rag",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 2,
+      "noise": 1,
+      "known": false
+    },
+    {
+      "id": "A16",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "rag"
+      ],
+      "got": [
+        "rag",
+        "agent",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 1,
+      "noise": 1,
+      "known": false
+    },
+    {
+      "id": "A17",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "rag"
+      ],
+      "got": [
+        "rag",
+        "rag",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A18",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "rag"
+      ],
+      "got": [
+        "rag",
+        "rag",
+        "rag",
+        "rag",
+        "rag"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A19",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "dl"
+      ],
+      "got": [
+        "dl",
+        "dl",
+        "dl",
+        "dl",
+        "dl"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A20",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "dl"
+      ],
+      "got": [
+        "dl"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A21",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "dl"
+      ],
+      "got": [
+        "dl",
+        "dl",
+        "dl",
+        "dl",
+        "dl"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A22",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "git"
+      ],
+      "got": [
+        "git"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A23",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "git"
+      ],
+      "got": [
+        "git",
+        "git"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A24",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "git"
+      ],
+      "got": [
+        "git",
+        "git",
+        "git"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A25",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "ops"
+      ],
+      "got": [
+        "ops",
+        "ops",
+        "ops",
+        "ops",
+        "agent"
+      ],
+      "rank": 1,
+      "noise": 1,
+      "known": false
+    },
+    {
+      "id": "A26",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "web"
+      ],
+      "got": [
+        "web",
+        "web"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A27",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "web"
+      ],
+      "got": [
+        "web",
+        "web",
+        "web",
+        "web",
+        "web"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A28",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "web"
+      ],
+      "got": [
+        "web",
+        "web",
+        "web",
+        "web",
+        "web"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A29",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "ops"
+      ],
+      "got": [
+        "ops",
+        "ops",
+        "ops",
+        "ops",
+        "ops"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "A30",
+      "kind": "A",
+      "verdict": "✅",
+      "expect": [
+        "ops"
+      ],
+      "got": [
+        "ops",
+        "ops",
+        "ops",
+        "ops",
+        "ops"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "B1",
+      "kind": "B",
+      "verdict": "⚠️",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "ops",
+        "git",
+        "dl",
+        "python",
+        "dl"
+      ],
+      "rank": 4,
+      "noise": 4,
+      "known": false
+    },
+    {
+      "id": "B2",
+      "kind": "B",
+      "verdict": "—",
+      "expect": null,
+      "got": [
+        "ops",
+        "ops",
+        "ops",
+        "python",
+        "ops"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": false
+    },
+    {
+      "id": "B3",
+      "kind": "B",
+      "verdict": "✅",
+      "expect": [
+        "python"
+      ],
+      "got": [
+        "python",
+        "python",
+        "rag",
+        "web"
+      ],
+      "rank": 1,
+      "noise": 2,
+      "known": false
+    },
+    {
+      "id": "B4",
+      "kind": "B",
+      "verdict": "✅",
+      "expect": [
+        "git"
+      ],
+      "got": [
+        "git",
+        "git"
+      ],
+      "rank": 1,
+      "noise": 0,
+      "known": false
+    },
+    {
+      "id": "B5",
+      "kind": "B",
+      "verdict": "🧷",
+      "expect": [
+        "fallback"
+      ],
+      "got": [
+        "ops",
+        "ops",
+        "ops",
+        "ops",
+        "ops"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": true
+    },
+    {
+      "id": "B6",
+      "kind": "B",
+      "verdict": "⚠️",
+      "expect": [
+        "python",
+        "dl"
+      ],
+      "got": [
+        "web",
+        "dl",
+        "git",
+        "dl",
+        "dl"
+      ],
+      "rank": 2,
+      "noise": 2,
+      "known": false
+    },
+    {
+      "id": "C1",
+      "kind": "C",
+      "verdict": "—",
+      "expect": null,
+      "got": [
+        "rag",
+        "rag",
+        "ops",
+        "rag",
+        "ops"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": false
+    },
+    {
+      "id": "C2",
+      "kind": "C",
+      "verdict": "—",
+      "expect": null,
+      "got": [
+        "web",
+        "dl",
+        "dl"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": false
+    },
+    {
+      "id": "C3",
+      "kind": "C",
+      "verdict": "—",
+      "expect": null,
+      "got": [
+        "web",
+        "web",
+        "git",
+        "web",
+        "git"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": false
+    },
+    {
+      "id": "C4",
+      "kind": "C",
+      "verdict": "—",
+      "expect": null,
+      "got": [
+        "agent"
+      ],
+      "rank": null,
+      "noise": null,
+      "known": false
+    }
+  ]
+}

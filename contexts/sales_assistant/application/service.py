@@ -121,7 +121,15 @@ class SalesService:
     def _act(self, tools: ToolSession, dialog: dict) -> tuple[Plan, list[dict]]:
         observations: list[dict] = []
         seen: set[str] = set()
-        for _ in range(self.agent.policy.max_tool_steps):
+        # 客户端点击的选择引用已被服务端校验。模型有时会把二级分类名（如 “jquery”）
+        # 误当课程名去做 course_detail 精确查找，从而误报“没有匹配课程”。
+        # 记录该合法选择，首轮决策后强制改走 choose（导航），保证点击行为确定。
+        verified_selection = self._client_option(tools)
+        force_choose = bool(
+            verified_selection and verified_selection.get("valid") and tools.option_table
+        )
+
+        for step in range(self.agent.policy.max_tool_steps):
             state = {
                 key: value
                 for key, value in tools.focus.model_dump(mode="json").items()
@@ -141,7 +149,7 @@ class SalesService:
                     **dialog,
                     "state": state,
                     "observations": observations,
-                    "selected_option": self._client_option(tools),
+                    "selected_option": verified_selection,
                     "option_table": tools.option_table.model_dump(mode="json")
                     if tools.option_table
                     else None,
@@ -150,6 +158,9 @@ class SalesService:
                     "client_job": redact_contacts(tools.turn.job or ""),
                 }
             )
+            # 合法点击的首轮动作必须是导航 choose，避免模型误判成课程详情查询。
+            if force_choose and step == 0 and plan.action not in {"choose", *FINAL_ACTIONS}:
+                plan = Plan(action="choose")
             if plan.declined_contact:
                 tools.focus = tools.focus.model_copy(update={"declinedContact": True})
                 tools.can_invite_contact = False

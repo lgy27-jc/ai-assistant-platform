@@ -1,0 +1,48 @@
+{
+  "run": "20261213-implement",
+  "kind": "p4-regrade",
+  "deliverables": [
+    "scripts/regrade.py（受控补评，不接公开接口）",
+    "alembic/versions/0004_practice_review.py",
+    "shared/infrastructure/db/models/practice_review.py（独立模型文件，未改动组长维护的 business.py）",
+    "tests/acceptance/test_p4_regrade.py"
+  ],
+  "rules": {
+    "preconditions": ["练习已交卷", "题目为 manual 且 score 为空", "0 <= score <= maxScore", "reviewer 与 reason 必填"],
+    "transaction": "作答更新 + 会话汇总 + practice_review 审计同一事务提交",
+    "idempotency": "operation_id 唯一；重放返回 duplicate，不改分、不新增记录；并发撞唯一约束时回滚后按重复处理",
+    "totals": "复用 contexts.self_practice.domain.aggregation.summarize_grades，不另写汇总规则",
+    "isCorrect": "复用 contexts.exam_grading.domain.scoring.subjective_is_correct（60% 达标线）"
+  },
+  "tests": {
+    "command": "python -m pytest tests/acceptance/test_p4_regrade.py -q",
+    "count": 10,
+    "passed": 10,
+    "cases": [
+      "补评写分、汇总、审计字段",
+      "0 分保持不达标",
+      "越界 -1 / 101 拒绝",
+      "已判分题目拒绝覆盖",
+      "未交卷练习拒绝",
+      "同一 operation_id 重放幂等（第二次改分不生效）",
+      "operation_id 复用到其他题目时拒绝",
+      "reviewer / reason 缺失拒绝",
+      "默认 host_user 记录执行环境账号",
+      "并发撞唯一约束时回滚并按重复处理（代码分支）"
+    ]
+  },
+  "migrationDrill": {
+    "target": "隔离 SQLite（D:\\new-assistant\\_pt_a1\\mig.db）",
+    "note": "全新库的 upgrade head 由 0001 的 metadata.create_all 建表，0004 的 _has_table 守卫会跳过；真正验证 0004 create_table 的是 0003→0004 的增量路径，即下面的 downgrade 后再 upgrade。",
+    "steps": [
+      "alembic upgrade head → version=0004_practice_review，practice_review 13 列齐全（此步由 create_all 建表）",
+      "alembic downgrade 0003 → practice_review 表不存在，version=0003_rubric_result",
+      "alembic upgrade head → 由 0004 的 create_table 重新建表成功（增量路径验证）"
+    ]
+  },
+  "notDone": [
+    "未接入任何 HTTP 接口（按决策仅 CLI）",
+    "未在共享 MySQL 上执行 0004（共享环境未就绪，待部署负责人）",
+    "补评后 grading_status 仍写 auto，避免新增枚举；人工来源保留在 practice_review 审计中"
+  ]
+}
