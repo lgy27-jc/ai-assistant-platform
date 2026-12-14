@@ -1,4 +1,5 @@
-import { courseCatalog } from "./course-catalog.js";
+import { catalogArtwork } from "./course-catalog.js";
+import { isPending, summarizeResult } from "./result-summary.js";
 import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
@@ -51,7 +52,7 @@ function questionNav(items, active, answers) {
       ${items.map((item, index) => {
         const state = answers
           ? answered(answers.get(item.id)) ? "已答" : "未答"
-          : item.needsManualReview || item.gradingStatus === "manual" ? "待批改"
+          : isPending(item) ? "待批改"
             : item.isCorrect === true ? "正确" : item.isCorrect === false ? "错误" : "已批改";
         return `<button type="button" data-action="jump" data-index="${index}" data-state="${state}"
           aria-label="第 ${index + 1} 题，${state}" ${index === active ? 'aria-current="step"' : ""}>${index + 1}</button>`;
@@ -65,12 +66,12 @@ function resultMarkup(result, questions, active) {
   const items = result.items ?? (result.results ?? []).map((item) => ({
     ...questions.find(({ id }) => id === item.questionId), ...item,
   }));
-  const needsReview = items.some(({ needsManualReview, gradingStatus }) => needsManualReview || gradingStatus === "manual");
+  const summary = summarizeResult({ ...result, items });
   return `<section class="panel result-summary" aria-label="得分概览">
-    <div><span class="subtle">得分</span><p class="score">${formatScore(result.totalScore)} <small>/ ${formatScore(result.fullScore)}</small></p></div>
-    <div><span class="subtle">答对题数</span><p class="score">${escape(result.correctCount ?? 0)} <small>/ ${escape(result.questionCount ?? items.length)}</small></p></div>
+    <div><span class="subtle">得分</span><p class="score">${escape(summary.scoreText)}</p></div>
+    <div><span class="subtle">答对题数</span><p class="score">${escape(summary.correctText)}</p></div>
   </section>
-  ${needsReview ? notice("部分题目未完成自动批改，请查看逐题结果。") : ""}
+  ${summary.pendingText ? notice(summary.pendingText) : ""}
   <div class="question-deck">
     ${questionNav(items, active)}
     <div class="review-questions">
@@ -122,12 +123,14 @@ export function createPracticeView(api, sessionType) {
   let busy = "";
   let taskError = "";
 
+  // 一个课程模块就是一个章节：按 courseId 分组，章节名直接用课程标题。
   function groupChapters(videos) {
     const groups = new Map();
     for (const video of videos) {
-      if (!video.chapterId) continue;
-      if (!groups.has(video.chapterId)) groups.set(video.chapterId, []);
-      groups.get(video.chapterId).push(video);
+      const key = courseId || video.courseId;
+      if (!key) continue;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(video);
     }
     return groups;
   }
@@ -146,7 +149,7 @@ export function createPracticeView(api, sessionType) {
   }
 
   function courseField() {
-    const portrait = courseCatalog.find(({ id }) => courseId === id)?.portrait;
+    const portrait = catalogArtwork(courseId)?.portrait;
     const options = courseList.map(({ courseId: id, title }) =>
       `<option value="${escape(id)}" ${courseId === id ? "selected" : ""}>${escape(title)}</option>`);
     return picker("学习课程", "courseId", options, portrait
@@ -154,8 +157,8 @@ export function createPracticeView(api, sessionType) {
   }
 
   function chapterField() {
-    const options = Array.from(chapters, ([id, group]) => {
-      const label = group[0].chapterTitle || `${group[0].title}（首节）`;
+    const options = Array.from(chapters, ([id]) => {
+      const label = courseList.find((course) => course.courseId === id)?.title || "本章课程";
       return `<option value="${escape(id)}" ${id === chapterId ? "selected" : ""}>${escape(label)}</option>`;
     });
     return picker("练习章节", "chapterId", options, icon("book"));
@@ -261,8 +264,7 @@ export function createPracticeView(api, sessionType) {
 
     return `<form class="panel practice-options">
       <fieldset ${busy ? "disabled" : ""} class="filter-fields">
-        ${courseField()}
-        ${byChapter ? chapterField() : ""}
+        ${byChapter ? chapterField() : courseField()}
         ${searchable ? `<label class="video-search">${icon("search")}
           <input type="search" aria-label="搜索视频或知识点" placeholder="搜索视频或知识点">
         </label>` : ""}
@@ -270,7 +272,6 @@ export function createPracticeView(api, sessionType) {
       ${hasVideos ? `<div class="video-heading">
         <strong id="video-heading">练习视频</strong>
         <span class="video-count" role="status">共 ${videos.length} 节</span>
-        <span>请选择 45–120 分钟</span>
       </div>` : ""}
       <div class="choice-list">
         <fieldset class="selection-fields" ${hasVideos ? 'aria-labelledby="video-heading"' : ""} ${busy ? "disabled" : ""}>
@@ -281,6 +282,7 @@ export function createPracticeView(api, sessionType) {
       ${taskError ? notice(taskError, "error") : ""}
       <div class="practice-actions">
         <p class="selection-status subtle" role="status"></p>
+        ${hasVideos && !byChapter ? '<span class="duration-limit subtle">建议 45–120 分钟</span>' : ""}
         <button type="submit" class="button primary" disabled>${busy === "generating" ? "正在出题…" : "生成题目"}</button>
       </div>
     </form>`;
@@ -343,6 +345,8 @@ export function createPracticeView(api, sessionType) {
 
   function render() {
     if (!root?.isConnected) return;
+    // 出题/交卷后占用整页，避免侧栏等无关信息干扰作答。
+    document.body.classList.toggle("exam-focused", Boolean(attempt));
     root.querySelectorAll(".workspace-tabs button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.action === tab));
       button.disabled = Boolean(busy);
@@ -573,9 +577,15 @@ export function createPracticeView(api, sessionType) {
       switch (target.name) {
         case "courseId": courseId = target.value; void loadVideos(); break;
         case "chapterId":
+          // 一个课程模块即一个章节：切换章节就是切换课程，需重新拉取该模块视频。
           chapterId = target.value;
-          refreshSelection();
-          root.querySelector(".choice-list").scrollTop = 0;
+          if (byChapter && chapterId && chapterId !== courseId) {
+            courseId = chapterId;
+            void loadVideos();
+          } else {
+            refreshSelection();
+            root.querySelector(".choice-list")?.scrollTo({ top: 0 });
+          }
           break;
         case "videoId":
           if (target.checked) checked.add(target.value);

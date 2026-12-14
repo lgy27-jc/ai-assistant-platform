@@ -27,7 +27,11 @@ export function createClient(settings) {
       return demoRequest(path, { method, data, query });
     }
 
-    const params = new URLSearchParams(query);
+    // Drop unset filters: Pydantic Literal params reject the literal string "undefined".
+    const activeQuery = Object.fromEntries(
+      Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== ""),
+    );
+    const params = new URLSearchParams(activeQuery);
     const url = `${baseUrl}/api/v1${path}${params.size ? `?${params}` : ""}`;
     let response;
     try {
@@ -69,6 +73,7 @@ export function createClient(settings) {
     removeConversation: (id) => request(`/teaching/conversations/${encodeURIComponent(id)}`, {
       method: "DELETE", query: studentQuery,
     }),
+    warmup: () => request("/teaching/warmup"),
     analytics: () => request(`/analytics/student/${encodeURIComponent(studentId)}`),
     purchasedCourses: () => request("/practice/courses", { query: studentQuery }).then(normalizePurchasedCourses),
     availableVideos: (courseId, scope) => request("/practice/available-videos", {

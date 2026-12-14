@@ -1,0 +1,109 @@
+{
+  "version": "frozen-rubric-v1",
+  "source": "acceptance/20261212-rubric-pilot/results.json（14 条冻结分档样本）",
+  "reviewer": "deepseek-harness-agent（规则推导，非独立教研签字）",
+  "reviewedAt": "2026-12-13T16:40:00+08:00",
+  "method": "逐条比对作答文本与 10 条参考要点；普通删减样本用 omitted 生成候选集合后回核，两条全错样本逐项确认后记为空集合",
+  "limitation": "预期集合只判断「作答里是否写了该要点」，不判断参考要点本身是否符合教材；独立教研复核仍是逐项评分启用的前置条件",
+  "items": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"],
+  "samples": [
+    {
+      "id": "essay-100",
+      "expectedScore": 100,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "作答十项齐全"
+    },
+    {
+      "id": "essay-90",
+      "expectedScore": 90,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p9", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p8 零值个数"
+    },
+    {
+      "id": "essay-80",
+      "expectedScore": 80,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p6", "p7", "p8", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p5 平均值、p9 负数个数"
+    },
+    {
+      "id": "essay-70",
+      "expectedScore": 70,
+      "expectedItems": ["p1", "p2", "p4", "p5", "p7", "p8", "p9"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p3 元素个数、p6 最小值、p10 空输入返回值"
+    },
+    {
+      "id": "essay-60",
+      "expectedScore": 60,
+      "expectedItems": ["p1", "p3", "p5", "p6", "p8", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p2 剔除数、p4 总和、p7 最大值、p9 负数个数"
+    },
+    {
+      "id": "essay-50",
+      "expectedScore": 50,
+      "expectedItems": ["p1", "p3", "p5", "p7", "p9"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p2、p4、p6、p8、p10"
+    },
+    {
+      "id": "essay-0",
+      "expectedScore": 0,
+      "expectedItems": [],
+      "verifiedAgainstAnswer": true,
+      "note": "改用绝对值与离群值过滤，十项结论全部与题设相反，逐项确认为空集合"
+    },
+    {
+      "id": "scenario-100",
+      "expectedScore": 100,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "作答十项齐全"
+    },
+    {
+      "id": "scenario-90",
+      "expectedScore": 90,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p9", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p8 金额整数分"
+    },
+    {
+      "id": "scenario-80",
+      "expectedScore": 80,
+      "expectedItems": ["p1", "p2", "p3", "p4", "p6", "p7", "p8", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p5 去重后筛已付款、p9 按门店与日期聚合"
+    },
+    {
+      "id": "scenario-70",
+      "expectedScore": 70,
+      "expectedItems": ["p1", "p2", "p4", "p5", "p7", "p8", "p9"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p3 保留最新、p6 全额退款、p10 重跑覆盖"
+    },
+    {
+      "id": "scenario-60",
+      "expectedScore": 60,
+      "expectedItems": ["p1", "p3", "p5", "p6", "p8", "p10"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p2 组合键、p4 决胜规则、p7 北京时间分日、p9 聚合维度"
+    },
+    {
+      "id": "scenario-50",
+      "expectedScore": 50,
+      "expectedItems": ["p1", "p3", "p5", "p7", "p9"],
+      "verifiedAgainstAnswer": true,
+      "note": "缺 p2、p4、p6、p8、p10"
+    },
+    {
+      "id": "scenario-0",
+      "expectedScore": 0,
+      "expectedItems": [],
+      "verifiedAgainstAnswer": true,
+      "note": "缺号补造、取最早记录、去重前筛选、退款按负金额入账、UTC 浮点分桶、追加旧结果，逐项确认为空集合"
+    }
+  ]
+}

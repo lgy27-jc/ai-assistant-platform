@@ -9,13 +9,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, distinct, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from contexts.self_practice.domain.repository import (
     AnswerDraft,
     AnswerState,
+    CourseView,
     DuplicatePracticeSubmission,
     PracticeRepositoryPort,
     PracticeSessionState,
@@ -36,6 +37,7 @@ from shared.infrastructure.db.models.business import (
 from shared.infrastructure.db.models.sync_cache import (
     Chapter,
     Course,
+    StudentCourse,
     Video,
 )
 
@@ -271,6 +273,57 @@ class PracticeRepository(PracticeRepositoryPort):
             .order_by(Video.sortOrder, Video.videoId)
         )
         return [_video_view(row) for row in self.session.scalars(stmt).all()]
+
+    def list_purchased_course_ids(self, student_id: str) -> Sequence[str]:
+        """学员已购课程 ID（本地 student_course 同步表）。"""
+        stmt = (
+            select(StudentCourse.courseId)
+            .where(StudentCourse.studentId == student_id)
+            .distinct()
+        )
+        return [course_id for course_id in self.session.scalars(stmt).all() if course_id]
+
+    def list_purchased_courses(self, student_id: str) -> Sequence[CourseView]:
+        """学员已购课程；课程/视频信息缺失时保留课程 ID 并返回空标题。"""
+        stmt = (
+            select(
+                StudentCourse.courseId,
+                Course.title,
+                Course.coverUrl,
+                Course.description,
+                Course.durationMinutes,
+                Course.sortOrder,
+                func.count(distinct(Video.videoId)).label("video_count"),
+                func.coalesce(func.sum(Video.durationSeconds), 0).label("duration_seconds"),
+                func.count(distinct(Video.chapterId)).label("chapter_count"),
+            )
+            .select_from(StudentCourse)
+            .outerjoin(Course, Course.courseId == StudentCourse.courseId)
+            .outerjoin(Video, Video.courseId == StudentCourse.courseId)
+            .where(StudentCourse.studentId == student_id)
+            .group_by(
+                StudentCourse.courseId,
+                Course.title,
+                Course.coverUrl,
+                Course.description,
+                Course.durationMinutes,
+                Course.sortOrder,
+            )
+            .order_by(func.coalesce(Course.sortOrder, 0), StudentCourse.courseId)
+        )
+        rows = self.session.execute(stmt).all()
+        return [
+            CourseView(
+                course_id=row[0],
+                title=row[1] or "",
+                cover=row[2] or "",
+                description=row[3] or "",
+                video_count=int(row[6] or 0),
+                duration_seconds=int(row[7] or 0) or int(row[4] or 0) * 60,
+                chapter_count=int(row[8] or 0),
+            )
+            for row in rows
+        ]
 
     def get_videos(self, video_ids: Sequence[str]) -> Mapping[str, VideoView]:
         ids = [video_id for video_id in video_ids if video_id]

@@ -32,6 +32,7 @@ class HttpClient:
         retries: int = 1,
         headers: Mapping[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
+        trust_env: bool = True,
     ) -> None:
         self.timeout = timeout
         self.retries = max(retries, 0)
@@ -40,6 +41,9 @@ class HttpClient:
             timeout=timeout,
             headers=dict(headers or {}),
             transport=transport,
+            # 某些开发机存在系统级代理，读取环境代理会导致上游 TLS 握手失败（EOF in violation
+            # of protocol）；直连上游时显式关闭可规避。默认 True 保持其它调用方行为不变。
+            trust_env=trust_env,
         )
 
     def request_json(

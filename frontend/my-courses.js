@@ -1,4 +1,4 @@
-import { courseCatalog } from "./course-catalog.js";
+import { catalogArtwork } from "./course-catalog.js";
 import { empty, escape, icon, notice, retry, workspace } from "./ui.js";
 
 function duration(seconds) {
@@ -20,7 +20,7 @@ function coverUrl(cover, baseUrl) {
 }
 
 function courseCard(course, index, baseUrl) {
-  const art = courseCatalog.find(({ id }) => id === course.courseId);
+  const art = catalogArtwork(course.courseId);
   const cover = coverUrl(course.cover, baseUrl);
   const loading = index < 4 ? "eager" : "lazy";
   const details = [

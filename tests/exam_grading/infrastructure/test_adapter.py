@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -33,6 +34,33 @@ def test_rubric_applies_pass_threshold_before_rounding_display_score(adapter, fa
     result = grade(adapter, question, "一、二、三")
     assert result.score == 1.33
     assert result.isCorrect
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(Path(__file__).with_name("rubric-predicate-cases.json").read_text(encoding="utf-8")),
+    ids=lambda case: case["id"],
+)
+def test_rubric_scores_the_two_report_operations_independently(adapter, fake_llm, case):
+    reference = ["日报按门店和日期分别统计。", "重跑覆盖对应的日报结果。"]
+    rubric = derive_rubric(reference)
+    question = Question(
+        id="report", type="scenario", stem="说明日报聚合和重跑写入方式。", points=20,
+        referenceAnswer=reference, gradingRubric=rubric,
+    )
+    quotes = [case["aggregationEvidence"], case["overwriteEvidence"]]
+    fake_llm.set_responses([json.dumps({
+        "verdicts": [
+            {"id": item.id, "satisfied": quote is not None, "evidence": quote}
+            for item, quote in zip(rubric.items, quotes, strict=True)
+        ],
+    })])
+
+    result = grade(adapter, question, case["answer"])
+
+    assert result.score == 10 * sum(quote is not None for quote in quotes)
+    assert result.rubricResult["outcome"] == "scored"
+    assert [item["quote"] for item in result.rubricResult["items"]] == quotes
 
 
 def test_selection_requires_entire_correct_set(adapter, fake_llm):

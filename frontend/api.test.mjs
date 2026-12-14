@@ -87,6 +87,12 @@ test("章节练习只提交本章摘要，批改和回顾使用同一学员", as
   assert.equal(requests[3].url.searchParams.get("studentId"), studentId);
 });
 
+test("未选择记录类型时不传 sessionType", async (t) => {
+  const requests = capture(t);
+  await api.history();
+  assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), { studentId });
+});
+
 test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
   const requests = capture(t);
   const turn = { message: "前端开发", clientMessageId: "msg", selection: { tableId: "table", itemId: "frontend" } };
@@ -106,4 +112,12 @@ test("咨询传递消息编号和选项快照，访客与学员身份分开", as
   assert.equal(requests.at(-1).url.searchParams.get("studentId"), studentId);
   await api.analytics();
   assert.equal(requests.at(-1).url.pathname, "/api/v1/analytics/student/" + encodeURIComponent(studentId));
+});
+
+test("公开课程快照使用码帮主真实分类，不保留演示岗位名", () => {
+  const fakeJobs = ["算法工程师", "Web 前端工程师", "Java 开发工程师", "数据库工程师", "Python 后端工程师"];
+  const classified = salesCourses.filter(course => course.direction && course.job);
+  assert.ok(classified.length > 0);
+  assert.ok(classified.every(course => !fakeJobs.includes(course.job)));
+  assert.ok(classified.every(course => /^\d+$/.test(course.id)));
 });

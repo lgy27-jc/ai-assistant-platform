@@ -28,6 +28,19 @@ class VideoView:
 
 
 @dataclass(frozen=True)
+class CourseView:
+    """本地已购课程读模型（student_course + course/video 聚合）。"""
+
+    course_id: str
+    title: str = ""
+    cover: str = ""
+    description: str = ""
+    video_count: int = 0
+    duration_seconds: int = 0
+    chapter_count: int = 0
+
+
+@dataclass(frozen=True)
 class PracticeSessionState:
     """练习会话读模型（application 不接触 ORM 实体）。"""
 
@@ -148,6 +161,14 @@ class PracticeRepositoryPort(Protocol):
     def list_videos(self) -> Sequence[VideoView]: ...
 
     def list_course_videos(self, course_id: str) -> Sequence[VideoView]: ...
+
+    def list_purchased_course_ids(self, student_id: str) -> Sequence[str]:
+        """该学员在本地同步的已购课程 ID（student_course）。"""
+        ...
+
+    def list_purchased_courses(self, student_id: str) -> Sequence[CourseView]:
+        """该学员在本地同步的已购课程（含课程/视频聚合信息）。"""
+        ...
 
     def get_videos(self, video_ids: Sequence[str]) -> Mapping[str, VideoView]: ...
 

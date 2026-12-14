@@ -1,8 +1,9 @@
 """课程目录注入策略（不触网，只验证装配决策）。"""
 
+from fastapi import FastAPI
+
 from api.main import create_app, has_mbz_purchased_credentials, install_course_catalog
 from contexts.self_practice.interface.dependencies import get_course_client
-from fastapi import FastAPI
 from shared.infrastructure.config import Settings
 
 

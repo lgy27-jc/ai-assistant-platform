@@ -2,18 +2,13 @@
 
 前端使用浏览器原生模块，无需安装 npm 依赖。在仓库根目录用已安装项目依赖的 Python 环境启动后端，另开终端启动前端。
 
-## 页面
-| 文件 | 说明 |
-|---|---|
-| index.html | 个人中心：基本信息、学习状态、最新动态、侧栏导航 |
-| login.html | 码帮主学院账号登录；写入本地学习数据 |
-| courses.html | 本地课程快照：课程图片/封面来自本地 media |
-| account.html | 码帮主学院已购课程 / 账号登录（A 方案账户页） |
-| practice.html | 自主练习：选视频、生成题目、作答、判分 |
-| practice.html?mode=chapter | 章节考试 |
-| teaching.html | 智能助教：真实课件检索 + DeepSeek |
-| analytics.html | 学情分析 |
-| consultant.html | consultant-agent 售前顾问 |
+```bash
+uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+```bash
+python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
+```
 
 访问 [码聪学](http://127.0.0.1:5173)。首页和课程页可通过右下角的「小聪助手」咨询，个人中心提供我的课程、智能助教、两种练习和学情分析。
 
@@ -24,7 +19,7 @@
 - 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端需要配置 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD`。课程归属由后端的课程系统账号决定，切换学员 ID 不会切换该账号。凭据仅放在后端。未配置时显示服务端错误和请求编号，可在配置后重试。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
-- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理。使用 Node.js 22.13 或更新版本，无需启动后端。
+- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理；再运行 `node frontend/result-summary.test.mjs` 检查结果概览的「待评 / 已判 / 零分」口径。使用 Node.js 22.13 或更新版本，无需启动后端。
 
 ## 首页与课程展示
 
@@ -32,13 +27,19 @@
 
 ### 更新公开课程目录
 
-页面读取 [sales-courses.js](sales-courses.js) 静态快照，用于公开课程展示，也在已购课程缺失标题时按编号补充课名。使用 Node.js 22.13 或更新版本在仓库根目录执行以下命令，仅导出指定 SQLite 数据库中 `course` 表的公开字段。数据库位于其他工作树时，最后一个参数可使用绝对路径。
+页面读取 [sales-courses.js](sales-courses.js) 静态快照，用于公开课程展示，也在已购课程缺失标题时按编号补充课名。使用 Node.js 22.13 或更新版本在仓库根目录执行：
+
+```sh
+node frontend/export-courses.mjs
+```
+
+默认从 `https://www.mbz-edu.cn` 的 `getAllSubject` + `getFrontCourseList` 抓取真实分类和课程，生成前端快照。课程 ID 保持字符串，分类名来自学院真实接口（例如「大模型算法开发岗」「Java基础」），不使用演示岗位名。需要离线从本地缓存导出时，可传入 SQLite 路径：
 
 ```sh
 node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db
 ```
 
-导出脚本只读访问数据库，按 `sort_order` 和 `course_id` 排序。课程按 `direction` 直接分组，名称沿用 `title`。`job` 用于大纲和咨询中的岗位说明。无一级方向的记录保留在快照中，可按完整课名在演示咨询中查询。数据库更新后重新导出并刷新页面即可。只需对外提供前端目录，数据库文件留在原处。
+导出脚本不向浏览器暴露数据库文件。只有同时具备 `direction` 和 `job` 的课程会进入课程展示分组；其他课程仍保留在快照中用于标题补全。
 
 [landing.css](landing.css) 管理两屏排版、遮罩和动效，[styles.css](styles.css) 管理导航、表单和咨询窗口。系统选择减少动态效果时跳过飞行、入场动画和视差。在首页或课程展示页打开或刷新时，小聪助手会欢迎用户，用户开始滚动或操作页面后欢迎语收起，仍可点击小聪对话。
 
