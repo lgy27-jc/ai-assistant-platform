@@ -1,0 +1,8 @@
+# 行尾按文件类型定，不交给 core.autocrlf：全局设置因机器而异，同一个脚本
+# 在 A 的机器上能跑、在 B 的机器上报 "bad interpreter: ^M"。
+# .sh 必须是 LF —— /bin/sh 会把 CR 当成命令的一部分。
+# .cmd 必须是 CRLF —— cmd.exe 的 goto 标签扫描按字节偏移，LF 结尾会跳错位置。
+start_local.sh  text eol=lf
+start_local.cmd text eol=crlf
+# 这个文件自己也得是 LF：带 CR 的行会让上面两条规则的匹配串里多一个 \r
+.gitattributes  text eol=lf

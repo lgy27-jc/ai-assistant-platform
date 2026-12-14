@@ -1,13 +1,27 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8">
-  <title>码聪学 · 智能助教</title>
-  <a href="/#center/teaching">进入智能助教</a>
-  <script>
-    const link = document.querySelector("a");
-    const target = new URL(link.href);
-    if (target.port === "8000") target.port = "5173";
-    link.href = target.href;
-    location.replace(target.href);
-  </script>
+  <head>
+    <meta charset="utf-8">
+    <title>码聪学 · 智能助教</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      body { font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+             margin: 0; display: grid; place-items: center; min-height: 100vh;
+             color: #1f2328; background: #fafbfc; }
+      .box { text-align: center; line-height: 1.9; padding: 0 24px; }
+      a { color: #0b6bcb; }
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <p>正在进入智能助教…</p>
+      <p>如果没有自动跳转，<a href="./preview/index.html#center/teaching">点这里</a>。</p>
+    </div>
+    <script>
+      // 相对路径，不写死端口：`/ui` 挂在 `/api/v1/teaching/` 下，`./preview/` 就落到
+      // `/api/v1/teaching/preview/`——那里是后端同源托管的前端。
+      // 原来这里把端口写死并改指另一个静态服务，只起后端时就是死链（实测 404）。
+      location.replace("./preview/index.html#center/teaching");
+    </script>
+  </body>
 </html>

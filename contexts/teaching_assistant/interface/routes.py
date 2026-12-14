@@ -17,8 +17,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Query, Response
+from fastapi.responses import FileResponse, HTMLResponse
+from starlette.staticfiles import StaticFiles
 
 from shared.common.util.time_util import to_api_time
 from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params
@@ -41,6 +42,23 @@ from .schemas import (
 router = APIRouter()
 
 _WEB_PAGE = Path(__file__).resolve().parent / "web" / "index.html"
+
+# 平台前端（免构建的静态 SPA）。挂在 `/preview` 下，由后端**同源**托管。
+# 为什么不另起 `http.server 5173`：那要求用户多开一个进程，Mac/Linux 上按 Ctrl+C
+# 还会留下孤儿；更要命的是前端 `config.js` 把 API 地址钉死在 `:8000`，后端一换端口
+# （README 排障表恰好建议过换端口）页面就「能打开但一句话都问不出来」。
+# 同源托管后 `site.origin` 就是真实端口，换端口自动跟随，也不需要第二个进程。
+_FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
+
+# `html=True` 让挂载根直接吐 index.html；前端全用相对路径（`./app.js`、`./styles.css`），
+# 所以挂在子路径下也能正常加载，不需要把后端根路径让给静态资源。
+# 目录不存在时不挂载：`/ui` 会给出人话说明，而不是让整个应用 import 就崩。
+if _FRONTEND_DIR.is_dir():
+    router.mount(
+        "/preview",
+        StaticFiles(directory=str(_FRONTEND_DIR), html=True),
+        name="teaching-preview",
+    )
 
 
 def _api_time(value: datetime) -> str:
@@ -88,8 +106,12 @@ def _message_item(record: MessageRecord) -> MessageItem:
 
 
 @router.get("/ui", include_in_schema=False, summary="答疑小助手页面（内部试用）")
-def ui() -> FileResponse:
-    """返回试用页，并顺手把预热排到后台线程。
+def ui() -> Response:
+    """返回跳转页，并顺手把预热排到后台线程。
+
+    `index.html` 只有几十字节，作用是「触发预热 + 跳到 `/preview/`」。跳转用的是
+    相对路径，所以端口变了、换机器、换路由前缀都不用改它（原来这里写死了
+    `:5173`，后端一换端口就变成死链）。
 
     预热挂在页面而不是第一问，是因为首次加载要 20~90 秒（见 `warmup.py`），
     用户容易以为是卡死。页面本身不受影响：异常只会记日志，不会让页面打不开。
@@ -97,6 +119,15 @@ def ui() -> FileResponse:
     等 60 秒反而会挤掉同期的其它请求。
     """
     start_warm_up()
+    if not _FRONTEND_DIR.is_dir():
+        # 部署时漏拷前端：跳到 /preview 只会得到 404，等于又留了个「看不出原因」
+        # 的死胡同。直说缺哪个目录。
+        return HTMLResponse(
+            f"<meta charset='utf-8'><h1>前端目录缺失</h1>"
+            f"<p>找不到 <code>{_FRONTEND_DIR}</code>，接口仍然可用，"
+            f"但试用页打不开。</p>",
+            status_code=503,
+        )
     return FileResponse(_WEB_PAGE)
 
 

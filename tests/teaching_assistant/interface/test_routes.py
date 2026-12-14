@@ -282,3 +282,56 @@ def test_warmup_status_is_queryable_and_not_blocking(client, monkeypatch):
     assert data["elapsedSeconds"] == 3.2
     # 空闲时顺手补一次触发，避免轮询先于 /ui 的预热而永远停在 idle
     assert seen == ["start"]
+
+
+def test_ui_page_jumps_to_same_origin_preview(client, monkeypatch):
+    """`/ui` 必须跳到**同源**的前端，不能写死端口。
+
+    原来的实现是 `location.replace("http://127.0.0.1:8000/#center/teaching")`，
+    还会把 8000 改写成 5173——要求用户另外起一个静态服务，否则就是死链
+    （实测：只起后端时该地址 404）。写死端口还有个副作用：后端换端口后
+    页面能打开、接口全连不上，用户看不出原因。
+    """
+    monkeypatch.setattr(routes, "start_warm_up", lambda: None)
+
+    body = client.get("/api/v1/teaching/ui").text
+
+    assert "./preview/" in body
+    assert "5173" not in body
+    assert ":8000" not in body
+
+
+def test_preview_serves_frontend_assets_same_origin(client, monkeypatch):
+    """前端由后端托管：入口页与相对路径资源都取得到。
+
+    这条锁的是「双击即跑」的最后一环——页面能打开**且**资源同源可加载。
+    只验 200 不够，要看内容确实是平台前端；否则挂错目录也会通过。
+    """
+    monkeypatch.setattr(routes, "start_warm_up", lambda: None)
+
+    page = client.get("/api/v1/teaching/preview/index.html")
+    script = client.get("/api/v1/teaching/preview/app.js")
+
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    # 入口页里的相对引用必须能解析到同一个挂载点下
+    assert "./app.js" in page.text
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+
+
+def test_missing_frontend_says_which_directory(client, monkeypatch, tmp_path):
+    """前端目录缺失时要直说缺哪个目录，而不是跳到一个 404。
+
+    这是本次修复的同一个病根：原来 `location.replace` 指向一个不存在的地址，
+    用户看到的是空白或 404，推断不出「部署时漏拷了 frontend/」。
+    """
+    monkeypatch.setattr(routes, "start_warm_up", lambda: None)
+    monkeypatch.setattr(routes, "_FRONTEND_DIR", tmp_path / "not-there")
+
+    response = client.get("/api/v1/teaching/ui")
+
+    assert response.status_code == 503
+    assert "not-there" in response.text
+    assert "接口仍然可用" in response.text
+
