@@ -81,6 +81,7 @@ def generate(
     return ok(
         service.generate_practice(
             student_id=payload.studentId,
+            course_id=payload.courseId,
             course_document=payload.courseDocument,
             videos=[VideoRef(videoId=video.videoId) for video in payload.videos],
         )
