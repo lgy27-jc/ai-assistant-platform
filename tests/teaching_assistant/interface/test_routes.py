@@ -7,6 +7,8 @@ from starlette.routing import Mount
 from contexts.teaching_assistant.domain.models import Chunk, RetrievedChunk
 from contexts.teaching_assistant.interface import routes
 from contexts.teaching_assistant.interface.dependencies import retriever_dep
+from shared.infrastructure.auth.dependencies import get_identity
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 
 
 class StubRetriever:
@@ -26,6 +28,23 @@ def _hit() -> RetrievedChunk:
             heading_path="面向对象编程 > 多态",
         ),
         score=0.82,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _claimed_student_identity(client, monkeypatch):
+    """助教四端点已接入 token 鉴权；本模块只验契约形状与跨学员隔离。
+
+    统一 override ``get_identity``，并让 ``resolve_student_id`` 采信用例自报的
+    studentId（不传则回落到替身身份），不调用真实登录或码帮主。
+    匿名 401 / 错人 403 / 本人 200 由 ``test_routes_auth.py`` 用真实依赖覆盖；
+    本替身刻意让渡这部分，只保留业务断言。
+    """
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="test")
+    monkeypatch.setattr(
+        routes,
+        "resolve_student_id",
+        lambda identity, claimed: (claimed or identity.studentId).strip(),
     )
 
 
@@ -195,11 +214,16 @@ def test_missing_conversation_returns_404(client, use_retriever):
     assert response.json()["code"] == 40400
 
 
-def test_student_id_is_required(client):
+def test_student_id_may_be_omitted_uses_token_identity(client):
+    """`studentId` 已由必填改为可选：不传即用 token 身份（替身为 `test`）。
+
+    旧用例锁的是「不传 studentId 就 400/40000」，接入鉴权后这个前提不成立——
+    身份不再来自 query，客户端的自报值只做一致性校验。
+    """
     response = client.get("/api/v1/teaching/conversations")
 
-    assert response.status_code == 400
-    assert response.json()["code"] == 40000
+    assert response.status_code == 200
+    assert response.json()["data"]["total"] == 0
 
 
 def test_blank_student_id_is_rejected(client):
