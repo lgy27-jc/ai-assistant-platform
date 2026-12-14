@@ -6,7 +6,7 @@ import { salesCourses } from "./sales-courses.js";
 import { courseCatalog } from "./course-catalog.js";
 import { enableParallax, mountCourseShowcase } from "./course-showcase.js";
 import { newId, readLocal, resolveSettings, writeLocal } from "./config.js";
-import { login, logout, normalizeProfile, profile as fetchProfile, study as fetchStudy, token as mbzToken } from "./mbz-session.js";
+import { logout, normalizeProfile, profile as fetchProfile, setToken, study as fetchStudy, token as mbzToken } from "./mbz-session.js";
 import { mountMyCourses } from "./my-courses.js";
 import { createPracticeView } from "./practice.js";
 import { formatDate, icon } from "./ui.js";
@@ -48,41 +48,78 @@ let scrollFrame;
 
 let mbzUser = readLocal("mbz-profile", null);
 
+function clearAuthState() {
+  logout();
+  settings.token = "";
+  const saved = { ...settings };
+  delete saved.token;
+  writeLocal("settings", saved);
+  localStorage.removeItem("mabangzhi:mbz-profile");
+  localStorage.removeItem("mabangzhi:mbz-study");
+  mbzUser = null;
+  renderIdentity();
+}
+
+settings.onUnauthorized = () => {
+  clearAuthState();
+  if (location.hash !== "#center/profile") location.hash = "#center/profile";
+  else renderCenter("center/profile");
+};
+
 function renderIdentity() {
   const frame = main.querySelector(".center");
   if (!frame) return;
   const identity = frame.querySelector(".center-identity");
   const logoutButton = frame.querySelector('[data-action="logout"]');
-  const name = mbzUser?.name || (settings.mode === "demo" ? "演示学员" : "未登录");
+  const loggedIn = Boolean(settings.token || mbzUser);
+  const name = mbzUser?.name || (settings.mode === "demo" ? "演示学员" : loggedIn ? "学员" : "未登录");
   const account = mbzUser?.phone || "";
-  identity.textContent = account ? `${name} · ${account}` : `${name} · 点击用户信息登录`;
-  logoutButton.hidden = !mbzUser;
+  identity.textContent = loggedIn
+    ? (account ? `${name} · ${account}` : name)
+    : `${name} · 点击用户信息登录`;
+  logoutButton.hidden = !loggedIn;
 }
 
 async function refreshProfile() {
-  if (!mbzToken()) return;
+  // 兼容旧会话：token 只在 cookie 里时迁到 settings，供 API 请求使用。
+  if (!settings.token && mbzToken()) {
+    settings.token = mbzToken();
+    writeLocal("settings", settings);
+  }
+  if (!settings.token) return;
+  if (!mbzToken()) setToken(settings.token);
   try {
+    const previousStudentId = settings.studentId;
+    const identity = await api.me();
+    settings.studentId = identity.studentId;
+    writeLocal("settings", settings);
     const result = normalizeProfile(await fetchProfile(), mbzUser?.phone || "");
-    mbzUser = { ...result, vip: result.vip ?? mbzUser?.vip };
+    mbzUser = {
+      ...result,
+      name: identity.nickname || result.name,
+      studentId: identity.studentId,
+      vip: result.vip ?? mbzUser?.vip,
+    };
     writeLocal("mbz-profile", mbzUser);
     const study = await fetchStudy().catch(() => null);
     if (study) writeLocal("mbz-study", study);
+    if (previousStudentId !== identity.studentId
+        && currentPage?.startsWith("center/")
+        && currentPage !== "center/profile") {
+      renderCenter(currentPage);
+    }
   } catch (error) {
-    if (error.unauthorized) {
-      logout();
-      mbzUser = null;
+    if (error.status === 401 || error.unauthorized) {
+      clearAuthState();
     }
   }
   renderIdentity();
 }
 
 function signOut() {
-  logout();
-  localStorage.removeItem("mabangzhi:mbz-profile");
-  localStorage.removeItem("mabangzhi:mbz-study");
-  mbzUser = null;
-  renderIdentity();
-  if (currentPage === "center/profile") renderCenter(currentPage);
+  clearAuthState();
+  if (location.hash !== "#center/profile") location.hash = "#center/profile";
+  else renderCenter("center/profile");
 }
 
 function mountProfile(container) {
@@ -108,11 +145,25 @@ function mountProfile(container) {
       submit.disabled = true;
       submit.textContent = "登录中…";
       try {
-        await login(mobile, password);
-        mbzUser = normalizeProfile(await fetchProfile(), mobile);
+        const auth = await api.login(mobile, password);
+        if (!auth?.token || !auth?.studentId) {
+          throw new Error("登录响应缺少 token 或 studentId，请稍后重试。");
+        }
+        setToken(auth.token);
+        const profile = normalizeProfile(
+          await fetchProfile().catch(() => ({})),
+          mobile,
+        );
+        mbzUser = {
+          ...profile,
+          name: auth.nickname || profile.name,
+          studentId: auth.studentId,
+        };
         writeLocal("mbz-profile", mbzUser);
         writeLocal("mbz-study", await fetchStudy().catch(() => null));
-        writeLocal("settings", { ...settings, studentId: mbzUser.phone || mobile });
+        settings.token = auth.token;
+        settings.studentId = auth.studentId;
+        writeLocal("settings", settings);
         location.reload();
       } catch (error) {
         errorNode.textContent = error.message;
@@ -152,8 +203,7 @@ function mountProfile(container) {
       phone: form.elements.phone.value.trim() || mbzUser.phone,
     };
     writeLocal("mbz-profile", mbzUser);
-    // 电话作为本地学员标识，修改后同步后端查询口径。
-    writeLocal("settings", { ...settings, studentId: mbzUser.phone || settings.studentId });
+    // 电话只是展示信息；登录身份以 token 解析出的 studentId 为准。
     noticeNode.textContent = "已保存到本浏览器。";
     noticeNode.hidden = false;
     renderIdentity();

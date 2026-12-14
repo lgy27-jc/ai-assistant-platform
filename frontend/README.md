@@ -15,8 +15,9 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ## 联调
 
 - [config.js](config.js) 默认使用 `live` 模式。静态服务端口为 `5173` 时请求同一主机的 `8000` 端口，其他端口通过当前站点的 `/api/v1` 路径请求，适配仓库的 Nginx 代理。跨域开发时，后端的 `CORS_ORIGINS` 需允许前端来源。
-- 默认联调学员为 `stu_1`。在 `live` 模式下，`5173` 预览只从 `mabangzhi:settings` 读取学员 `studentId`，忽略旧的后端地址。其他端口仍可通过该设置覆盖 `baseUrl`，地址不带 `/api/v1`。清除此项并刷新可恢复默认值。当前后端没有登录和用户资料接口，用户信息根据学员标识和学情接口展示。
-- 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端需要配置 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD`。课程归属由后端的课程系统账号决定，切换学员 ID 不会切换该账号。凭据仅放在后端。未配置时显示服务端错误和请求编号，可在配置后重试。
+- 登录走服务端 `POST /api/v1/auth/login`，返回的 `token` 和码帮主 `studentId` 写入 `mabangzhi:settings`；之后需要身份的请求自动带 `Authorization: Bearer <token>`。401/40100 会清除登录态并回到「用户信息」重新登录。默认 `stu_1` 只用于演示数据；live 模式以登录返回的 `studentId` 为准。
+- 在 `live` 模式下，`5173` 预览只从 `mabangzhi:settings` 读取 `studentId`/`token`，忽略旧的后端地址。其他端口仍可通过该设置覆盖 `baseUrl`，地址不带 `/api/v1`。清除登录态并刷新可恢复默认值。
+- 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端用 token 解析出的 `studentId` 查询本地 `student_course`；没有同步已购记录会返回 403。外部课程系统凭据只用于补标题/内容，不再决定当前学生能看到哪些课程。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
 - 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理；再运行 `node frontend/result-summary.test.mjs` 检查结果概览的「待评 / 已判 / 零分」口径。使用 Node.js 22.13 或更新版本，无需启动后端。
@@ -48,7 +49,7 @@ node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db
 [个人中心](http://127.0.0.1:5173/#center) 的布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。个人中心所有页面均隐藏小聪助手和欢迎提示。返回首页或课程展示页后，可重新打开助手继续对话。
 
 - 「用户信息」显示当前头像、学员身份和学员 ID。打开时读取学情分析中的学习课程数、已学视频数和最近学习时间。桌面端从侧栏下方打开，手机和平板可点击右上角的用户图标。
-- [我的课程](http://127.0.0.1:5173/#center/courses) 展示已购课程。演示学员 `stu_1` 有 Python 基础和 Web 前端两门课。联调时请求 `GET /api/v1/practice/courses?studentId=…`，打开目录时通过 `available-videos` 的 `scope=course` 获取课时。需使用已挂载上述路由并配置课程系统账号的后端。当前接口按后端配置的账号查询，`studentId` 用于日志。切换学员 ID 不会切换该账号。
+- [我的课程](http://127.0.0.1:5173/#center/courses) 展示已购课程。演示学员 `stu_1` 有 Python 基础和 Web 前端两门课。登录后请求 `GET /api/v1/practice/courses`，打开目录时通过 `available-videos` 的 `scope=course` 获取课时。已购授权按 token 解析出的登录学生查询本地 `student_course`；未同步已购记录的学员会得到 403。
 - [智能助教](http://127.0.0.1:5173/#center/teaching) 在宽屏显示会话列表。窄屏可点「会话历史」切换，按 Esc 或点「返回对话」回到输入框。
 - [自主练习](http://127.0.0.1:5173/#center/practice) 可选择总时长为 45–120 分钟的已学视频出题。视频超过 8 节时可按标题或摘要搜索，筛选不会清空勾选。过长的标题和摘要可通过行末箭头展开。
 - [章节练习](http://127.0.0.1:5173/#center/chapter) 按课程和章节出题，沿用 `chapter-exam` 接口。两种练习分别保留进度，作答历史按 `practice` 和 `chapter_exam` 分开查询。刷新页面会清空未提交的答案，已提交的记录可逐题回顾。

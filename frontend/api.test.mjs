@@ -25,8 +25,8 @@ test("部署站点保留同源代理和自定义接口设置", () => {
 
 function capture(t, data = {}) {
   const requests = [];
-  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
-    requests.push({ url: new URL(url), method, data: body && JSON.parse(body) });
+  t.mock.method(globalThis, "fetch", async (url, { method, body, headers }) => {
+    requests.push({ url: new URL(url), method, data: body && JSON.parse(body), headers: headers ?? {} });
     return Response.json({ code: 0, data });
   });
   return requests;
@@ -112,6 +112,57 @@ test("咨询传递消息编号和选项快照，访客与学员身份分开", as
   assert.equal(requests.at(-1).url.searchParams.get("studentId"), studentId);
   await api.analytics();
   assert.equal(requests.at(-1).url.pathname, "/api/v1/analytics/student/" + encodeURIComponent(studentId));
+});
+
+test("登录 token 随 settings 持久化", () => {
+  const site = new URL("https://learn.test");
+  const settings = resolveSettings(
+    { mode: "live", baseUrl: "https://api.test", studentId, token: "tok" },
+    site,
+  );
+  assert.equal(settings.token, "tok");
+  assert.equal(settings.studentId, studentId);
+});
+
+test("登录走服务端 /auth/login，不带旧 token", async (t) => {
+  const requests = capture(t, { token: "tok", studentId, nickname: "学员" });
+  const data = await api.login("13800000000", "pwd");
+  assert.equal(requests[0].url.pathname, "/api/v1/auth/login");
+  assert.equal(requests[0].method, "POST");
+  assert.deepEqual(requests[0].data, { mobile: "13800000000", password: "pwd" });
+  assert.equal(requests[0].headers.Authorization, undefined);
+  assert.deepEqual(data, { token: "tok", studentId, nickname: "学员" });
+});
+
+test("请求带 Bearer token，401 清 token 并通知", async (t) => {
+  const settings = { ...defaultSettings, baseUrl: "https://app.test", studentId, token: "tok" };
+  let unauthorized = 0;
+  settings.onUnauthorized = () => { unauthorized += 1; };
+  const requests = capture(t);
+  const client = createClient(settings);
+  await client.analytics();
+  assert.equal(requests[0].headers.Authorization, "Bearer tok");
+
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 40100, message: "登录已失效，请重新登录", traceId: "trace" },
+    { status: 401 },
+  ));
+  await assert.rejects(client.analytics(), /登录已失效/);
+  assert.equal(settings.token, "");
+  assert.equal(unauthorized, 1);
+});
+
+test("登录失败 401 不触发登录失效清理", async (t) => {
+  const settings = { ...defaultSettings, baseUrl: "https://app.test", studentId };
+  let unauthorized = 0;
+  settings.onUnauthorized = () => { unauthorized += 1; };
+  capture(t);
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 40100, message: "账号或密码错误", traceId: "trace" },
+    { status: 401 },
+  ));
+  await assert.rejects(createClient(settings).login("1", "2"), /账号或密码错误/);
+  assert.equal(unauthorized, 0);
 });
 
 test("公开课程快照使用码帮主真实分类，不保留演示岗位名", () => {

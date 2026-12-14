@@ -18,8 +18,11 @@ function normalizePurchasedCourses(data) {
 }
 
 export function createClient(settings) {
-  const { baseUrl, mode, studentId } = settings;
-  const studentQuery = { studentId };
+  const { baseUrl, mode } = settings;
+  // settings 会在登录/登出后原地更新，请求时实时读取，避免闭包拿到旧身份。
+  const currentStudentId = () => String(settings.studentId || "").trim();
+  const currentToken = () => String(settings.token || "").trim();
+  const studentQuery = () => ({ studentId: currentStudentId() });
 
   async function request(path, { method = "GET", data, query = {} } = {}) {
     if (mode === "demo") {
@@ -33,14 +36,16 @@ export function createClient(settings) {
     );
     const params = new URLSearchParams(activeQuery);
     const url = `${baseUrl}/api/v1${path}${params.size ? `?${params}` : ""}`;
+    const headers = {};
+    const token = currentToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (data !== undefined) headers["Content-Type"] = "application/json";
     let response;
     try {
       response = await fetch(url, {
         method,
-        ...(data === undefined ? {} : {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        }),
+        ...(Object.keys(headers).length ? { headers } : {}),
+        ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         signal: AbortSignal.timeout(method === "POST" ? 300_000 : 120_000),
       });
     } catch (error) {
@@ -50,6 +55,11 @@ export function createClient(settings) {
 
     const envelope = await response.json().catch(() => null);
     if (response.ok && envelope?.code === 0 && envelope.data != null) return envelope.data;
+    // 登录接口本身的 401 是账号密码错误，不触发“登录失效”清理。
+    if ((response.status === 401 || envelope?.code === 40100) && path !== "/auth/login") {
+      settings.token = "";
+      settings.onUnauthorized?.();
+    }
     const traceId = envelope?.traceId ?? response.headers.get("X-Trace-Id");
     const reason = path === "/sales/chat" ? "暂时无法完成咨询，请稍后重试。"
       : envelope?.code && envelope.message ? envelope.message
@@ -61,31 +71,35 @@ export function createClient(settings) {
   }
 
   return {
+    login: (mobile, password) => request("/auth/login", {
+      method: "POST", data: { mobile, password },
+    }),
+    me: () => request("/auth/me"),
     ask: (conversationId, question) => request("/teaching/ask", {
-      method: "POST", data: { conversationId, studentId, question },
+      method: "POST", data: { conversationId, studentId: currentStudentId(), question },
     }),
     consult: (conversationId, userId, { message, clientMessageId, selection }) => request("/sales/chat", {
       method: "POST", data: { conversationId, userId, message, clientMessageId, selection },
     }),
     conversations: (page) => request("/teaching/conversations", {
-      query: { ...studentQuery, page, pageSize: 20 },
+      query: { ...studentQuery(), page, pageSize: 20 },
     }),
     messages: (id, page) => request(`/teaching/conversations/${encodeURIComponent(id)}`, {
-      query: { ...studentQuery, page, pageSize: 20 },
+      query: { ...studentQuery(), page, pageSize: 20 },
     }),
     removeConversation: (id) => request(`/teaching/conversations/${encodeURIComponent(id)}`, {
-      method: "DELETE", query: studentQuery,
+      method: "DELETE", query: studentQuery(),
     }),
     warmup: () => request("/teaching/warmup"),
-    analytics: () => request(`/analytics/student/${encodeURIComponent(studentId)}`),
-    purchasedCourses: () => request("/practice/courses", { query: studentQuery }).then(normalizePurchasedCourses),
+    analytics: () => request(`/analytics/student/${encodeURIComponent(currentStudentId())}`),
+    purchasedCourses: () => request("/practice/courses", { query: studentQuery() }).then(normalizePurchasedCourses),
     availableVideos: (courseId, scope) => request("/practice/available-videos", {
-      query: { ...studentQuery, courseId, scope },
+      query: { ...studentQuery(), courseId, scope },
     }),
     generatePractice: (courseId, videos) => request("/practice/generate", {
       method: "POST",
       data: {
-        studentId,
+        studentId: currentStudentId(),
         courseId,
         // A partial document would bypass server-side retrieval and missing-content warnings.
         courseDocument: videos.every((video) => video.contentMd?.trim())
@@ -96,14 +110,14 @@ export function createClient(settings) {
     generateExam: (courseId, courseTitle, chapterId, videos) => request("/practice/chapter-exam", {
       method: "POST",
       data: {
-        studentId, courseId, courseTitle, chapterId,
+        studentId: currentStudentId(), courseId, courseTitle, chapterId,
         videos: videos.map(({ videoId, title, summary }) => ({ videoId, title, summary: summary ?? "" })),
       },
     }),
     grade: (practiceId, answers) => request("/practice/grade", {
-      method: "POST", data: { practiceId, studentId, answers },
+      method: "POST", data: { practiceId, studentId: currentStudentId(), answers },
     }),
-    history: (sessionType) => request("/practice/history", { query: { ...studentQuery, sessionType } }),
-    review: (id) => request(`/practice/${encodeURIComponent(id)}`, { query: studentQuery }),
+    history: (sessionType) => request("/practice/history", { query: { ...studentQuery(), sessionType } }),
+    review: (id) => request(`/practice/${encodeURIComponent(id)}`, { query: studentQuery() }),
   };
 }

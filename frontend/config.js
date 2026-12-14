@@ -4,6 +4,7 @@ export function resolveSettings(saved, site = globalThis.location) {
     mode: "live",
     baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
     studentId: "stu_1",
+    token: "",
   };
   if (settings.mode !== "live" || saved?.mode !== "live") return settings;
 
@@ -12,6 +13,7 @@ export function resolveSettings(saved, site = globalThis.location) {
     settings.baseUrl = saved.baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
   }
   if (typeof saved.studentId === "string" && saved.studentId.trim()) settings.studentId = saved.studentId.trim();
+  if (typeof saved.token === "string" && saved.token.trim()) settings.token = saved.token.trim();
   return settings;
 }
 

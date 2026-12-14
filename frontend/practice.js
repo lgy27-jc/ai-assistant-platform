@@ -5,6 +5,7 @@ import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
 
 function admissionErrorText(failure, fallback) {
+  if (failure?.status === 401) return "登录已失效，请重新登录。";
   if (failure?.status === 403) return "该课程未购买，无法进行练习或考试。请重新选择已购课程。";
   if (failure?.status === 400 && failure?.code === 40000) return "无法识别所选课程，请重新选择课程后再试。";
   return failure?.message || fallback;
