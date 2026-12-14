@@ -17,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, Query, Response
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.staticfiles import StaticFiles
 
 from shared.common.util.time_util import to_api_time
@@ -50,15 +50,38 @@ _WEB_PAGE = Path(__file__).resolve().parent / "web" / "index.html"
 # 同源托管后 `site.origin` 就是真实端口，换端口自动跟随，也不需要第二个进程。
 _FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
 
-# `html=True` 让挂载根直接吐 index.html；前端全用相对路径（`./app.js`、`./styles.css`），
-# 所以挂在子路径下也能正常加载，不需要把后端根路径让给静态资源。
-# 目录不存在时不挂载：`/ui` 会给出人话说明，而不是让整个应用 import 就崩。
-if _FRONTEND_DIR.is_dir():
-    router.mount(
-        "/preview",
-        StaticFiles(directory=str(_FRONTEND_DIR), html=True),
-        name="teaching-preview",
-    )
+# **为什么不用 `router.mount(...)`**：Mount 在 `include_router(prefix=...)` 下依赖
+# FastAPI/Starlette 版本。实测 fastapi 0.115.0 + starlette 0.38.6（`requirements.txt`
+# 允许的最低版本）上，子 router 的 Mount 不会被加上前缀，而是**整块静默消失**——
+# `/preview/*` 和 `/api/v1/teaching/preview/*` 全部 404，启动与其它接口都正常，
+# 只有这一个路径不存在。0.162 上同一个 Mount 却正常，因为新版把 include 重写成了
+# `_IncludedRouter` 懒包含。测试一直绿是因为只在新版跑过。
+# 换成普通 APIRoute：`include_router` 给 APIRoute 加前缀是所有版本都支持的老行为。
+_PREVIEW_FILES = (
+    StaticFiles(directory=str(_FRONTEND_DIR), html=True) if _FRONTEND_DIR.is_dir() else None
+)
+
+
+@router.get("/preview", include_in_schema=False)
+def preview_root(request: Request) -> RedirectResponse:
+    """补一个 `/preview` → `/preview/` 的跳转，替代原来 Mount 自带的行为。"""
+    return RedirectResponse(request.url.path + "/", status_code=307)
+
+
+@router.get("/preview/{path:path}", include_in_schema=False)
+async def preview_asset(request: Request, path: str = "") -> Response:
+    """平台前端的静态文件，由后端同源托管（`/ui` 跳到这里）。
+
+    用 `StaticFiles.get_response` 而不是自己读文件：路径穿越防护、`ETag` /
+    `Last-Modified` / `Content-Type` 都由它处理，这里只负责把空路径补成 `index.html`。
+    """
+    if _PREVIEW_FILES is None:
+        # 与 `/ui` 同一句人话：部署时漏拷 frontend/，要说清缺哪个目录
+        raise HTTPException(
+            status_code=503,
+            detail=f"找不到前端目录 {_FRONTEND_DIR}，接口仍然可用，但试用页打不开。",
+        )
+    return await _PREVIEW_FILES.get_response(path or "index.html", request.scope)
 
 
 def _api_time(value: datetime) -> str:

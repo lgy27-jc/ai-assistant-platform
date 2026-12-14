@@ -1,6 +1,8 @@
 """接口层：四个端点的契约形状、错误码、参数校验。"""
 
 import pytest
+from fastapi.routing import APIRoute
+from starlette.routing import Mount
 
 from contexts.teaching_assistant.domain.models import Chunk, RetrievedChunk
 from contexts.teaching_assistant.interface import routes
@@ -334,4 +336,36 @@ def test_missing_frontend_says_which_directory(client, monkeypatch, tmp_path):
     assert response.status_code == 503
     assert "not-there" in response.text
     assert "接口仍然可用" in response.text
+
+
+def test_missing_frontend_makes_preview_explain_itself(client, monkeypatch, tmp_path):
+    """目录缺失时静态路径也要给人话，而不是裸 404。"""
+    monkeypatch.setattr(routes, "start_warm_up", lambda: None)
+    monkeypatch.setattr(routes, "_PREVIEW_FILES", None)
+    monkeypatch.setattr(routes, "_FRONTEND_DIR", tmp_path / "not-there")
+
+    response = client.get("/api/v1/teaching/preview/index.html")
+
+    assert response.status_code == 503
+    assert "not-there" in response.text
+
+
+def test_preview_is_a_plain_route_not_a_mount():
+    """**锁死挂载方式**：不能改回 `router.mount()`。
+
+    Mount 套在 `include_router(prefix=...)` 下依赖 FastAPI 版本：fastapi 0.115.0 +
+    starlette 0.38.6（`requirements.txt` 允许的最低版本）会把子 router 的 Mount
+    整块丢掉，`/api/v1/teaching/preview/*` 全 404，而 0.162 上正常——只在新版跑测试
+    永远发现不了。普通 APIRoute 加前缀是所有版本都支持的老行为。
+
+    实测记录（同一份前端目录）：
+    | 写法     | fastapi 0.162 | fastapi 0.115 |
+    |----------|---------------|---------------|
+    | mount    | 200           | **404**       |
+    | APIRoute | 200           | 200           |
+    """
+    paths = [route.path for route in routes.router.routes if isinstance(route, APIRoute)]
+
+    assert "/preview/{path:path}" in paths
+    assert not any(isinstance(route, Mount) for route in routes.router.routes)
 
