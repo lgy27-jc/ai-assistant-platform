@@ -1,4 +1,4 @@
-import { newId } from "./config.js";
+import { newId, readLocal, writeLocal } from "./config.js";
 import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
 
 const chatContent = {
@@ -29,12 +29,79 @@ function salesOptions(table, active) {
   </ul>`;
 }
 
+// 模型输出的答案带 Markdown（粗体、行内码、列表），只做转义会让 `**`、`- `、反引号原样
+// 出现在学生眼前。这里只认四种最常见、且不改变排版的写法，不做完整 Markdown 解析：
+// 先整体 `escape` 再做替换，所以模型输出里的 `<script>` 早已变成实体，不存在注入。
+// 用户自己的提问不走这里（贴代码时被转成列表会更难读），仍按纯文本保留换行。
+function inlineMarkup(text) {
+  return text
+    .split(/(`[^`]+`)/)
+    .map((part, index) => {
+      if (index % 2) return `<code>${part.slice(1, -1)}</code>`;
+      return part.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    })
+    .join("");
+}
+
+function messageMarkdown(message) {
+  const lines = escape(message).split("\n");
+  const blocks = [];
+  let list = null;
+  let code = null;
+  const flushList = () => {
+    if (!list) return;
+    blocks.push(`<${list.tag}>${list.items.map((item) => `<li>${inlineMarkup(item)}</li>`).join("")}</${list.tag}>`);
+    list = null;
+  };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (line.trimStart().startsWith("```")) {
+      flushList();
+      if (code) {
+        blocks.push(`<pre><code>${code.join("\n")}</code></pre>`);
+        code = null;
+      } else {
+        code = [];
+      }
+      continue;
+    }
+    if (code) {
+      code.push(line);
+      continue;
+    }
+    const unordered = line.match(/^\s*[-*]\s+(.+)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (unordered || ordered) {
+      const tag = unordered ? "ul" : "ol";
+      if (list?.tag !== tag) {
+        flushList();
+        list = { tag, items: [] };
+      }
+      list.items.push((unordered || ordered)[1]);
+      continue;
+    }
+    flushList();
+    if (line.trim()) blocks.push(`<p>${inlineMarkup(line)}</p>`);
+  }
+  flushList();
+  if (code) blocks.push(`<pre><code>${code.join("\n")}</code></pre>`);
+  return blocks.join("");
+}
+
+// 会话标题只放得下一行，全文塞进 DOM 会让屏幕阅读器把整段答案读一遍。
+function clip(text, max = 40) {
+  const value = String(text ?? "").replace(/\s+/g, " ").trim();
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
 function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded }, assistantName, active) {
   const isUser = role === "user";
   return `<li class="message ${isUser ? "message-user" : ""}">
     <span class="message-author">${isUser ? "你" : assistantName}</span>
     <div class="message-body">
-      <p class="preserve-lines">${escape(message)}</p>
+      ${isUser
+        ? `<p class="preserve-lines">${escape(message)}</p>`
+        : `<div class="message-text">${messageMarkdown(message)}</div>`}
       ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
@@ -56,7 +123,14 @@ export function createChatView(kind, api, userId) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
   let root;
-  let conversationId = newId();
+  // 刷新会把内存里的 id 清掉，学生只能从历史里翻回来。teaching 存一份到 localStorage，
+  // 刷新后接着上一轮；sales 是访客咨询，本来就不该跨刷新保留。
+  const conversationKey = teaching ? "teaching:conversation" : null;
+  const storedConversation = conversationKey ? readLocal(conversationKey, null) : null;
+  let conversationId = storedConversation || newId();
+  const remember = () => {
+    if (conversationKey) writeLocal(conversationKey, conversationId);
+  };
   let messages = [];
   let draft = "";
   let error = "";
@@ -145,8 +219,8 @@ export function createChatView(kind, api, userId) {
       ${historyStatus === "ready" ? `
         ${historyRows.length ? `<ul class="conversation-list">
           ${historyRows.map((item) => `<li>
-            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
-              <strong>${escape(item.lastMessage || "未命名会话")}</strong>
+            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" title="${escape(item.lastMessage || "")}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
+              <strong>${escape(clip(item.lastMessage) || "未命名会话")}</strong>
               <small>${formatDate(item.updatedAt)}<span>${escape(item.messageCount)} 条</span></small>
             </button>
           </li>`).join("")}
@@ -187,6 +261,7 @@ export function createChatView(kind, api, userId) {
 
   function newConversation() {
     conversationId = newId();
+    remember();
     messages = [];
     pendingTurn = undefined;
     draft = "";
@@ -198,7 +273,7 @@ export function createChatView(kind, api, userId) {
     root?.querySelector("textarea").focus();
   }
 
-  async function loadMessages(id, earlier = false) {
+  async function loadMessages(id, earlier = false, silent = false) {
     if (loadingMessages || awaitingReply || confirming) return;
     loadingMessages = true;
     error = "";
@@ -216,13 +291,16 @@ export function createChatView(kind, api, userId) {
         const lastPage = Math.max(1, Math.ceil(first.total / (first.pageSize || 20)));
         const latest = lastPage === 1 ? first : await api.messages(id, lastPage);
         conversationId = id;
+        remember();
         messagePage = lastPage;
         messages = latest.items;
         draft = "";
       }
       moreMessages = messagePage > 1;
     } catch (failure) {
-      error = failure.message;
+      // 恢复上次会话时失败（会话被删、换了学生、后端没起）不该甩一条错误给学生，
+      // 留在空白的新会话即可，下一次发问会自然建出新会话。
+      if (!silent) error = failure.message;
     } finally {
       loadingMessages = false;
       showConversation(!earlier);
@@ -258,6 +336,7 @@ export function createChatView(kind, api, userId) {
       const result = await (teaching ? api.ask(id, question) : api.consult(id, userId, pendingTurn));
       pendingTurn = undefined;
       conversationId = result.conversationId ?? id;
+      remember();
       messages.push({ ...result, role: "assistant", message: result.answer });
     } catch (failure) {
       messages.pop();
@@ -298,9 +377,9 @@ export function createChatView(kind, api, userId) {
       </header>
       <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
       <div class="chat-error"></div>
-      <form class="chat-form">
+      <form class="chat-form" novalidate>
         <label class="sr-only" for="${kind}-input">${content.label}</label>
-        <textarea id="${kind}-input" maxlength="2000" rows="2" required placeholder="${content.placeholder}"></textarea>
+        <textarea id="${kind}-input" maxlength="2000" rows="2" aria-required="true" placeholder="${content.placeholder}"></textarea>
         <button class="button primary" type="submit">发送 ${icon(teaching ? "send" : "arrow")}</button>
       </form>
     </section>`;
@@ -371,6 +450,7 @@ export function createChatView(kind, api, userId) {
 
     showConversation(true);
     if (teaching) {
+      if (storedConversation) void loadMessages(storedConversation, false, true);
       void loadHistory();
       void watchWarmUp();
     }

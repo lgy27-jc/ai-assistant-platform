@@ -3,6 +3,20 @@ import { salesCourses } from "./sales-courses.js";
 
 const publicTitles = new Map(salesCourses.map(({ id, title }) => [id, title]));
 
+// FastAPI/Pydantic 的 422 是英文（"String should have at most 2000 characters"），
+// 直接抛给学生会不知道怎么办。只翻译长度超限和字段缺失这两种最常见的情况，
+// 其余保持原样，免得把真正的接口问题掩盖成一句笼统的提示。
+function validationHint(envelope) {
+  const detail = Array.isArray(envelope?.detail) ? envelope.detail : [];
+  for (const item of detail) {
+    const message = String(item?.msg ?? "");
+    const limit = message.match(/at most (\d+)/);
+    if (limit) return `内容太长，最多 ${limit[1]} 字。`;
+    if (String(item?.type ?? "") === "missing") return "请求缺少必填字段，请刷新页面后重试。";
+  }
+  return null;
+}
+
 function normalizePurchasedCourses(data) {
   if (!Array.isArray(data?.courses)) throw new Error("暂时无法获取已购课程，请稍后重试。");
   const result = new Map();
@@ -50,6 +64,10 @@ export function createClient(settings) {
 
     const envelope = await response.json().catch(() => null);
     if (response.ok && envelope?.code === 0 && envelope.data != null) return envelope.data;
+    if (response.status === 422) {
+      const hint = validationHint(envelope);
+      if (hint) throw new Error(hint);
+    }
     const traceId = envelope?.traceId ?? response.headers.get("X-Trace-Id");
     const reason = path === "/sales/chat" ? "暂时无法完成咨询，请稍后重试。"
       : envelope?.code && envelope.message ? envelope.message
