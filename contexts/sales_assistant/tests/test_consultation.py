@@ -131,8 +131,55 @@ def test_unmatched_lookup_replaces_previous_course_results(demo_db, no_match, de
 
     assert result.courses == () and result.table is None
     assert "暂时没有找到匹配的课程" in result.answer
-    assert ("留下手机号或微信" in result.answer) is not declined
+    assert ("姓氏" in result.answer) is not declined
+    assert ("手机号或微信号" in result.answer) is not declined
+    assert ("刘先生/女士，17700000000" in result.answer) is not declined
     assert SalesRepository(demo_db).load("w1", "visitor").focus.lastTableId is None
+
+
+@pytest.mark.parametrize("method", ["click", "number", "name"])
+def test_course_description_only_on_followup(demo_db, method):
+    app = service(demo_db)
+    course = CourseInfo(
+        courseId="c_5",
+        title="第八模块：国产大模型算力架构设计",
+        durationMinutes=543,
+        description="比较 GPU 和 NPU，学习模型的训练与推理部署。",
+    )
+    app.catalog.items = (*app.catalog.items[:4], course)
+    listing = app.chat(turn("Python 后端工程师"))
+    assert "5 门" in listing.answer and course.title not in listing.answer
+    assert listing.table.rows[-1].name == course.title
+    assert all(row.description is None for row in listing.table.rows)
+    assert "刘先生/女士，17700000000" in listing.answer
+
+    selection = Selection(tableId=listing.table.tableId, itemId=course.courseId)
+    app.agent.llm.calls.clear()
+    selected = app.chat(
+        turn(
+            "5" if method == "number" else course.title,
+            selection=selection if method == "click" else None,
+        )
+    )
+    assert app.agent.llm.calls == []
+    assert selected.table is None and selected.courses == (course,)
+    assert selected.answer.count(course.title) == 1
+    assert "9 小时 3 分钟" in selected.answer and "课程内容" in selected.answer
+    assert course.description not in selected.answer and "手机号" not in selected.answer
+    reply = app.chat(turn("课程内容"))
+    assert reply.courses == (course,) and reply.answer == course.description
+
+
+@pytest.mark.parametrize(
+    ("message", "name"),
+    [("刘先生，13800008811", "刘先生"), ("欧阳女士，微信号 demo_001", "欧阳女士")],
+)
+def test_contact_salutation_is_kept_on_lead_only(demo_db, message, name):
+    app = service(demo_db)
+    assert app.chat(turn(message)).leadCaptured
+    assert demo_db.scalars(select(Lead)).one().name == name
+    assert all(name not in call["prompt"] for call in app.agent.llm.calls)
+    assert all(name not in row.message for row in demo_db.scalars(select(ConversationMessage)))
 
 
 def test_two_active_submissions_and_one_retry(demo_db):
@@ -327,6 +374,8 @@ def test_faq_miss_does_not_hand_off_an_unrelated_follow_up(demo_db):
     "message",
     [
         "示例号码 13800008811，请登记我的 13800008822",
+        "刘先生/女士，17700000000",
+        "刘女士，177 0000 0000",
         "13800008811 或者 13800008822",
         "请登记朋友的手机号13800008811",
         "不用登记，手机号是13800008811",

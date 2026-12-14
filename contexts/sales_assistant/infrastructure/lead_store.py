@@ -120,6 +120,8 @@ class LeadStore:
             lead.status = "new"
             self._assign(lead.leadId, rep.rep_id if rep and rep.active else None, "reopened")
 
+        if contact.name and not lead.name and not conflict:
+            lead.name = contact.name
         self._bind("phone", contact.phone, lead.leadId)
         if contact.phone and not lead.phone:
             lead.phone = contact.phone

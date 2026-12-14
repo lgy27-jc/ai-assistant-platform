@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+<title>数据库开发</title>
+<path fill="#bdece2" d="M0 0H128V128H0Z"/>
+<g fill="none" stroke="#173864" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+<g transform="rotate(-5 64 64)">
+<path d="M22 34V89A36 15 0 0 0 94 89V34Z" fill="#26c8ae"/>
+<path d="M22 57A36 15 0 0 0 94 57V34H22Z" fill="#69e7c3"/>
+<path d="M22 79A36 15 0 0 0 94 79V57A36 15 0 0 1 22 57Z" fill="#37d5bc"/>
+<ellipse cx="58" cy="34" rx="36" ry="15" fill="#fffdf5"/>
+<path d="M34 53L43 56M34 75L43 78" stroke="#fff" stroke-width="4.5"/>
+<g transform="rotate(-24 89 76)">
+<path d="M82 78A19 19 0 1 1 96 78V108H82V102H74V93H82Z" fill="#ffca31" stroke-width="5"/>
+<circle cx="89" cy="58" r="6" fill="#fffdf5" stroke-width="4.5"/>
+</g></g>
+</g></svg>

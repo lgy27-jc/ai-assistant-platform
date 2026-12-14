@@ -138,11 +138,12 @@ def test_category_click_uses_snapshot_for_both_answer_and_cards(
     assert [course["title"] for course in result["courses"]] == expected
     assert result["job"] == job and not result["leadCaptured"]
     if expected:
-        assert f"{len(expected)} 门" in result["answer"]
-        assert all(title in result["answer"] for title in expected)
         if len(expected) == 1:
-            assert result["table"] is None and "90 分钟" in result["answer"]
+            assert result["table"] is None and "1 小时 30 分钟" in result["answer"]
+            assert result["answer"].count(expected[0]) == 1
         else:
+            assert f"{len(expected)} 门" in result["answer"]
+            assert not any(title in result["answer"] for title in expected)
             assert [row["name"] for row in result["table"]["rows"]] == expected
     else:
         assert result["table"] is None and not result["handoffAvailable"]
@@ -355,12 +356,13 @@ def test_faq_followup_invite_decline_handoff_and_new_window(runtime):
     assert "还没有可以选的项目" in same_number_in_fresh_window["answer"]
     body(send(client, "后端开发"))
     first = body(send(client, "Java基础"))
-    assert "留下您的手机号或微信哦" in first["answer"]
+    assert "姓氏" in first["answer"] and "手机号或微信号" in first["answer"]
+    assert first["answer"].count("刘先生/女士，17700000000") == 1
     outside = body(send(client, "帮我写一封请假信"))
     assert outside["job"] == "Java基础" and "课程和报名" in outside["answer"]
     body(send(client, "暂时不留"))
     same_job = body(send(client, "Java基础"))
-    assert "留下您的手机号或微信哦" not in same_job["answer"]
+    assert "手机号" not in same_job["answer"] and "17700000000" not in same_job["answer"]
     unknown = body(send(client, "全额退款政策是什么？"))
     assert unknown["handoffAvailable"] and not unknown["faqSources"]
     assert "暂时没查到" in unknown["answer"]
