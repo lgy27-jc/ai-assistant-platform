@@ -10,10 +10,8 @@ from composition.dependencies import question_adapter_dep
 from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.db.models import PracticeAnswer, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
-from tests.learning_analytics.integration.test_grading_flow import (
-    FixedPaper,
-    install_claimed_student_identity,
-)
+from tests.learning_analytics.integration.test_grading_flow import FixedPaper
+from tests.learning_analytics.support import install_claimed_student_identity
 
 PRACTICE = "/api/v1/practice"
 STUDENT = {"studentId": "combined"}

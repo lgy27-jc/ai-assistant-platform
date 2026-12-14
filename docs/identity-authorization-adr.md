@@ -64,7 +64,7 @@
 | --- | --- |
 | `POST /auth/login`、`GET /auth/me` | 已上线 |
 | 练习/考试 7 个接口 | 已接入 token 校验（401/403/200） |
-| `GET /analytics/student/{studentId}` | 组长已批准接入，待学情领域落地 |
+| `GET /analytics/student/{studentId}` | 已接入（2026-12-14）：401/403/200 三态回归见 `acceptance/20261214-read-side-auth/` |
 | 助教会话 4 个接口 | 待承丞接入（复用同一 shared 依赖） |
 
 历史 GAP-01 证据不改写；学情接入后另建当日验收记录标注 401/403/200 三态结果。

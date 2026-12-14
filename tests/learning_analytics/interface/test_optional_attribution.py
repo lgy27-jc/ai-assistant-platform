@@ -12,8 +12,14 @@ from shared.infrastructure.db.models import (
     Video,
 )
 from shared.infrastructure.dependencies import LazyLLM, lazy_llm_dep
+from tests.learning_analytics.support import install_claimed_student_identity
 
 URL = "/api/v1/analytics/student/learner"
+
+
+@pytest.fixture(autouse=True)
+def _trust_claimed_student(client, monkeypatch):
+    install_claimed_student_identity(client, monkeypatch)
 
 
 def add_result(

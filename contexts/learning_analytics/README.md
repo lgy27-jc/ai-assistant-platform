@@ -2,7 +2,7 @@
 
 `GET /api/v1/analytics/student/{studentId}` 返回 `profile`、`masteryTrend` 和 `weakPoints`，遵循 v1.5 学情契约。
 
-**访问限制**　当前仅供隔离环境的模拟数据演示。路径中的 studentId 是查询条件，接口尚未校验调用者身份或授权范围。开放真实数据或公网访问前，必须接入统一身份并校验本人或授权教师范围。跨学生数据隔离测试不能替代权限测试。
+**访问限制**　与练习接口共用同一套身份校验（`shared/infrastructure/auth/dependencies.py` 的 `get_identity` / `resolve_student_id`）：接受 `Authorization: Bearer <token>` 或 `token` 请求头，由后端反问码帮主确认身份。匿名 401/40100；路径 `studentId` 与 token 身份不一致 403/40300；一致 200。`studentId` 最终以 token 为准，客户端自报值只做一致性校验，不能被当作身份使用。口径见 `docs/api-contract.md` §3。
 
 ## 分层和降级
 

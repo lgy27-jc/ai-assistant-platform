@@ -6,11 +6,8 @@ import pytest
 from sqlalchemy import select
 
 from composition.dependencies import question_adapter_dep
-from contexts.self_practice.interface import routes as practice_routes
-from contexts.self_practice.interface.dependencies import get_identity
 from contracts.practice import Option, Question
 from shared.common.exception import BadRequestError, InternalError
-from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from shared.infrastructure.db.models import (
     Course,
     PracticeAnswer,
@@ -20,6 +17,7 @@ from shared.infrastructure.db.models import (
 )
 from shared.infrastructure.dependencies import lazy_llm_dep, llm_dep
 from shared.infrastructure.testing import reset_caches
+from tests.learning_analytics.support import install_claimed_student_identity
 
 PRACTICE = "/api/v1/practice"
 REPORT = "/api/v1/analytics/student/flow"
@@ -28,24 +26,6 @@ REPORT = "/api/v1/analytics/student/flow"
 @pytest.fixture(autouse=True)
 def _trust_claimed_student(client, monkeypatch):
     install_claimed_student_identity(client, monkeypatch)
-
-
-def install_claimed_student_identity(client, monkeypatch):
-    """让学情集成用例以用例自报的 studentId 进入业务流。
-
-    练习接口已接入 token 鉴权；本组用例只验证购买、判分、回顾和学情，
-    三个学情集成模块共用此替身，避免复制同一段鉴权绕过逻辑。
-    身份不一致 403 由 ``tests/self_practice/interface/test_practice_routes.py``
-    覆盖。这里 override ``get_identity`` 并替换路由的身份解析，不修改生产
-    代码，也不调用真实登录或 MBZ。测试替身生效期间不校验 token 与 studentId
-    的一致性，这是本组用例有意让渡给 self_practice 路由测试的职责。
-    """
-    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="test")
-    monkeypatch.setattr(
-        practice_routes,
-        "resolve_student_id",
-        lambda _identity, claimed: (claimed or "").strip(),
-    )
 
 
 class FixedPaper:

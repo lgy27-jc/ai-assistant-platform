@@ -44,7 +44,7 @@
 from shared.infrastructure.auth.dependencies import get_identity, resolve_student_id
 ```
 
-- **学情（仕麒）**：`GET /analytics/student/{studentId}` 已批准接入，用法同练习接口；
+- **学情（仕麒）**：`GET /analytics/student/{studentId}` **已接入**（2026-12-14，`contexts/learning_analytics/interface/routes.py`）——路径 id 与 token 身份一致 200，冒用 403/40300，匿名 401/40100；
 - **助教（承丞）**：会话列表/消息/删除/提问 4 个接口复用同一依赖，按解析出的 studentId 校验归属；
 - **售前（家俊）**：游客咨询场景，暂不接身份；
 - 不要再让任何接口把客户端自报的 `studentId` 当真实身份。
