@@ -25,8 +25,8 @@ test("部署站点保留同源代理和自定义接口设置", () => {
 
 function capture(t, data = {}) {
   const requests = [];
-  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
-    requests.push({ url: new URL(url), method, data: body && JSON.parse(body) });
+  t.mock.method(globalThis, "fetch", async (url, { method, body, headers }) => {
+    requests.push({ url: new URL(url), method, headers, data: body && JSON.parse(body) });
     return Response.json({ code: 0, data });
   });
   return requests;
@@ -61,15 +61,15 @@ test("无已购课程时不补演示数据，后端错误保留请求编号", as
   await assert.rejects(api.purchasedCourses(), /课程接口未配置.*test-trace/);
 });
 
-test("自主练习仅发送完整课件，缺页时由服务端按视频编号补全", async (t) => {
+test("自主练习携带已选课程，仅在课件完整时发送正文", async (t) => {
   const requests = capture(t);
   const videos = [
     { videoId: "a", contentMd: "第一节" }, { videoId: "b", contentMd: "", summary: "只有摘要" },
   ];
-  await api.generatePractice(videos);
-  assert.deepEqual(requests[0].data, { studentId, courseDocument: "", videos: [{ videoId: "a" }, { videoId: "b" }] });
+  await api.generatePractice(courseId, videos);
+  assert.deepEqual(requests[0].data, { studentId, courseId, courseDocument: "", videos: [{ videoId: "a" }, { videoId: "b" }] });
   videos[1].contentMd = "第二节";
-  await api.generatePractice(videos);
+  await api.generatePractice(courseId, videos);
   assert.equal(requests[1].data.courseDocument, "第一节\n\n第二节");
 });
 
@@ -104,6 +104,32 @@ test("未交卷按学员与类型查询，续答只读取原题", async t => {
   assert.equal(requests.at(-1).url.pathname, "/api/v1/practice/pr%20%231/resume");
   assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId });
   assert.ok(requests.every(r => r.method === "GET"));
+});
+
+test("登录与恢复使用后端身份，续答携带 Bearer 令牌", async (t) => {
+  const identity = { token: "test-token", studentId: "school-member-id", nickname: "学员" };
+  const requests = capture(t, identity);
+  const login = await api.login("example-user", "example-password");
+  assert.deepEqual(requests[0].data, { mobile: "example-user", password: "example-password" });
+  assert.equal(requests[0].url.pathname, "/api/v1/auth/login");
+  assert.equal(requests[0].headers.Authorization, undefined);
+  assert.deepEqual(await api.me(login.token), identity);
+  assert.equal(requests[1].url.pathname, "/api/v1/auth/me");
+  assert.equal(requests[1].headers.Authorization, "Bearer test-token");
+
+  let expired = false;
+  const memberApi = createClient({
+    ...defaultSettings, baseUrl: "https://app.test", studentId: login.studentId,
+    accessToken: login.token, onUnauthorized: () => { expired = true; },
+  });
+  await memberApi.resume("pr_1");
+  assert.equal(requests[2].headers.Authorization, "Bearer test-token");
+  assert.equal(requests[2].url.searchParams.get("studentId"), login.studentId);
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 40100, message: "登录已过期" }, { status: 401 },
+  ));
+  await assert.rejects(memberApi.resume("pr_1"), error => error.unauthorized);
+  assert.equal(expired, true);
 });
 
 test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
@@ -142,7 +168,7 @@ test("咨询和助教的服务故障可转为对话回复，不覆盖其他业�
   const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
   await assert.rejects(api.consult("c", "visitor", { message: "测试" }), expected);
   await assert.rejects(api.ask("c", "测试"), expected);
-  await assert.rejects(api.generatePractice([]), /服务暂时不可用/);
+  await assert.rejects(api.generatePractice(courseId, []), /服务暂时不可用/);
   failed.mock.mockImplementation(() => new Response("Bad gateway", { status: 502 }));
   await assert.rejects(api.ask("c", "测试"), expected);
   failed.mock.mockImplementation(() => new Response(null, { status: 408 }));
@@ -152,7 +178,7 @@ test("咨询和助教的服务故障可转为对话回复，不覆盖其他业�
   failed.mock.mockImplementation(() => Response.json({ code: 0, data: { answer: "" } }));
   await assert.rejects(api.ask("c", "测试"), expected);
   failed.mock.mockImplementation(() => Response.json({ code: 42900, message: "今日出题已达上限" }, { status: 429 }));
-  await assert.rejects(api.generatePractice([]), /今日出题已达上限/);
+  await assert.rejects(api.generatePractice(courseId, []), /今日出题已达上限/);
 });
 
 test("断网或超时时两位助手使用相同的维修对话", async (t) => {

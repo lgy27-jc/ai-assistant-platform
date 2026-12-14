@@ -4,6 +4,8 @@ from contexts.sales_assistant.application.agent import (
     FINAL_ACTIONS,
     Answer,
     ConsultingAgent,
+    ModelCallFailed,
+    ModelSource,
     Plan,
     agent_policy,
 )
@@ -14,10 +16,10 @@ from contexts.sales_assistant.domain.rules import (
     confirms_registration,
     contact_from,
     redact_contacts,
+    registration_contact,
     requests_human_support,
 )
 from shared.common.exception import LLMUnavailableError
-from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,7 +28,7 @@ COURSE_SYNC_NOTICE = "课程信息稍后同步"
 
 class SalesService:
     def __init__(
-        self, repository: ConversationRepository, catalog: Catalog, faq: FaqSearch, llm: LLMPort
+        self, repository: ConversationRepository, catalog: Catalog, faq: FaqSearch, llm: ModelSource
     ):
         self.repository = repository
         self.catalog = catalog
@@ -54,31 +56,41 @@ class SalesService:
             faq=self.faq,
             policy=self.agent.policy,
             option_table=option_table,
-            contact=contact_from(turn.message),
+            contact=registration_contact(turn.message),
         )
         dialog = {"question": question, "history": self.agent.history(before)}
-        final_plan, observations = self._act(tools, dialog)
         tools.handoff_recorded = requests_human_support(question)
-        if tools.handoff_recorded and not tools.support_provided:
-            observations.append(tools.call(Plan(action="human")))
-        response = self.agent.respond(
-            {
-                **dialog,
-                "final_action": final_plan.action,
-                "note": redact_contacts(final_plan.note or ""),
-                "observations": observations,
-                "current_course": tools.focus.courseTitle,
-                "can_invite_contact": tools.can_invite_contact,
-            }
-        )
-        answer, invited_contact = self._reply_text(tools, response)
-        if invited_contact:
-            tools.focus = tools.focus.model_copy(update={"invitedJobId": tools.focus.jobId})
-        if tools.handoff_recorded:
-            unresolved = tools.focus.unresolved or tuple(
-                msg["text"] for msg in dialog["history"] if msg["role"] == "user"
+        try:
+            final_plan, observations = self._act(tools, dialog)
+            if tools.handoff_recorded and not tools.support_provided:
+                observations.append(tools.call(Plan(action="human")))
+            response = self._course_answer(tools, observations) or self.agent.respond(
+                {
+                    **dialog,
+                    "final_action": final_plan.action,
+                    "note": redact_contacts(final_plan.note or ""),
+                    "observations": observations,
+                    "selected_option": self._client_option(tools),
+                    "current_course": tools.focus.courseTitle,
+                    "can_invite_contact": tools.can_invite_contact,
+                }
             )
-            tools.focus = tools.focus.model_copy(update={"unresolved": unresolved or (question,)})
+        except ModelCallFailed:
+            # 只降级已经执行并核实的工具结果。没有登记决定时不凭手机号补办留资。
+            if tools.handoff_recorded and not tools.support_provided:
+                tools.call(Plan(action="human"))
+            if tools.table:
+                response = Answer(answer="请从下表选择您想了解的项目。")
+            elif tools.courses:
+                response = Answer(answer="已查到课程，您可以查看课程详情。")
+            elif tools.pending_contact or tools.support_provided:
+                response = Answer(answer="")
+            elif tools.faq_unavailable or tools.course_not_found or tools.selection_expired:
+                response = Answer(answer="暂时无法核实。")
+            else:
+                raise
+        answer, invited_contact = self._reply_text(tools, response)
+        tools.finish(invited_contact=invited_contact)
 
         committed = self.repository.save(
             turn=turn,
@@ -93,14 +105,62 @@ class SalesService:
         )
         return committed
 
+    @staticmethod
+    def _course_answer(tools: ToolSession, observations: list[dict]) -> Answer | None:
+        """用同一组已核实的课程生成文字和卡片，课时估算等问题继续由模型答复。"""
+        if not observations or tools.pending_contact:
+            return None
+        last = observations[-1]
+        if last["status"] == "category_unavailable":
+            return Answer(answer="暂时无法核实课程，请稍后重试或联系人工顾问。")
+        if last["status"] == "empty_category":
+            return Answer(answer="该分类暂无上架课程，您可以看看其他分类。")
+
+        courses = tools.courses
+        if not courses or last.get("tool") not in {
+            "catalog",
+            "choose",
+            "list_courses",
+            "course_detail",
+        }:
+            return None
+        answer = f"为您找到 {len(courses)} 门课程"
+        # 长列表在表格中展示，给课时、操作提示和邀约预留字数。
+        titles = "、".join(f"《{course.title}》" for course in courses)
+        if len(titles) <= 400:
+            answer += titles if len(courses) == 1 else f"，分别是{titles}"
+        if len(courses) == 1 and courses[0].durationMinutes:
+            answer += f"，共 {courses[0].durationMinutes} 分钟"
+        answer += "。"
+        if tools.table:
+            answer += "请从下表选择您想了解的课程。"
+        invite = tools.can_invite_contact and not tools.catalog_degraded
+        if invite:
+            answer += "如果想让顾问帮您推荐，也可以留下您的手机号或微信哦。"
+        return Answer(answer=answer, invited_contact=invite)
+
     def _reply_text(self, tools: ToolSession, response: Answer) -> tuple[str, bool]:
         answer = response.answer
         invited_contact = response.invited_contact
-        if tools.course_not_found:
-            answer = "暂时没有找到匹配的课程。"
+        if tools.selection_expired:
+            answer = (
+                "暂时无法核实这个选项，请稍后重试。"
+                if tools.catalog_degraded
+                else "没有找到这个选项，请刷新课程列表后重新选择。"
+            )
+            invited_contact = False
+        elif tools.course_not_found:
+            answer = (
+                "暂时无法核实课程，请稍后重试或联系人工顾问。"
+                if tools.catalog_degraded
+                else "暂时没有找到匹配的课程。"
+            )
             invited_contact = tools.can_invite_contact
             if invited_contact:
                 answer += "您可以留下手机号或微信，方便顾问帮您查找。"
+        elif tools.faq_unavailable:
+            answer = "暂时无法核实这项信息，请稍后重试或联系人工顾问。"
+            invited_contact = False
         elif confirms_registration(answer):
             answer = "" if tools.pending_contact else "小聪可以继续帮您了解课程和报名。"
             invited_contact = False
@@ -119,17 +179,17 @@ class SalesService:
         return answer, invited_contact
 
     def _act(self, tools: ToolSession, dialog: dict) -> tuple[Plan, list[dict]]:
+        if tools.turn.selection:
+            # 按当前访客和会话取出的快照是点击的唯一依据，不能用消息文本替换无效行。
+            return Plan(action="respond"), [tools.call(Plan(action="choose"))]
+        text = dialog["question"]
+        if text.isdecimal() and len(text) <= 4 and tools.option_table:
+            return Plan(action="respond"), [tools.call(Plan(action="choose", number=int(text)))]
+        if text.isascii() and text.isdecimal() and 16 <= len(text) <= 64:
+            return Plan(action="respond"), [tools.call(Plan(action="course_detail", course=text))]
         observations: list[dict] = []
         seen: set[str] = set()
-        # 客户端点击的选择引用已被服务端校验。模型有时会把二级分类名（如 “jquery”）
-        # 误当课程名去做 course_detail 精确查找，从而误报“没有匹配课程”。
-        # 记录该合法选择，首轮决策后强制改走 choose（导航），保证点击行为确定。
-        verified_selection = self._client_option(tools)
-        force_choose = bool(
-            verified_selection and verified_selection.get("valid") and tools.option_table
-        )
-
-        for step in range(self.agent.policy.max_tool_steps):
+        for _ in range(self.agent.policy.max_tool_steps):
             state = {
                 key: value
                 for key, value in tools.focus.model_dump(mode="json").items()
@@ -149,7 +209,7 @@ class SalesService:
                     **dialog,
                     "state": state,
                     "observations": observations,
-                    "selected_option": verified_selection,
+                    "selected_option": self._client_option(tools),
                     "option_table": tools.option_table.model_dump(mode="json")
                     if tools.option_table
                     else None,
@@ -158,12 +218,8 @@ class SalesService:
                     "client_job": redact_contacts(tools.turn.job or ""),
                 }
             )
-            # 合法点击的首轮动作必须是导航 choose，避免模型误判成课程详情查询。
-            if force_choose and step == 0 and plan.action not in {"choose", *FINAL_ACTIONS}:
-                plan = Plan(action="choose")
             if plan.declined_contact:
-                tools.focus = tools.focus.model_copy(update={"declinedContact": True})
-                tools.can_invite_contact = False
+                tools.decline_contact()
             if plan.action in FINAL_ACTIONS:
                 return plan, observations
             key = plan.model_dump_json(exclude={"note", "declined_contact"})
@@ -172,6 +228,8 @@ class SalesService:
                 return Plan(action="respond"), observations
             seen.add(key)
             observations.append(tools.call(plan))
+            if observations[-1]["status"] in {"empty_category", "category_unavailable"}:
+                return Plan(action="respond"), observations
         observations.append({"status": "tool_step_limit"})
         return Plan(action="respond"), observations
 

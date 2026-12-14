@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from contexts.self_practice.application.service import PracticeService
-from contexts.self_practice.domain.course import PurchasedVideo
+from contexts.self_practice.domain.course import PurchasedCourse, PurchasedVideo
 from contexts.self_practice.infrastructure.repository import PracticeRepository
 from contracts.practice import (
     GradeResult,
@@ -171,8 +171,9 @@ class WrongMaxScoreGrading:
 
 
 @pytest.fixture()
-def seeded(db_session):
+def seeded(db_session, seed_purchase):
     db_session.add(Course(courseId="c_1", title="Python 基础"))
+    seed_purchase(db_session, "stu_1", "c_1")
     db_session.add_all(
         [
             Video(
@@ -209,11 +210,19 @@ def seeded(db_session):
 
 
 class FakeCourseCatalog:
+    purchase_authoritative = True
+
     def __init__(self, videos: list[PurchasedVideo]) -> None:
         self.videos = videos
+        seen: set[str] = set()
+        self.courses = []
+        for video in videos:
+            if video.course_id and video.course_id not in seen:
+                seen.add(video.course_id)
+                self.courses.append(PurchasedCourse(course_id=video.course_id))
 
     def list_purchased_courses(self):
-        return []
+        return self.courses
 
     def list_purchased_videos(self):
         return self.videos
@@ -289,6 +298,157 @@ def test_generate_practice_uses_course_document_directly(seeded):
     assert generator.calls[0]["courseDocument"] == "前端提交内容"
 
 
+def test_generate_practice_allows_purchased_course(db_session, seed_purchase):
+    """已购学员出题：有 student_course 记录时正常进入出题。"""
+    db_session.add(Course(courseId="c_p", title="已购课"))
+    db_session.add(
+        Video(
+            videoId="v_p",
+            chapterId="ch_p",
+            courseId="c_p",
+            title="已购视频",
+            contentMd="# 已购内容",
+        )
+    )
+    seed_purchase(db_session, "stu_p", "c_p")
+    db_session.commit()
+    generator = FakeQuestionGen()
+    service = _service(db_session, question_gen=generator)
+
+    data = service.generate_practice(
+        student_id="stu_p",
+        course_document="# 已购内容",
+        videos=[VideoRef(videoId="v_p")],
+    )
+
+    assert data["practiceId"].startswith("pr_")
+    assert len(generator.calls) == 1
+
+
+def test_generate_practice_rejects_unpurchased_course(seeded):
+    """未购学员出题：403，且不调用出题模型。"""
+    seeded.add(Course(courseId="c_2", title="未购课"))
+    seeded.add(
+        Video(
+            videoId="v_unpurchased",
+            chapterId="ch_2",
+            courseId="c_2",
+            title="未购视频",
+            contentMd="# 未购内容",
+        )
+    )
+    seeded.commit()
+    generator = FakeQuestionGen()
+    service = _service(seeded, question_gen=generator)
+
+    with pytest.raises(ForbiddenError):
+        service.generate_practice(
+            student_id="stu_1",
+            course_document="# 内容",
+            videos=[VideoRef(videoId="v_unpurchased")],
+        )
+    assert generator.calls == []
+
+
+def test_chapter_exam_rejects_unpurchased_course(seeded):
+    """未购学员章节考试：403，且不调用出题模型。"""
+    generator = FakeQuestionGen()
+    service = _service(seeded, question_gen=generator)
+
+    with pytest.raises(ForbiddenError):
+        service.generate_chapter_exam(
+            student_id="stu_1",
+            chapter_id="ch_2",
+            course_id="c_2",
+            course_title="未购课",
+            videos=[VideoSummary(videoId="v1", title="变量", summary="变量与类型")],
+        )
+    assert generator.calls == []
+
+
+def test_available_videos_rejects_unpurchased_course(seeded):
+    seeded.add(Course(courseId="c_2", title="未购课"))
+    seeded.add(
+        Video(
+            videoId="v_unpurchased",
+            chapterId="ch_2",
+            courseId="c_2",
+            title="未购视频",
+            contentMd="# 未购内容",
+        )
+    )
+    seeded.commit()
+    service = _service(seeded)
+
+    with pytest.raises(ForbiddenError):
+        service.available_videos("stu_1", "c_2")
+
+
+def test_external_purchased_catalog_cannot_authorize_without_local_record(
+    db_session,
+):
+    """外部目录是后端账号数据，不能给某个登录学生授权。"""
+    db_session.add(Course(courseId="c_ext", title="外部课"))
+    db_session.add(
+        Video(
+            videoId="v_ext",
+            chapterId="ch_ext",
+            courseId="c_ext",
+            title="外部视频",
+            contentMd="# 外部内容",
+        )
+    )
+    db_session.commit()
+    catalog = FakeCourseCatalog(
+        [
+            PurchasedVideo(
+                video_id="v_ext",
+                course_id="c_ext",
+                title="外部视频",
+                content_md="# 外部内容",
+            )
+        ]
+    )
+    generator = FakeQuestionGen()
+    service = _service(db_session, question_gen=generator, course_port=catalog)
+
+    with pytest.raises(ForbiddenError):
+        service.generate_practice(
+            student_id="stu_no_purchase",
+            course_id="c_ext",
+            course_document="# 外部内容",
+            videos=[VideoRef(videoId="v_ext")],
+        )
+    assert generator.calls == []
+
+
+def test_list_courses_uses_only_local_purchases(db_session, seed_purchase):
+    """外部目录里的课程不能出现在「我的已购课程」中。"""
+    db_session.add_all(
+        [
+            Course(courseId="c_local", title="本地已购"),
+            Course(courseId="c_ext", title="外部课"),
+            Video(
+                videoId="v_local",
+                chapterId="ch_local",
+                courseId="c_local",
+                title="本地视频",
+                contentMd="# 本地内容",
+            ),
+        ]
+    )
+    seed_purchase(db_session, "stu_local", "c_local")
+    db_session.commit()
+    catalog = FakeCourseCatalog(
+        [PurchasedVideo(video_id="v_ext", course_id="c_ext", title="外部视频")]
+    )
+    service = _service(db_session, course_port=catalog)
+
+    courses = service.list_courses("stu_local")["courses"]
+
+    assert [course["courseId"] for course in courses] == ["c_local"]
+
+
 def test_generate_practice_falls_back_to_external_course_document(seeded):
     generator = FakeQuestionGen()
     course_port = FakeCourseCatalog(
@@ -320,7 +480,7 @@ def test_generate_practice_falls_back_to_external_course_document(seeded):
 def test_generate_practice_warns_when_fallback_content_missing(seeded):
     generator = FakeQuestionGen()
     course_port = FakeCourseCatalog(
-        [PurchasedVideo(video_id="v_ext", title="外部视频")]
+        [PurchasedVideo(video_id="v_ext", course_id="c_1", title="外部视频")]
     )
     service = _service(seeded, question_gen=generator, course_port=course_port)
 
@@ -336,6 +496,17 @@ def test_generate_practice_warns_when_fallback_content_missing(seeded):
 
 
 def test_generate_practice_rejects_missing_content(seeded):
+    # 视频属于已购课程，但没有任何出题内容。
+    seeded.add(
+        Video(
+            videoId="v_missing",
+            chapterId="ch_1",
+            courseId="c_1",
+            title="无正文",
+            contentMd=None,
+        )
+    )
+    seeded.commit()
     service = _service(seeded)
 
     with pytest.raises(ContentMissingError):

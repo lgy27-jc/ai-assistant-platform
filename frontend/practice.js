@@ -557,7 +557,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       const { courseId, courseTitle = course.title } = course;
       const result = byChapter
         ? await api.generateExam(courseId, courseTitle, course.chapterId, selected)
-        : await api.generatePractice(selected);
+        : await api.generatePractice(courseId, selected);
       if (!result.questions?.length) throw new Error("后端未生成可用题目，请检查课件后重试。");
       activeQuestion = 0;
       attempt = { ...result, courseTitle };

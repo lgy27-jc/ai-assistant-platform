@@ -1,0 +1,77 @@
+{
+  "run": "20261214-lock-failure",
+  "runId": "3e6fe4",
+  "startedAt": "2026-12-14T02:44:26.960995",
+  "startedAtNote": "UTC；本机为 Asia/Shanghai (+08:00)",
+  "sha": "9e6f168",
+  "dsn": "mysql+pymysql://root@127.0.0.1:3307/conc_20261214?charset=utf8mb4",
+  "server": {
+    "version": "8.0.27",
+    "port": 3307,
+    "datadir": "D:\\new-assistant\\_mysql_conc\\data\\",
+    "isolation": "REPEATABLE-READ"
+  },
+  "practiceId": "lockfail-3e6fe4",
+  "checks": {
+    "lockHeldDuringGrading": true,
+    "noAnswersBeforeGrading": true,
+    "failureIs500": true,
+    "failureIsInjectedFault": true,
+    "failureLeavesNoRows": true,
+    "failureKeepsDraft": true,
+    "failureReleasesLock": true,
+    "failureNotSubmitted": true,
+    "retrySucceeds": true,
+    "retryWritesAllQuestions": true,
+    "retryTotalIs100": true,
+    "retryCorrectCountIs2": true,
+    "retryNoManualRows": true
+  },
+  "passed": true,
+  "failedChecks": [],
+  "detail": {
+    "lockSnapshotDuringGrading": {
+      "stage": "grading-call",
+      "status": "submitting",
+      "submitStartedAt": "2026-12-14T02:44:27",
+      "submittedAt": null,
+      "answerRows": 0,
+      "distinctQuestions": 0,
+      "totalScore": null,
+      "correctCount": 0,
+      "manualRows": 0
+    },
+    "first": {
+      "status": 500,
+      "code": 50000,
+      "message": "模拟判分异常（取锁后）",
+      "traceId": "8dc72ffe67e04e6096a87555cb2efcff"
+    },
+    "afterFailure": {
+      "status": "in_progress",
+      "submitStartedAt": null,
+      "submittedAt": null,
+      "answerRows": 0,
+      "distinctQuestions": 0,
+      "totalScore": null,
+      "correctCount": 0,
+      "manualRows": 0
+    },
+    "retry": {
+      "status": 200,
+      "code": 0,
+      "traceId": "e37dd1e90548461d9b3d4cb2dcb0c645"
+    },
+    "afterRetry": {
+      "status": "submitted",
+      "submitStartedAt": null,
+      "submittedAt": "2026-12-14T02:44:27",
+      "answerRows": 2,
+      "distinctQuestions": 2,
+      "totalScore": 100.0,
+      "correctCount": 2,
+      "manualRows": 0
+    },
+    "llmCalls": 2
+  }
+}

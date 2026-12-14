@@ -6,14 +6,46 @@ import pytest
 from sqlalchemy import select
 
 from composition.dependencies import question_adapter_dep
+from contexts.self_practice.interface import routes as practice_routes
+from contexts.self_practice.interface.dependencies import get_identity
 from contracts.practice import Option, Question
 from shared.common.exception import BadRequestError, InternalError
-from shared.infrastructure.db.models import PracticeAnswer, PracticeQuestion, PracticeSession, Video
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
+from shared.infrastructure.db.models import (
+    Course,
+    PracticeAnswer,
+    PracticeQuestion,
+    PracticeSession,
+    Video,
+)
 from shared.infrastructure.dependencies import lazy_llm_dep, llm_dep
 from shared.infrastructure.testing import reset_caches
 
 PRACTICE = "/api/v1/practice"
 REPORT = "/api/v1/analytics/student/flow"
+
+
+@pytest.fixture(autouse=True)
+def _trust_claimed_student(client, monkeypatch):
+    install_claimed_student_identity(client, monkeypatch)
+
+
+def install_claimed_student_identity(client, monkeypatch):
+    """让学情集成用例以用例自报的 studentId 进入业务流。
+
+    练习接口已接入 token 鉴权；本组用例只验证购买、判分、回顾和学情，
+    三个学情集成模块共用此替身，避免复制同一段鉴权绕过逻辑。
+    身份不一致 403 由 ``tests/self_practice/interface/test_practice_routes.py``
+    覆盖。这里 override ``get_identity`` 并替换路由的身份解析，不修改生产
+    代码，也不调用真实登录或 MBZ。测试替身生效期间不校验 token 与 studentId
+    的一致性，这是本组用例有意让渡给 self_practice 路由测试的职责。
+    """
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="test")
+    monkeypatch.setattr(
+        practice_routes,
+        "resolve_student_id",
+        lambda _identity, claimed: (claimed or "").strip(),
+    )
 
 
 class FixedPaper:
@@ -50,17 +82,49 @@ def no_model_key(client, monkeypatch):
         monkeypatch.delitem(client.app.dependency_overrides, dependency)
 
 
-def test_objective_paper_can_be_submitted_without_model_key(client, no_model_key):
+@pytest.fixture
+def purchased_flow_course(db_session, seed_purchase):
+    db_session.add_all([
+        Course(courseId="flow-course", title="测试课程"),
+        Video(videoId="v", courseId="flow-course", chapterId="ch", title="测试章"),
+    ])
+    seed_purchase(db_session, "flow", "flow-course")
+    db_session.commit()
+
+
+def test_generation_requires_purchase_for_the_requesting_student(
+    client, db_session, fake_llm, purchased_flow_course
+):
+    response = client.post(
+        f"{PRACTICE}/generate",
+        json={
+            "studentId": "nonbuyer",
+            "courseId": "flow-course",
+            "videos": [{"videoId": "v"}],
+            "courseDocument": "变量的定义与使用",
+        },
+    )
+
+    assert (response.status_code, response.json()["code"]) == (403, 40300), response.text
+    assert not fake_llm.calls
+    assert not db_session.scalars(select(PracticeSession)).all()
+
+
+def test_objective_paper_can_be_submitted_without_model_key(
+    client, no_model_key, purchased_flow_course
+):
     class ObjectivePaper(FixedPaper):
         def generate_by_video(self, **kwargs):
             questions = super().generate_by_video(**kwargs)
             return [q for q in questions if q.type in {"indefinite", "code"}]
 
     client.app.dependency_overrides[question_adapter_dep] = ObjectivePaper
-    paper_data = client.post(
+    generation = client.post(
         f"{PRACTICE}/generate",
         json={"studentId": "flow", "videos": [{"videoId": "v"}], "courseDocument": "变量"},
-    ).json()["data"]
+    )
+    assert generation.status_code == 200, generation.text
+    paper_data = generation.json()["data"]
     answers = {"indefinite": [0, 2], "code": ["len(a)", "sum(a)"]}
     assert {q["type"] for q in paper_data["questions"]} == set(answers)
     response = client.post(
@@ -79,15 +143,13 @@ def test_objective_paper_can_be_submitted_without_model_key(client, no_model_key
 
 
 @pytest.fixture
-def paper(client, db_session):
-    db_session.add(Video(videoId="v", chapterId="ch", title="测试章"))
-    db_session.commit()
+def paper(client, purchased_flow_course):
     client.app.dependency_overrides[question_adapter_dep] = FixedPaper
     response = client.post(
         f"{PRACTICE}/generate",
         json={"studentId": "flow", "videos": [{"videoId": "v"}], "courseDocument": "固定测试输入"},
     )
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert [q["points"] for q in data["questions"]] == [40, 40, 10, 10]
     return {
@@ -264,7 +326,9 @@ def test_blank_answer_cannot_hide_a_corrupt_reference(client, paper, db_session,
     assert db_session.get(PracticeSession, paper["practiceId"]).status == "in_progress"
 
 
-def test_invalid_generated_reference_is_rejected_before_any_session_is_written(client, db_session):
+def test_invalid_generated_reference_is_rejected_before_any_session_is_written(
+    client, db_session, purchased_flow_course
+):
     class BadPaper(FixedPaper):
         def generate_by_video(self, **kwargs):
             questions = super().generate_by_video(**kwargs)

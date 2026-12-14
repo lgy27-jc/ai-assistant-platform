@@ -26,6 +26,7 @@ from tests.acceptance.harness import (
     code_block,
     seed_catalog,
     seed_essay_session,
+    seed_purchase,
 )
 
 STUDENT = "student-a"
@@ -59,6 +60,7 @@ def _types(questions: list[dict]) -> dict[str, int]:
 def test_generate_prefers_request_document_and_hides_answers(client, db_session: Session):
     """P0-02：请求正文优先；交卷前响应不含参考答案与解析。"""
     seed_catalog(db_session, content=f"{MARKER_CACHE}：缓存里的正文")
+    seed_purchase(db_session, STUDENT)
 
     data = _ok(
         client.post(
@@ -90,17 +92,20 @@ def test_generate_prefers_request_document_and_hides_answers(client, db_session:
     ],
 )
 def test_chapter_exam_counts_and_total_score(
-    client, db_session: Session, with_code: bool, expected_total: int, expected_counts: dict
+    client, db_session: Session, login_as, with_code: bool, expected_total: int, expected_counts: dict
 ):
     """P0-02：章节卷 27/26 题，两套都精确 100.00 分。"""
     seed_catalog(db_session)
+    exam_student = f"student-{'code' if with_code else 'plain'}"
+    login_as(exam_student)
+    seed_purchase(db_session, exam_student)
     content = f"验收素材。\n{code_block()}" if with_code else "验收素材，无合格代码块。"
 
     data = _ok(
         client.post(
             "/api/v1/practice/chapter-exam",
             json={
-                "studentId": f"student-{'code' if with_code else 'plain'}",
+                "studentId": exam_student,
                 "chapterId": CHAPTER_ID,
                 "courseId": COURSE_ID,
                 "courseTitle": COURSE_TITLE,
@@ -198,12 +203,14 @@ def test_invalid_snapshot_grades_nothing_and_keeps_session(client, db_session: S
     assert db_session.scalar(select(func.count()).select_from(PracticeAnswer)) == 0
 
 
-def test_read_side_has_no_ownership_check(client, db_session: Session):
-    """P0-03b：读侧按 id 返回数据且不校验调用者归属（已知缺口，本轮只记录不修复）。
+def test_read_side_requires_login_and_blocks_cross_student(client, db_session: Session, login_as):
+    """P0-03b：读侧必须登录，且不能读他人数据（接入 token 后的新语义）。
 
-    请求里没有任何身份凭据，调用者仅凭 studentId 就能读到对应学生的历史与学情；
-    两个学生各读各的，说明的是「按参数取数」，不是「本人授权」。
+    旧版本记录过「无凭据仅凭 studentId 可读」的缺口；练习接口接入鉴权后，
+    匿名请求应 401，本人读自己 200，冒用他人 studentId 应 403。
     """
+    from contexts.self_practice.interface.dependencies import get_identity
+
     own_ids = seed_essay_session(
         db_session, practice_id="a-done", student_id=STUDENT, markers=["零分样本"]
     )
@@ -211,6 +218,7 @@ def test_read_side_has_no_ownership_check(client, db_session: Session):
         db_session, practice_id="b-done", student_id=OTHER, markers=["零分样本"]
     )
     for practice_id, question_ids in (("a-done", own_ids), ("b-done", other_ids)):
+        login_as(STUDENT if practice_id == "a-done" else OTHER)
         _ok(
             client.post(
                 "/api/v1/practice/grade",
@@ -222,13 +230,23 @@ def test_read_side_has_no_ownership_check(client, db_session: Session):
             )
         )
 
-    # 无任何凭据，仅换 studentId 即可读到指定学生的数据。
-    other_history = _ok(client.get("/api/v1/practice/history", params={"studentId": OTHER}))
-    assert [item["practiceId"] for item in other_history["sessions"]] == ["b-done"]
+    # 匿名请求：无登录凭证应被拒。
+    client.app.dependency_overrides.pop(get_identity, None)
+    response = client.get("/api/v1/practice/history", params={"studentId": STUDENT})
+    _error(response, 401, 40100)
 
+    # 本人读自己：200。
+    login_as(STUDENT)
     own_history = _ok(client.get("/api/v1/practice/history", params={"studentId": STUDENT}))
     assert [item["practiceId"] for item in own_history["sessions"]] == ["a-done"]
 
+    # 冒用他人 studentId：身份与凭证不一致 → 403。
+    _error(
+        client.get("/api/v1/practice/history", params={"studentId": OTHER}), 403, 40300
+    )
+
+    # 学情接口当前仍未接 get_identity（已知缺口）：按参数取数，暂不作鉴权断言。
+    login_as(STUDENT)
     assert _ok(client.get(f"/api/v1/analytics/student/{OTHER}"))["profile"]
     assert _ok(client.get(f"/api/v1/analytics/student/{STUDENT}"))["profile"]
 
@@ -328,6 +346,7 @@ def test_scores_persist_and_analytics_match(client, db_session: Session):
 
 def test_practice_daily_quota_rejects_third_request(client, db_session: Session):
     seed_catalog(db_session)
+    seed_purchase(db_session, STUDENT)
     payload = {
         "studentId": STUDENT,
         "courseDocument": "配额素材",
@@ -340,6 +359,7 @@ def test_practice_daily_quota_rejects_third_request(client, db_session: Session)
 
 def test_previous_day_sessions_do_not_consume_quota(client, db_session: Session):
     seed_catalog(db_session)
+    seed_purchase(db_session, STUDENT)
     for index in range(2):
         db_session.add(
             PracticeSession(

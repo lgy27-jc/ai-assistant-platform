@@ -49,7 +49,7 @@ test("两类练习能分别找回同一套原题，交卷后只清除对应待�
   storage(t);
   const api = createClient({ mode: "demo", studentId: "stu_1" });
   const videos = [{ videoId: "v_py_1", title: "变量" }];
-  const a = await api.generatePractice(videos);
+  const a = await api.generatePractice("c_python", videos);
   const b = await api.generateExam("c_python", "Python", "ch_py_1", videos);
   for (const [kind, paper] of [["practice", a], ["chapter_exam", b]]) {
     const { sessions } = await api.unfinished(kind);

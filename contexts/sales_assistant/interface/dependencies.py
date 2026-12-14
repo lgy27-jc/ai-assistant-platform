@@ -11,7 +11,7 @@ from contexts.sales_assistant.infrastructure.faq import DenseFaq, MarkdownFaq
 from contexts.sales_assistant.infrastructure.repositories import SalesRepository
 from shared.common.exception import NotFoundError
 from shared.infrastructure.config import Settings
-from shared.infrastructure.dependencies import LLM, AppSettings, DbSession, Memory
+from shared.infrastructure.dependencies import AppSettings, DbSession, LazyLLMDep, Memory
 
 
 def sales_demo_enabled(settings: Settings) -> bool:
@@ -25,14 +25,17 @@ def require_sales_demo(settings: AppSettings) -> None:
         raise NotFoundError("当前环境未启用售前咨询演示")
 
 
-def service_dep(db: DbSession, settings: AppSettings, llm: LLM, memory: Memory) -> SalesService:
+def service_dep(
+    db: DbSession, settings: AppSettings, llm: LazyLLMDep, memory: Memory
+) -> SalesService:
     # 本地演示可显式启用仓库 Markdown。默认使用共享 Milvus/BGE-M3 稠密索引。
     faq = (
         MarkdownFaq()
         if settings.is_dev and os.getenv("SALES_FAQ_MODE") == "markdown"
         else DenseFaq(settings)
     )
-    return SalesService(SalesRepository(db), CourseCatalog(db, settings, memory), faq, llm)
+    # 已提交的回执与会话归属检查不依赖模型服务。
+    return SalesService(SalesRepository(db), CourseCatalog(db, settings, memory), faq, llm.get)
 
 
 SalesChat = Annotated[SalesService, Depends(service_dep)]

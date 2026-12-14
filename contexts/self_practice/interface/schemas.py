@@ -12,7 +12,7 @@ class VideoRefIn(BaseModel):
 
 
 class GeneratePracticeRequest(BaseModel):
-    studentId: str = Field(min_length=1)
+    studentId: str = Field(default="", description="可选；实际身份取自 token")
     courseId: str = ""
     courseDocument: str = ""
     videos: list[VideoRefIn] = Field(min_length=1)
@@ -33,7 +33,7 @@ class ChapterExamVideoIn(BaseModel):
 
 
 class ChapterExamRequest(BaseModel):
-    studentId: str = Field(min_length=1)
+    studentId: str = Field(default="", description="可选；实际身份取自 token")
     chapterId: str = Field(min_length=1)
     courseId: str = Field(min_length=1)
     courseTitle: str = ""
@@ -55,6 +55,6 @@ class AnswerIn(BaseModel):
 
 class GradeRequest(BaseModel):
     practiceId: str = Field(min_length=1)
-    studentId: str = Field(min_length=1)
+    studentId: str = Field(default="", description="可选；实际身份取自 token")
     answers: list[AnswerIn]
     confirmBlank: bool = Field(default=False, deprecated=True, description="已停用，不能提交空卷")

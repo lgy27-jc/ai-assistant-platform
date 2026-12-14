@@ -3,10 +3,13 @@
 职责边界（对应 `docs/api-contract.md` §2）：
 - 命中为空时**不调模型**，直接返回固定文案，避免模型在无依据时编造；
 - 命中时把切片原文交给模型，要求只依据资料回答；
+- 学员个人数据类问题（我有哪些课程 / 我的进度成绩）**不检索也不调模型**：
+  助教没有账号数据通道，检索只会命中课件里的示例数组（见 `_is_personal_data_question`）；
 - 无论命中与否，user / assistant 两条消息都落库，assistant 带溯源数组。
 """
 
 import logging
+import re
 from datetime import timedelta
 
 from shared.common.exception import BadRequestError, LLMUnavailableError, NotFoundError
@@ -16,6 +19,7 @@ from shared.infrastructure.llm.port import LLMPort
 
 from ..domain.models import (
     FALLBACK_ANSWER,
+    PERSONAL_DATA_ANSWER,
     AnswerResult,
     ConversationPage,
     MessageRecord,
@@ -53,6 +57,9 @@ _ANSWER_TEMPLATE = """课程资料（按相关度排序）：
    但不能当成真实信息回答，尤其是日期、分数、姓名、数量这类取值。此时直接说明
    「资料里只有示例数据，不是真实答案」，再说资料能证明什么，**不许把示例值当成结论开头**。
    本条不放宽第 4 条：资料里根本没有问题问的对象时，仍然只输出 NO_CONTENT。
+6. 对话上文只用来解析指代，不是让你复述。问题里出现「它 / 这个 / 前者」时，
+   先把它还原成**上一轮问题**里提到的那个对象，再回答**这一句**问的内容；
+   上文已经答过的部分不要重讲。
 """
 
 _HISTORY_TEMPLATE = """对话上文（只用来判断「它 / 这个 / 前者」指的是什么，**不能当作知识依据**）：
@@ -68,6 +75,27 @@ HISTORY_MESSAGE_CHARS = 300
 # 显式指代词。只认这些，不做「句子短就是追问」的长度启发式——
 # 「微积分怎么求导」同样很短，但它是独立的新话题，借上文会把上一轮的知识点硬塞给它。
 _PRONOUNS = ("它", "他", "她", "这个", "那个", "这些", "那些", "上述", "前者", "后者", "这俩", "那俩")
+
+# 可以安全删掉的指代词（用于追问时补一次「去代词」检索）。
+# 「他 / 她」不在里面：技术答疑里也可能真的指某个人，删掉会改变语义。
+# 长的排前面，避免「这个」先被拆成「这」+「个」这类残句。
+_PRONOUN_STRIPPABLE = ("这些", "那些", "这个", "那个", "上述", "前者", "后者", "这俩", "那俩", "它")
+
+# 判断「去代词后还有没有实体」时要忽略的疑问词与语气词，见 `_has_topic`。
+_TOPIC_NOISE = (
+    "呢",
+    "吗",
+    "吧",
+    "怎么",
+    "怎样",
+    "如何",
+    "为什么",
+    "为啥",
+    "什么",
+    "多少",
+    "哪些",
+    "哪个",
+)
 
 # 短追问的结尾语气词：「优势呢」「有什么区别吗」这类省略了主语的问法。
 _FOLLOW_UP_TAILS = ("呢", "吗", "吧")
@@ -86,6 +114,57 @@ _FOLLOW_UP_EXACT = frozenset(
 # 12-14 实测：「再举个例子」不被认成追问时，检索会命中「7.5 再看一个非常常见的例子」
 # 并**照着广播规则作答**——比退兜底更糟，用户会以为答对了。
 _FOLLOW_UP_PREFIXES = ("再举", "举个", "详细说", "具体说", "展开说", "多说", "再说")
+
+# 序号型追问：「第 4 步是什么？」「第三条呢」。整句只有一个序号，没有任何主题词，
+# 单靠这句话检索不到东西（实测三次全部走兜底）。序号不定，没法塞进 _FOLLOW_UP_EXACT，
+# 只能用模式。
+#
+# 模式收得很窄，只认「第 + 数字 + 量词」和「刚才/上面 + 说讲提」，
+# 不认「第二章讲什么」——那是自带对象的新问题，借上文会把上一轮话题硬塞进去。
+_FOLLOW_UP_PATTERNS = (
+    re.compile(r"第\s*[0-9一二三四五六七八九十]+\s*[步条点项个]"),
+    re.compile(r"^(刚才|刚刚|上面|前面)(说|讲|提)"),
+)
+
+# 「个人数据」类问句：问的是「我买了什么课 / 我的进度成绩」，不是课件知识点。
+# 助教没有学员数据端口（见 domain/ports.py），检索只会命中课件里的示例数组
+# （rag/04 的 `courses = [...]`、`users = [...]`），模型照着念就会把招生项目、
+# 示例学员当成用户自己的数据（12-14 实测：「我有哪些课程」答出 9 个新加坡留学项目）。
+#
+# 只认「我 + 固定动作/字段」的搭配，**不做「含我字就拦」**：技术答疑里
+# 「我觉得这题难」「我的代码报错了」很常见，误伤会把正常知识问题也拦成兜底。
+# 宁窄勿宽：漏判只是回到旧行为（走检索），误判会让能答的问题答不了。
+_PERSONAL_DATA_PATTERNS = (
+    # 我有哪些课程 / 我买了哪些课 / 我报了哪几门课 / 我选了什么课
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,6}(有|买|购|报|选)[^，。？！]{0,4}"
+        r"(哪些|什么|哪几|几门|多少)[^，。？！]{0,2}(课程|课(?!件))"
+    ),
+    # 我的课程有哪些 / 我的课有多少门 / 我的课程是什么
+    # 只认「列举 / 数量」意图：不认「我的课有什么重点」——那是问课程内容，
+    # 该走检索。「有哪些」比「有什么」明确，用它当分界。
+    re.compile(
+        r"(我|本人|我们)(的)?(已购|已报|已选)?(课程|课(?!件))(列表)?"
+        r"[^，。？！]{0,2}(有哪些|哪几门|多少门|是什么)"
+    ),
+    # 我的学习进度 / 我的成绩 / 我的分数 / 学分 / 错题
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(的)?[^，。？！]{0,4}"
+        r"(进度|成绩|分数|学分|学时|错题)"
+    ),
+    # 我的订单 / 学费 / 缴费 / 账号 / 手机号
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(的)?[^，。？！]{0,4}"
+        r"(订单|账单|学费|缴费|账号|手机号)"
+    ),
+    # 我学到哪了 / 我还剩几节课
+    re.compile(r"(我|本人)[^，。？！]{0,4}(学到哪|学到什么程度|还剩[几多少])"),
+    # 我什么时候考试 / 我们哪天上课（课程安排也属账号数据，不是课件内容）
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(什么时候|哪天|几号)[^，。？！]{0,4}"
+        r"(考试|考|上课)"
+    ),
+)
 
 # 模型判定「资料完全答不了」时输出的机器标记（prompt 里指定，便于程序判定）。
 # 为什么不用「课程资料里没有相关内容」这类措辞匹配：模型经常在一句话里说
@@ -129,12 +208,64 @@ def _drop_low_confidence(
     return [hit for hit in hits if hit.score >= floor]
 
 
+def _strip_pronouns(text: str) -> str:
+    """去掉指代词，留下这句话里「自己带对象」的部分。
+
+    实测依据（D2：「它和封装有什么区别？」）：
+    - 原句直接检索 → **0 条**（「它」把句子稀释成没有主题）；
+    - 拼上上一轮「什么是多态？」→ 2 条，全是多态的切片，封装一条都进不来；
+    - 去掉「它」→「封装有什么区别」→ 命中「面向对象编程 > 2. 封装」。
+
+    所以追问时除了带上文检索，还要用这一段单独检索一次，否则当前问句里
+    新出现的概念会被上一轮话题整段压掉，模型只能答「资料中未出现 X」。
+    """
+    stripped = text
+    for word in _PRONOUN_STRIPPABLE:
+        stripped = stripped.replace(word, "")
+    # 句首常剩「和 / 与 / 那」这类连接词，带着它们检索会多引入无关语义
+    return stripped.strip(" 　？?。！!，,、和与")
+
+
+def _has_topic(text: str) -> bool:
+    """去掉疑问词和语气词之后，这句话还剩下实体吗。
+
+    用来决定「去代词单独检索」值不值得做：「怎么用」「呢」这类去干净之后什么都不剩，
+    单查只会带回无关切片；「封装有什么区别」剩下「封装有区别」，值得查。
+    """
+    rest = text
+    for word in _TOPIC_NOISE:
+        rest = rest.replace(word, "")
+    return len(rest.strip(" 　？?。！!，,、和与")) >= 2
+
+
+def _merge_hits(
+    primary: list[RetrievedChunk], extra: list[RetrievedChunk], top_k: int
+) -> list[RetrievedChunk]:
+    """合并两次检索的结果，按分数降序去重后截断。
+
+    不做「primary 优先占位」：当前问句的弱命中会把上文提供的强对象挤出去，
+    而这里两次检索各自代表的正是「新概念」和「上文对象」，两边都得留位。
+    """
+    seen: set[tuple[str, str]] = set()
+    merged: list[RetrievedChunk] = []
+    for hit in sorted([*primary, *extra], key=lambda item: item.score, reverse=True):
+        key = (hit.chunk.heading_path, hit.chunk.text)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(hit)
+        if len(merged) >= top_k:
+            break
+    return merged
+
+
 def _needs_context(question: str) -> bool:
     """判断这句话是否要靠上一轮话题才检索得到。
 
-    只认两种**显式**信号：
+    只认三种**显式**信号：
     1. 出现指代词（它 / 这个 / 上述 / 前者……）；
-    2. 以「呢 / 吗 / 吧」结尾且不超过 8 个字的短追问（如「优势呢」）。
+    2. 以「呢 / 吗 / 吧」结尾且不超过 8 个字的短追问（如「优势呢」）；
+    3. 序号型追问（「第 4 步是什么」「刚才说的那个」）。
     """
     text = question.strip()
     # 「其他 / 其它」里的「它」不是指代，先剔掉再判，否则「它和其他语言的区别」会被误判成追问。
@@ -146,9 +277,26 @@ def _needs_context(question: str) -> bool:
         return False
     if core in _FOLLOW_UP_EXACT:
         return True
+    if any(pattern.search(core) for pattern in _FOLLOW_UP_PATTERNS):
+        return True
     if len(core) <= _FOLLOW_UP_MAX_CHARS and core.startswith(_FOLLOW_UP_PREFIXES):
         return True
     return len(core) <= _FOLLOW_UP_MAX_CHARS and core.endswith(_FOLLOW_UP_TAILS)
+
+
+def _is_personal_data_question(question: str) -> bool:
+    """这句话问的是不是「学员自己的账号数据」。
+
+    命中就不检索、不调模型，直接回 `PERSONAL_DATA_ANSWER`：
+    这类问题课件里没有答案，检索却总能命中（课件里有招生项目、示例学员、
+    `courses = [...]` 这类种子数据），交给模型只会把示例念成用户的事实。
+
+    边界：只覆盖 `_PERSONAL_DATA_PATTERNS` 里的固定问法。「我那两门课讲得咋样」
+    这种绕开的问法仍会走检索——宁可漏判（回到旧行为），也不扩大规则去误伤
+    「我的代码报错了」这类真该答的问题。
+    """
+    text = question.strip()
+    return any(pattern.search(text) for pattern in _PERSONAL_DATA_PATTERNS)
 
 
 def _declares_no_content(answer: str) -> bool:
@@ -245,18 +393,22 @@ class TeachingQaService:
             (item.message for item in reversed(history) if item.role == "user"), ""
         )
 
-        # 检索词：追问时把上一轮问题并进来，否则「它俩哪个更快」这种句子没有主题词，
-        # 向量检索无从下手；并进来之后主题词由上一轮提供，当前问句负责限定角度。
-        follow_up = _needs_context(text)
-        query = f"{prev_question} {text}" if prev_question and follow_up else text
-        hits = self._retriever.search(
-            query, top_k=self._top_k, score_threshold=self._score_threshold
-        )
-        if not hits and query != text:
-            # 借上文没借到，退回原问题：宁可答「没有相关内容」，也不把上一轮的话题硬塞给它。
-            hits = self._retriever.search(
-                text, top_k=self._top_k, score_threshold=self._score_threshold
+        # 个人数据类问题在这里就结束：不检索、不调模型。
+        # 位置在归属校验之后，是为了保住契约的 404 语义——拿别人的 conversationId
+        # 问「我有哪些课程」仍然是 404，不能因为这句话不需要检索就放行落库。
+        # 落库照旧（FR-009 每次答疑两条消息），只看课件也答不了的这句话仍要留在历史里。
+        if _is_personal_data_question(text):
+            self._save(conversation, student_id, text, PERSONAL_DATA_ANSWER, [])
+            return AnswerResult(
+                conversation_id=conversation,
+                answer=PERSONAL_DATA_ANSWER,
+                sources=[],
             )
+
+        # 检索词：追问时既要用上文补出「它」指代的对象，也要让当前这句里的新概念
+        # 单独占位——只拼成一条会把新概念压掉，见 `_search` 的实测记录。
+        follow_up = _needs_context(text)
+        hits = self._search(prev_question, text, follow_up)
         hits = _drop_low_confidence(hits, self._relative_score_floor)
 
         sources: list[SourceRef] = []
@@ -275,6 +427,42 @@ class TeachingQaService:
 
         self._save(conversation, student_id, text, answer, sources)
         return AnswerResult(conversation_id=conversation, answer=answer, sources=sources)
+
+    def _search(self, prev_question: str, text: str, follow_up: bool) -> list[RetrievedChunk]:
+        """追问时取两次检索的并集，其余情况就是一次普通检索。
+
+        为什么必须是两次（12-14 实测，768 模型 / 阈值 0.48 / top5）：
+        - 只查「当前问句」：「它和封装有什么区别」→ **0 条命中**，
+          「它」把句子稀释成没有主题；
+        - 只查「上文 + 当前问句」→ 2 条，全是多态的切片，**封装一条都进不来**，
+          模型于是答「资料中未出现封装」；
+        - 去掉「它」后单独查「封装有什么区别」→ 命中「面向对象编程 > 2. 封装」。
+        所以带上文的那次负责给「它」找对象，去代词的那次负责给新概念占位。
+        """
+        if not (prev_question and follow_up):
+            return self._retriever.search(
+                text, top_k=self._top_k, score_threshold=self._score_threshold
+            )
+
+        contextual = self._retriever.search(
+            f"{prev_question} {text}",
+            top_k=self._top_k,
+            score_threshold=self._score_threshold,
+        )
+        focused_text = _strip_pronouns(text)
+        if focused_text != text and _has_topic(focused_text):
+            focused = self._retriever.search(
+                focused_text, top_k=self._top_k, score_threshold=self._score_threshold
+            )
+            hits = _merge_hits(contextual, focused, self._top_k)
+        else:
+            hits = contextual
+        if hits:
+            return hits
+        # 借上文没借到，退回原问题：宁可答「没有相关内容」，也不把上一轮的话题硬塞给它。
+        return self._retriever.search(
+            text, top_k=self._top_k, score_threshold=self._score_threshold
+        )
 
     def _load_history(self, conversation_id: str, student_id: str) -> list[MessageRecord]:
         """取最近几轮消息（时间正序）。新会话没有历史，返回空列表。"""

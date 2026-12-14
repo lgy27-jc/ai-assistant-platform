@@ -34,9 +34,10 @@ const navigation = document.querySelectorAll(".site-nav a");
 const consultation = setupConsultation();
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const settings = resolveSettings(readLocal("settings", null));
+const publicApi = createClient(settings);
 const visitorId = readLocal("visitor", null) || newId();
 writeLocal("visitor", visitorId);
-consultation.mount(createChatView("sales", createClient(settings), visitorId));
+consultation.mount(createChatView("sales", publicApi, visitorId));
 
 let currentPage;
 let landing;
@@ -52,7 +53,14 @@ function setAccount(user) {
   account = user;
   views = null;
   if (!user) return;
-  const api = createClient({ ...settings, studentId: user.studentId });
+  const api = createClient({
+    ...settings,
+    studentId: user.studentId,
+    accessToken: user.accessToken,
+    onUnauthorized() {
+      if (account === user) signOut();
+    },
+  });
   const owner = user.memberId || user.studentId;
   views = {
     api,
@@ -65,7 +73,7 @@ function setAccount(user) {
 }
 
 if (settings.mode === "demo") setAccount({ name: "演示学员", studentId: settings.studentId });
-const loginDialog = setupLogin(user => {
+const loginDialog = setupLogin(publicApi, user => {
   setAccount(user);
   showPage();
 }, () => {

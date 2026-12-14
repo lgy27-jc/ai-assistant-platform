@@ -5,8 +5,16 @@ from sqlalchemy import select
 
 from shared.infrastructure.db.models import PracticeQuestion, PracticeSession, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
+from tests.learning_analytics.integration.test_grading_flow import (
+    install_claimed_student_identity,
+)
 
 PRACTICE = "/api/v1/practice"
+
+
+@pytest.fixture(autouse=True)
+def _trust_claimed_student(client, monkeypatch):
+    install_claimed_student_identity(client, monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -25,13 +33,14 @@ PRACTICE = "/api/v1/practice"
     ],
 )
 def test_sourceless_questions_follow_only_a_known_chapter(
-    client, db_session, fake_llm, endpoint, video_chapters, expected_chapter
+    client, db_session, fake_llm, seed_purchase, endpoint, video_chapters, expected_chapter
 ):
     videos = {f"v{i}": chapter for i, chapter in enumerate(video_chapters, 1)}
     for video, chapter in videos.items():
         if chapter is None:
             continue  # 请求仍含该视频，但本地没有对应缓存。
         db_session.add(Video(videoId=video, chapterId=chapter, courseId="course", title=video))
+    seed_purchase(db_session, "learner", "course")
     db_session.commit()
     fake_llm.responder = _chapter_responder
     payload = {
@@ -43,7 +52,7 @@ def test_sourceless_questions_follow_only_a_known_chapter(
     else:
         payload["courseDocument"] = "变量的定义与使用"
     response = client.post(f"{PRACTICE}/{endpoint}", json=payload)
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     paper = response.json()["data"]
     pid = paper["practiceId"]
     questions = paper["questions"]

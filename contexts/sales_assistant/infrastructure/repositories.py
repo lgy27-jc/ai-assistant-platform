@@ -107,12 +107,18 @@ class SalesRepository:
             )
         )
         data = (row.meta or {}).get("table") if row else None
-        return ChoiceTable.model_validate(data) if data else None
+        if not data or data.get("tableId") != table_id:
+            return None
+        return ChoiceTable.model_validate(data)
 
     def replay(self, turn: ChatTurn) -> ChatResult | None:
         if not turn.clientMessageId:
             return None
         self._known_window(turn.conversationId, turn.userId)
+        return self._receipt(turn)
+
+    def _receipt(self, turn: ChatTurn) -> ChatResult | None:
+        """调用者已在本次事务中校验会话归属。"""
         saved = self.db.get(SalesTurn, (turn.conversationId, turn.clientMessageId))
         if saved is None:
             return None
@@ -154,7 +160,7 @@ class SalesRepository:
     ) -> ChatResult:
         with self._write():
             window = self._known_window(turn.conversationId, turn.userId)
-            replayed = self.replay(turn)
+            replayed = self._receipt(turn) if turn.clientMessageId else None
             if replayed is not None:
                 return replayed
             if (window.version if window else 0) != before.version:

@@ -20,6 +20,7 @@ from shared.infrastructure.db.models import (
     Course,
     PracticeQuestion,
     PracticeSession,
+    StudentCourse,
     Video,
 )
 
@@ -145,6 +146,21 @@ def seed_catalog(session: Session, *, content: str = "默认素材") -> None:
         )
     )
     session.commit()
+
+
+def seed_purchase(
+    session: Session, student_id: str, course_id: str = COURSE_ID
+) -> StudentCourse:
+    """给学员补一条已购记录（v1.5 出题/考试准入前置）。"""
+    row = StudentCourse(
+        id=f"acc-{student_id}-{course_id}"[:64],
+        studentId=student_id,
+        courseId=course_id,
+        purchasedAt=utcnow(),
+    )
+    session.add(row)
+    session.commit()
+    return row
 
 
 def seed_essay_session(

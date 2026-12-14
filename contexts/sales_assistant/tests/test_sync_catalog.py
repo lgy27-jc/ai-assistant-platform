@@ -17,7 +17,7 @@ from shared.infrastructure.config import Settings
 from shared.infrastructure.db.models import Course
 from shared.infrastructure.db.session import session_scope
 from shared.infrastructure.http import HttpClient
-from shared.infrastructure.testing import build_test_engine, reset_all
+from shared.infrastructure.testing import reset_all
 
 JAVA_SE = "1473766052560158722"
 JAVA_SUBJECT = "1934275036285415426"
@@ -41,7 +41,6 @@ def _payload(current, items, *, total=2, pages=2):
     }
 
 
-@pytest.mark.usefixtures("real_course_catalog")
 def test_local_mbz_catalog_snapshot_contract():
     snapshot = json.loads((DATA_DIR / "course_tree.json").read_text(encoding="utf-8"))
     assert type(snapshot["version"]) is int and snapshot["version"] > 0
@@ -60,8 +59,7 @@ def test_local_mbz_catalog_snapshot_contract():
             assert all(course.isascii() and course.isdecimal() for course in job.courseIds)
 
 
-@pytest.mark.usefixtures("real_course_catalog")
-def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache():
+def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache(db_engine):
     java = {
         "id": JAVA_SE,
         "title": "JavaSE 第一部分",
@@ -94,35 +92,36 @@ def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache():
         "/eduservice/coursefront/getFrontCourseList/1/100/undefined",
         "/eduservice/coursefront/getFrontCourseList/2/100/undefined",
     ]
-    engine = build_test_engine()
-    try:
-        with Session(engine) as db, db.begin():
-            db.add(Course(courseId="c_java", title="演示 Java"))
-            db.add(Course(courseId=JAVA_SE, title="上次同步标题"))
-        for _ in range(2):
-            with Session(engine) as db, db.begin():
-                assert store_courses(db, courses) == 2
-        with Session(engine) as db:
-            assert set(db.scalars(select(Course.courseId))) == {JAVA_SE, MYSQL, "c_java"}
-            assert db.get(Course, JAVA_SE).sortOrder == 500
-            assert db.get(Course, JAVA_SE).syncedAt is not None
-            catalog = CourseCatalog(db, Settings(course_api_base_url=MBZ_BASE_URL))
-            assert catalog.load_tree() == (local_tree(), False)
-            match = local_tree().job(JAVA_SUBJECT)
-            assert match is not None
-            result = catalog.courses(*match)
-            assert [item.model_dump() for item in result.items] == [
-                {
-                    "courseId": JAVA_SE,
-                    "title": "JavaSE 第一部分",
-                    "durationMinutes": 567,
-                    "description": "Java 语法 集合 & 循环",
-                    "coverUrl": java["cover"],
-                }
-            ]
-            assert catalog.lookup(MYSQL)[0].durationMinutes is None
-    finally:
-        engine.dispose()
+    with Session(db_engine) as db, db.begin():
+        db.add(Course(courseId="c_java", title="演示 Java"))
+        db.add(Course(courseId=JAVA_SE, title="上次同步标题", job="旧岗位"))
+    for _ in range(2):
+        with Session(db_engine) as db, db.begin():
+            assert store_courses(db, courses) == 2
+    with Session(db_engine) as db:
+        assert set(db.scalars(select(Course.courseId))) == {JAVA_SE, MYSQL, "c_java"}
+        assert db.get(Course, JAVA_SE).sortOrder == 500
+        assert db.get(Course, JAVA_SE).job == "旧岗位"
+        assert db.get(Course, MYSQL).job is None
+        assert db.get(Course, JAVA_SE).direction is None
+        assert db.get(Course, JAVA_SE).syncedAt is not None
+        catalog = CourseCatalog(
+            db, Settings(course_api_base_url=MBZ_BASE_URL, mbz_public_catalog_enabled=False)
+        )
+        assert catalog.load_tree() == (local_tree(), False)
+        match = local_tree().job(JAVA_SUBJECT)
+        assert match is not None
+        result = catalog.courses(*match)
+        assert [item.model_dump() for item in result.items] == [
+            {
+                "courseId": JAVA_SE,
+                "title": "JavaSE 第一部分",
+                "durationMinutes": 567,
+                "description": "Java 语法 集合 & 循环",
+                "coverUrl": java["cover"],
+            }
+        ]
+        assert catalog.lookup(MYSQL).items[0].durationMinutes is None
 
 
 @pytest.mark.parametrize(
@@ -190,3 +189,172 @@ def test_sync_command_keeps_previous_cache_if_later_page_fails(monkeypatch, caps
             assert (saved.courseId, saved.title, saved.description) == (JAVA_SE, "上一份目录", None)
     finally:
         reset_all()
+
+
+def _online(db, respond, memory=None):
+    settings = Settings(course_api_base_url=MBZ_BASE_URL, mbz_public_catalog_enabled=True)
+    return CourseCatalog(
+        db,
+        settings,
+        memory,
+        client=lambda: HttpClient(MBZ_BASE_URL, retries=0, transport=httpx.MockTransport(respond)),
+    )
+
+
+def test_public_categories_and_filtered_pages_use_real_subject_ids(db_session):
+    import json
+
+    parent, child = "1934275036251860994", "1934275036285415426"
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert "token" not in request.headers
+        if request.method == "GET":
+            assert request.url.path == "/eduservice/subject/getAllSubject"
+            data = {
+                "list": [
+                    {
+                        "id": parent,
+                        "title": "后端开发",
+                        "children": [{"id": child, "title": "Java基础"}],
+                    }
+                ]
+            }
+            return httpx.Response(200, json={"success": True, "code": 20000, "data": data})
+        assert json.loads(request.content) == {"subjectParentId": parent, "subjectId": child}
+        page = len(paths) - 1
+        row = {
+            "id": JAVA_SE if page == 1 else "1473766052782456834",
+            "title": f"JavaSE {page}",
+            "subjectParentId": parent,
+            "subjectId": child,
+        }
+        return httpx.Response(200, json=_payload(page, [row]))
+
+    catalog = _online(db_session, respond)
+    tree, degraded = catalog.load_tree()
+    direction, job = tree.job(child)
+    assert not degraded and (direction.name, job.name) == ("后端开发", "Java基础")
+    result = catalog.courses(direction, job)
+    assert [item.courseId for item in result.items] == [JAVA_SE, "1473766052782456834"]
+    assert not result.degraded and len(paths) == 3
+
+
+def test_public_search_uses_complete_list_once_and_verifies_detail_by_id(db_session):
+    from shared.infrastructure.memory.in_memory import InMemoryStore
+
+    paths = []
+    titles = ["Java", "Java SE", "Java SE", "C++ 基础", "每章作业详解", "MySQL_100%"]
+    rows = [{"id": str(1507211985778499582 + i), "title": title} for i, title in enumerate(titles)]
+    selected = rows[4]["id"]
+
+    def respond(request):
+        paths.append(request.url.path)
+        if request.method == "POST":
+            assert request.content == b"{}"
+            return httpx.Response(200, json=_payload(1, rows, pages=1, total=len(rows)))
+        assert request.url.path == f"/eduservice/coursefront/getFrontCourseInfo/{selected}"
+        data = {
+            "courseWebVo": {**rows[4], "duration": 90, "description": "<p>作业 &amp; 答疑</p>"},
+            "videoList": [{"courseDocument": "内部讲义"}],
+        }
+        return httpx.Response(200, json={"success": True, "code": 20000, "data": data})
+
+    catalog = _online(db_session, respond, InMemoryStore())
+    assert len(catalog.lookup(None).items) == 6
+    assert len(catalog.lookup("Ｊａｖａ").items) == 1
+    assert len(catalog.lookup("javaSE").items) == 2
+    assert len(catalog.lookup("jav").items) == 3
+    assert catalog.lookup("C++").items[0].title == "C++ 基础"
+    assert len(catalog.lookup("%").items) == len(catalog.lookup("_").items) == 1
+    assert catalog.lookup("每章作业").items[0].courseId == selected
+    assert not catalog.lookup("  ").items
+    detail = catalog.lookup(selected)
+    assert detail.items[0].durationMinutes == 2
+    assert detail.items[0].description == "作业 & 答疑"
+    assert "内部讲义" not in detail.model_dump_json()
+    assert len(paths) == 2
+
+
+@pytest.mark.parametrize("empty", ["list", "removed", "not_found"])
+def test_public_empty_never_resurrects_cached_results(db_session, empty):
+    store_courses(db_session, (sync_catalog.MbzCourse(id=JAVA_SE, title="旧课"),))
+
+    def respond(request):
+        if empty == "list":
+            return httpx.Response(200, json=_payload(1, [], pages=0, total=0))
+        if empty == "not_found":
+            return httpx.Response(404)
+        return httpx.Response(
+            200, json={"code": 20000, "success": True, "data": {"courseWebVo": None}}
+        )
+
+    catalog = _online(db_session, respond)
+    result = catalog.lookup("旧课" if empty == "list" else JAVA_SE)
+    assert not result.items and not result.degraded
+
+
+def test_failed_lookup_filters_demos_and_previous_sync_batches(db_session):
+    from contexts.sales_assistant.infrastructure.sync_catalog import MbzCourse
+
+    db_session.add(Course(courseId="c_python", title="Python 基础"))
+    db_session.flush()
+    catalog = _online(db_session, lambda _: httpx.Response(503))
+    assert catalog.lookup("Python").degraded and not catalog.lookup("Python").items
+    store_courses(db_session, (MbzCourse(id=JAVA_SE, title="旧课"),))
+    store_courses(db_session, (MbzCourse(id=MYSQL, title="MYSQL技术", duration=None),))
+    latest = catalog.lookup(None)
+    assert latest.degraded and [course.courseId for course in latest.items] == [MYSQL]
+    assert catalog.lookup("MYSQL").items[0].durationMinutes is None
+    assert not catalog.lookup(JAVA_SE).items and not catalog.lookup("Python").items
+    assert db_session.get(Course, JAVA_SE).title == "旧课"
+
+
+def test_remote_detail_id_mismatch_never_returns_the_other_course(db_session):
+    def wrong_course(request):
+        data = {"courseWebVo": {"id": MYSQL, "title": "MYSQL技术"}}
+        return httpx.Response(200, json={"success": True, "code": 20000, "data": data})
+
+    result = _online(db_session, wrong_course).lookup(JAVA_SE, by_id=True)
+    assert result.degraded and not result.items
+
+
+def test_removed_id_stays_hidden_on_cached_search_and_outage(db_session):
+    from shared.infrastructure.memory import InMemoryStore
+
+    course = {"id": JAVA_SE, "title": "JavaSE 第一部分"}
+    store_courses(db_session, (sync_catalog.MbzCourse(**course),))
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.path)
+        if request.method == "POST":
+            return httpx.Response(200, json=_payload(1, [course], total=1, pages=1))
+        if len(requests) == 2:
+            return httpx.Response(404)
+        return httpx.Response(503)
+
+    memory = InMemoryStore()
+    assert _online(db_session, respond, memory).lookup("Java").items
+    assert not _online(db_session, respond, memory).lookup(JAVA_SE, by_id=True).items
+    assert not _online(db_session, respond, memory).lookup("Java").items
+    fallback = _online(db_session, respond, memory).lookup(JAVA_SE, by_id=True)
+    assert fallback.degraded and fallback.items == ()
+    assert len(requests) == 3
+
+
+def test_verified_full_list_is_used_when_detail_times_out(db_session):
+    from shared.infrastructure.memory import InMemoryStore
+
+    course = {"id": JAVA_SE, "title": "JavaSE 第一部分", "duration": 34026}
+
+    def respond(request):
+        if request.method == "POST":
+            return httpx.Response(200, json=_payload(1, [course], total=1, pages=1))
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    catalog = _online(db_session, respond, InMemoryStore())
+    assert catalog.lookup("JavaSE").items[0].title == course["title"]
+    result = catalog.lookup(JAVA_SE)
+    assert result.degraded and result.items[0].durationMinutes == 567

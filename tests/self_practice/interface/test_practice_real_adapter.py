@@ -12,6 +12,8 @@ from collections import Counter
 import pytest
 
 from composition.dependencies import grading_adapter_dep
+from contexts.self_practice.interface.dependencies import get_identity
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from tests.exam_paper_generation.infrastructure.test_adapter import (
     CONTENT,
     _chapter_responder,
@@ -19,6 +21,12 @@ from tests.exam_paper_generation.infrastructure.test_adapter import (
 )
 from tests.self_practice.application.test_practice_service import FakeGrading
 from tests.self_practice.interface.test_practice_routes import _seed
+
+
+@pytest.fixture(autouse=True)
+def _fake_identity(client):
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="stu_1")
+    yield
 
 
 def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
@@ -29,6 +37,7 @@ def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_
         "/api/v1/practice/generate",
         json={
             "studentId": "stu_1",
+            "courseId": "c_1",
             "courseDocument": CONTENT,
             # 本地没有该视频缓存，走 courseDocument 兜底，才能验证真实出题适配器。
             "videos": [{"videoId": "v_new"}],
@@ -102,12 +111,14 @@ def test_chapter_exam_endpoint_wires_real_question_adapter(client, db_session, f
 
 def test_generate_endpoint_merges_multiple_videos_into_one_paper(client, db_session, fake_llm):
     """FR-012/FR-016：多视频合并为一份上下文，题量按合并长度计算一次。"""
+    _seed(db_session)
     fake_llm.responder = _chapter_responder
 
     response = client.post(
         "/api/v1/practice/generate",
         json={
             "studentId": "stu_1",
+            "courseId": "c_1",
             "courseDocument": CONTENT,
             "videos": [{"videoId": "v1"}, {"videoId": "v2"}],
         },

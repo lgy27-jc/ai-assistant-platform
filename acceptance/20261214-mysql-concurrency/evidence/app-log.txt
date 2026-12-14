@@ -1,0 +1,19 @@
+# uvicorn stdout 摘录（runId 1e2af2，UTC 时间戳）
+# 字段裁剪：保留时间、状态、code/message、traceId；原文为 JSON 日志行。
+# 本文件只覆盖经 uvicorn 的 A / B1 / C；B2 是进程内 TestClient，证据见 lock-failure.json。
+
+# A 第 1 轮：409 在对方提交过程中被提交锁拦下（文案「正在提交」），两请求窗口重叠
+{"path":"/api/v1/practice/grade","code":40910,"message":"该练习正在提交，请稍后刷新","traceId":"940d433f55a946fb8c49d70ed327c06b","timestamp":"2026-12-14T02:39:16.379613Z"}
+{"method":"POST","path":"/api/v1/practice/grade","status":200,"durationMs":137.35,"traceId":"10624951272840e0bff04540b15c4db3","timestamp":"2026-12-14T02:39:16.384436Z"}
+
+# A 第 2 轮：同样是锁竞争阶段的 409
+{"path":"/api/v1/practice/grade","code":40910,"message":"该练习正在提交，请稍后刷新","traceId":"4f93a3c8c2854bce9b7e1f1cae02fb6a","timestamp":"2026-12-14T02:39:16.500591Z"}
+{"method":"POST","path":"/api/v1/practice/grade","status":200,"durationMs":37.66,"traceId":"fc43ee69e8d34ce6920f23c9403652d2","timestamp":"2026-12-14T02:39:16.506108Z"}
+
+# B1（锁前失败）：快照预检拒绝，未取锁
+{"practiceId":"retry-postlock-1e2af2","questionId":"retry-postlock-1e2af2-q2","reason":"主观题参考要点必须是非空文本","event":"题目快照无效","traceId":"c73310a6d553496ba53e430c19c52bfb","timestamp":"2026-12-14T02:39:16.629795Z"}
+{"path":"/api/v1/practice/grade","code":50000,"message":"试卷数据异常，请联系工作人员","traceId":"c73310a6d553496ba53e430c19c52bfb","timestamp":"2026-12-14T02:39:16.630796Z"}
+{"method":"POST","path":"/api/v1/practice/grade","status":200,"durationMs":30.0,"traceId":"1f5200300f2f4eb387f5b712af3a4f9b","timestamp":"2026-12-14T02:39:16.730649Z"}
+
+# C（附加观察）：过期租约被回收
+{"method":"POST","path":"/api/v1/practice/grade","status":200,"durationMs":24.07,"traceId":"c7e948af21624e20ac45786a08e27d37","timestamp":"2026-12-14T02:39:16.818585Z"}

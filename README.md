@@ -13,10 +13,16 @@
 conda activate assistant
 python -m pip install -r requirements.txt
 python -m scripts.check_llm          # 验证真实 DeepSeek（会发一次极短请求）
+$env:PYTHONUTF8 = "1"                # Windows：避免 alembic.ini 注释按 GBK 读取报错
+alembic upgrade head                 # 已有旧库必须先迁移（新库可跳过）
 python -m scripts.seed_demo          # 演示数据，可重复执行
 uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 ```
 
+- **拉代码后先迁移**：`create_all()` 只建缺失的表，**不会给已有表补新列**。旧库需
+  `alembic upgrade head`（先 `copy ai_assistant.db ai_assistant.db.bak` 备份）；迁移后用
+  `alembic current` 确认是 `0004_practice_review (head)`。数据可丢弃时直接
+  `python -m scripts.seed_demo --reset`。开发服务启动时会做结构检查，缺列会明确报错并提示迁移。
 - 企业级基线：**默认调用真实 DeepSeek**，删除 `auto → Fake` 回落；没 key 时启动日志报错、LLM 接口 503。
 - `FakeLLMAdapter` 只用于 pytest（`tests/conftest.py` 通过 `llm_dep` 注入），不进入开发/生产链路。
 - 开发与部署**统一使用 SQLite + Milvus Lite**，不部署 MySQL（见 §9）。
@@ -225,6 +231,10 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 - 开关：`MBZ_PUBLIC_CATALOG_ENABLED=false` 关闭装配（测试默认关闭）；
   `MBZ_TOKEN` / `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD` 任一存在即走已购模式；
   `MBZ_TOKEN_TTL_MINUTES` 控制 token 缓存（默认 30 分钟）。
+- **生产已购数据同步**：真实学生需要有 `student_course` 已购记录才能出题/考试。
+  用 `python -m scripts.sync_purchased_courses --student-id stu_1`（凭据走 `MBZ_*`
+  环境变量）或多个学生用 `--mapping students.json`，从码帮主已购接口拉取并幂等
+  写入 `student_course`；`--purge-missing` 才删除接口已不再返回的记录（默认只增不改）。
 - 销售本地演示建议 `SALES_FAQ_MODE=markdown`；完整变量见 [.env.example](.env.example)。
 - 真实数据冒烟：`MBZ_LIVE_SMOKE=1 pytest tests/composition/test_live_mbz_smoke.py -q`；
   快速检查：`python -m scripts.check_llm`（真实 DeepSeek）、`python -m scripts.check_mbz`（课程目录）。
@@ -355,6 +365,8 @@ curl http://127.0.0.1/api/v1/health
 |---|---|
 | 调 LLM 报 503 | `python -m scripts.check_llm`；看启动日志与 `/health.llmConfigured` |
 | `lint-imports` 崩 | 用 `.\scripts\check.cmd`（设了 `PYTHONUTF8=1`） |
+| `table practice_answer has no column named rubric_result` | 旧库未迁移：先备份 `ai_assistant.db`，再 `$env:PYTHONUTF8=1; alembic upgrade head`；或数据可丢弃时 `python -m scripts.seed_demo --reset` |
+| alembic 报 `UnicodeDecodeError` | Windows GBK 读取 ini 所致，先设 `$env:PYTHONUTF8=1`（脚本 `scripts/check.cmd` 已设） |
 | 用了系统 Python | 先 `conda activate assistant`；依赖不在系统 Python 里 |
 | Milvus 报 Illegal uri | `MILVUS_URI=./milvus.db`，不要写 Windows 绝对路径 |
 | 首次 RAG 卡住 | 下载 BGE-M3（约 2GB）；联调可临时 `EMBEDDING_PROVIDER=fake` |

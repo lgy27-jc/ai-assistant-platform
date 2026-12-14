@@ -8,7 +8,9 @@ import pytest
 from sqlalchemy import select
 
 from composition.dependencies import grading_adapter_dep, question_adapter_dep
+from contexts.self_practice.interface.dependencies import get_identity
 from shared.common.util.date_util import utcnow
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
     Course,
@@ -64,6 +66,13 @@ def _override(client, generator: FakeQuestionGen, grading: FakeGrading) -> None:
     client.app.dependency_overrides[grading_adapter_dep] = lambda: grading
 
 
+@pytest.fixture(autouse=True)
+def _fake_identity(client):
+    """路由测试默认以 stu_1 登录；鉴权用例可在测试内覆盖/移除。"""
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="stu_1")
+    yield
+
+
 def test_available_videos_route(client, db_session):
     _seed(db_session)
     _override(client, FakeQuestionGen(), FakeGrading())
@@ -72,6 +81,111 @@ def test_available_videos_route(client, db_session):
     assert body["code"] == 0
     # 默认全部视频视为已看完，不再按 student_video_progress 过滤。
     assert [video["videoId"] for video in body["data"]["videos"]] == ["v1", "v2"]
+
+
+def test_requires_login(client):
+    """没有 token 时不能靠客户端 studentId 放行。"""
+    client.app.dependency_overrides.pop(get_identity, None)
+
+    for path in ("/courses", "/unfinished", "/pr_example/resume"):
+        response = client.get(
+            f"/api/v1/practice{path}",
+            params={"studentId": "stu_1", "sessionType": "practice"},
+        )
+        assert response.status_code == 401
+        assert response.json()["code"] == 40100
+
+
+def test_claimed_student_id_must_match_token(client, db_session):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "other",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+
+
+def test_token_identity_governs_purchase(client, db_session):
+    """已购准入以 token 身份为准，而不是请求体里的 studentId。"""
+    _seed(db_session)
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(
+        studentId="other"
+    )
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "courseId": "c_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
+
+
+def test_generate_rejects_unpurchased_course(client, db_session):
+    _seed(db_session)
+    db_session.add(Course(courseId="c_2", title="未购课"))
+    db_session.add(
+        Video(
+            videoId="v_unpurchased",
+            chapterId="ch_2",
+            courseId="c_2",
+            title="未购视频",
+            contentMd="# 未购内容",
+        )
+    )
+    db_session.commit()
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseId": "c_2",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v_unpurchased"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
+
+
+def test_chapter_exam_rejects_unpurchased_course(client, db_session):
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_2",
+            "courseId": "c_2",
+            "courseTitle": "未购课",
+            "videos": [{"videoId": "v1", "title": "变量", "summary": "变量与类型"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
 
 
 @pytest.mark.parametrize("kind", ["practice", "chapter_exam"])
@@ -83,7 +197,11 @@ def test_resume_unfinished_without_grading_data_or_new_session(client, db_sessio
     other = {"studentId": "other"}
     if kind == "practice":
         path = "/generate"
-        payload = {"courseDocument": "变量与类型", "videos": [{"videoId": "v1"}]}
+        payload = {
+            "courseId": "c_1",
+            "courseDocument": "变量与类型",
+            "videos": [{"videoId": "v1"}],
+        }
     else:
         path = "/chapter-exam"
         payload = {
@@ -98,7 +216,7 @@ def test_resume_unfinished_without_grading_data_or_new_session(client, db_sessio
         assert response.status_code == 200
         return response.json()["data"]["sessions"]
 
-    assert pending(other, kind) == []
+    assert client.get(base + "/unfinished", params={**other, "sessionType": kind}).status_code == 403
     assert pending(owner, "chapter_exam" if kind == "practice" else "practice") == []
     row, = pending(owner, kind)
     assert row["practiceId"] == pid and row["questionCount"] == len(generated["questions"])
@@ -107,6 +225,10 @@ def test_resume_unfinished_without_grading_data_or_new_session(client, db_sessio
     assert client.get(f"{base}/{pid}", params=owner).status_code == 400
     url = f"{base}/{pid}/resume"
     assert client.get(url, params=other).status_code == 403
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="other")
+    assert pending({}, kind) == []
+    assert client.get(url).status_code == 403
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="stu_1")
     resumed = client.get(url, params=owner).json()["data"]
     assert resumed["practiceId"] == pid and resumed["sessionType"] == kind
     assert resumed["questions"] == generated["questions"]

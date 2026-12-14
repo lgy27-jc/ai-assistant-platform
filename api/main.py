@@ -12,10 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.handlers import register_exception_handlers
 from api.routes import include_domain_routers
+from api.routes.auth import router as auth_router
 from api.routes.health import router as health_router
 from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.config import Settings, get_settings
-from shared.infrastructure.db.session import create_all
+from shared.infrastructure.db.schema_check import missing_schema_items
+from shared.infrastructure.db.session import create_all, get_engine
 from shared.infrastructure.observability import (
     TRACE_HEADER,
     RequestLogMiddleware,
@@ -28,11 +30,27 @@ logger = get_logger(__name__)
 
 
 def prepare_database(settings: Settings | None = None) -> bool:
-    """开发态自动建表（幂等）；生产走 Alembic，不自动建表。"""
+    """开发态自动建表（幂等）+ 旧库结构检查；生产走 Alembic，不自动建表。
+
+    ``create_all()`` 只建缺失的表、不补已有表的列。旧开发库若建于某次迁移之前，
+    会在运行期报 500（如 practice_answer 缺 rubric_result）。这里在建表后检查
+    关键结构；缺失时明确提示先备份再迁移，不带残缺结构启动。
+    """
     settings = settings or get_settings()
     if settings.environment == "dev" and settings.database_url.startswith("sqlite"):
         create_all()
-        logger.info("dev sqlite tables ready", database_url=settings.database_url)
+        # 内存库（测试/临时）每次全新建表，不存在旧库缺列问题，跳过检查。
+        url = settings.database_url
+        if url not in {"sqlite://", "sqlite:///:memory:"}:
+            missing = missing_schema_items(get_engine())
+            if missing:
+                raise RuntimeError(
+                    "本地开发库结构落后于代码，缺少：" + "、".join(missing)
+                    + "。请先备份 ai_assistant.db，再执行 `alembic upgrade head`"
+                    "（Windows 需先设 PYTHONUTF8=1；数据可丢弃时可直接"
+                    " `python -m scripts.seed_demo --reset`）。详见 README 故障排查章节。"
+                )
+        logger.info("dev sqlite tables ready", database_url=url)
         return True
     return False
 
@@ -142,6 +160,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(health_router, prefix="/api/v1")
+    app.include_router(auth_router, prefix="/api/v1")
     include_domain_routers(app)
 
     return app

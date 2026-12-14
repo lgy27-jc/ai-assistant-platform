@@ -19,6 +19,14 @@ from contexts.self_practice.infrastructure.mbz_course_client import (
 )
 from contexts.self_practice.infrastructure.repository import PracticeRepository
 from contracts.practice import GradingPort, QuestionGenerationPort
+
+# 身份依赖从 shared re-export（同一函数对象）：dependency_overrides[get_identity]
+# 的 key 必须与各领域实际 Depends 的对象一致，包装一层会让测试覆写静默失效。
+from shared.infrastructure.auth.dependencies import (  # noqa: F401
+    _bearer_token,
+    get_identity,
+    resolve_student_id,
+)
 from shared.infrastructure.dependencies import AppSettings, DbSession
 
 

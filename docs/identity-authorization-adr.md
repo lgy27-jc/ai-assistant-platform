@@ -52,3 +52,20 @@
 - 验收缺口：`acceptance/20261213-implement/evidence/known-gaps.json` GAP-01
 - 补评审计：`practice_review` 的 `reviewer` 为**自报标识**，`host_user` 为执行环境记录，
   一期身份保证范围以本 ADR 为准；受控运维环境是唯一权限边界。
+
+## 7. 实施进展（2026-12-14）
+
+签发方确定为**码帮主学院账号体系**：`/auth/login` 用账号密码换 token，
+`get_identity` 每次请求拿 token 反问码帮主 `getMemberInfo` 得到可信 studentId
+（不解析 JWT payload，避免伪造）。身份依赖统一放在
+`shared/infrastructure/auth/dependencies.py`，各领域 re-export 同一函数对象。
+
+| 接口 | 状态 |
+| --- | --- |
+| `POST /auth/login`、`GET /auth/me` | 已上线 |
+| 练习/考试 7 个接口 | 已接入 token 校验（401/403/200） |
+| `GET /analytics/student/{studentId}` | 组长已批准接入，待学情领域落地 |
+| 助教会话 4 个接口 | 待承丞接入（复用同一 shared 依赖） |
+
+历史 GAP-01 证据不改写；学情接入后另建当日验收记录标注 401/403/200 三态结果。
+缓存策略：本次不做 token 缓存（先保证语义），TTL/撤销/降级另行评估。

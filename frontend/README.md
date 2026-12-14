@@ -29,8 +29,8 @@ python3 -m scripts.preview_frontend --frontend-only
 ## 联调
 
 - [config.js](config.js) 默认使用 `live` 模式。静态服务端口为 `5173` 时请求同一主机的 `8000` 端口，其他端口通过当前站点的 `/api/v1` 路径请求，适配仓库的 Nginx 代理。跨域开发时，后端的 `CORS_ORIGINS` 需允许前端来源。
-- 在 `live` 模式下，首页和课程展示允许直接访问。打开个人中心或其子页时，先通过码帮主学院的 `POST /educenter/member/login` 登录，再用 `GET /educenter/member/getMemberInfo` 校验身份。刷新后进入个人中心时先校验会话 Cookie。200 毫秒内校验成功直接进入，等待较久时显示「正在使用上次登录的账号…」，校验失败时再显示登录表单。学情、练习、智能助教按登录账号的手机号传递 `studentId`。本地预览忽略缓存的旧接口地址，其他端口可使用 `mabangzhi:settings` 的 `baseUrl` 覆盖默认地址。
-- 「我的课程」和两种练习都通过 `GET /api/v1/practice/courses` 读取已购列表。后端配置了 `MBZ_TOKEN` 或 `MBZ_MEMBER_MOBILE` 和 `MBZ_MEMBER_PASSWORD` 时使用该固定账号。未配置时，默认按 `studentId` 从本地 `student_course` 同步表查询。登录页面不会自动同步购买记录，浏览器的登录令牌只用于向码帮主查询身份。
+- 在 `live` 模式下，首页和课程展示允许直接访问。个人中心通过后端 `POST /api/v1/auth/login` 登录，刷新后用 `GET /api/v1/auth/me` 校验会话。个人中心请求携带 Bearer 令牌，并使用后端返回的学员 ID。头像和学习时长由学院接口提供。本地预览忽略缓存的旧接口地址，其他端口可通过 `mabangzhi:settings` 的 `baseUrl` 配置后端地址。
+- 「我的课程」和两种练习通过 `GET /api/v1/practice/courses` 读取登录学员的已购列表。后端登录后同步购买记录，读取时使用本地 `student_course`。未交卷查询和续答也按令牌验证身份。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
 - 在仓库根目录运行 `node --test frontend/*.test.mjs` 检查接口参数、登录、错误处理、连续选课、时长边界和批改结果。使用 Node.js 22.13 或更新版本，无需启动后端。

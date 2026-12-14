@@ -91,23 +91,28 @@ class SqlConversationRepository:
             return ConversationPage(items=[], total=total, page=page, page_size=page_size)
 
         conversation_ids = [row[0] for row in rows]
+        # 列表标题要的是「学生第一个问题」，不是最后一条答案——答案动辄几百字，
+        # 单行容器里显示不全，还会被屏幕阅读器整段念出来。
+        # 按时间正序取每个会话的第一条 user 消息；会话里还没有 user 消息时留空。
         messages = self._session.scalars(
             select(ConversationMessage)
             .where(ConversationMessage.conversationId.in_(conversation_ids), *filters)
             .order_by(
-                ConversationMessage.createTime.desc(),
-                ConversationMessage.messageId.desc(),
+                ConversationMessage.createTime.asc(),
+                ConversationMessage.messageId.asc(),
             )
         ).all()
 
-        last_message: dict[str, str] = {}
+        first_question: dict[str, str] = {}
         for message in messages:
-            last_message.setdefault(message.conversationId, message.message)
+            if message.role != "user":
+                continue
+            first_question.setdefault(message.conversationId, message.message)
 
         items = [
             ConversationSummary(
                 conversation_id=row[0],
-                last_message=last_message.get(row[0], ""),
+                last_message=first_question.get(row[0], ""),
                 message_count=int(row[2]),
                 updated_at=row[1],
             )

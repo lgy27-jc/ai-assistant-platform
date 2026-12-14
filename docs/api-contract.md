@@ -29,6 +29,12 @@
 
 > v1.5 起，提交/详情缺失或空白 `studentId` 返回 400/40000，与登录身份不一致返回
 > 403/40300。客户端自报 ID 只做归属一致性校验；接入真实身份前仅用于模拟数据演示。
+>
+> **真实身份（v1.5.2 新增，推荐）**：调用 `POST /api/v1/auth/login`（码帮主学院账号密码）
+> 得到 `token` 与 `studentId`（即码帮主用户 id），后续请求带 `Authorization: Bearer <token>`，
+> 需要身份时用 `GET /api/v1/auth/me` 校验。`studentId` 由服务端从 token 反查码帮主得到
+> （`getMemberInfo`），不信任客户端自报；登录失败（含码帮主业务失败/封号）统一 401/40100，
+> 不使用模拟数据。过渡期 body/query 传法保留，待各上下文接入登录态后收敛。
 
 ### 0.3 分页
 
@@ -53,6 +59,19 @@
 - `GradeResult.maxScore` 必须等于 `Question.points`；`totalScore = Σscore`、`fullScore = 100`。
 
 ---
+
+## 0A. 码帮主登录（auth · 组长）
+
+```
+POST /api/v1/auth/login     { mobile, password }
+GET  /api/v1/auth/me        Authorization: Bearer <token>（或 token 请求头）
+```
+
+`POST login` 成功返回 `{ token, studentId, nickname }`；失败 401/40100
+（账号密码错误、上游不可达、码帮主业务失败如"暂时封号"均按失败处理）。
+`studentId` 取自码帮主用户 id。`GET me` 拿 token 反问码帮主 `getMemberInfo` 校验，
+成功返回 `{ studentId, nickname }`，失效/伪造返回 401/40100。
+两者都**不返回**码帮主的 `mobile` / `password` 等敏感字段。
 
 ## 1. 售前咨询（sales_assistant · 家俊）
 
@@ -167,6 +186,10 @@
 
 ## 3. 学情分析（learning_analytics · 仕麒）
 
+身份约定：学情接口与练习接口共用同一套 token 校验（`Authorization: Bearer <token>`）。
+匿名或无 token → `401/40100`；token 身份与路径 `studentId` 不一致 → `403/40300`；
+一致 → 200。`studentId` 最终以 token 为准（码帮主 user id），客户端自报值只做一致性校验。
+
 ### GET /api/v1/analytics/student/{studentId}
 
 ```json
@@ -244,6 +267,16 @@
   "videos": [{"videoId": "v_py_1"}, {"videoId": "v_py_2"}]
 }
 ```
+
+准入约定（v1.5）：
+
+- `courseId` 可选；不传时由 `videos[].videoId` 反推唯一课程。若本地与外部目录都
+  查不到这些视频（反推失败），返回 400/40000，前端应显式传 `courseId`。
+- **只有已购课程可用于出题/章节考试**：课程不在该学员已购集合内返回
+  403/40300，不读课件、不占配额、不调用 LLM。
+- 已购来源：配置了 MBZ 凭据时走真实已购目录（`getUsersCourseList`）；
+  无凭据时回退本地 `student_course` 表。免登录的公共课程目录**不是已购来源**，
+  不能用于准入（演示/联调除外）。
 
 响应 `data`：
 
@@ -427,9 +460,9 @@ practiceId 不存在返回 40400。
 
 ---
 
-### 4.7 未交卷列表 GET /api/v1/practice/unfinished?studentId=stu_1&sessionType=practice
+### 4.7 未交卷列表 GET /api/v1/practice/unfinished?sessionType=practice
 
-`studentId` 与 `sessionType` 必填。练习类型为 `practice` 或 `chapter_exam`。响应的 `data.sessions` 按生成时间倒序，已交卷的记录仍通过 §4.5 查询。
+请求携带登录令牌。可选 `studentId` 必须与令牌身份一致。`sessionType` 必填，取值为 `practice` 或 `chapter_exam`。响应的 `data.sessions` 按生成时间倒序，已交卷的记录仍通过 §4.5 查询。
 
 ```json
 {
@@ -446,11 +479,11 @@ practiceId 不存在返回 40400。
 }
 ```
 
-### 4.8 继续作答 GET /api/v1/practice/{practiceId}/resume?studentId=stu_1
+### 4.8 继续作答 GET /api/v1/practice/{practiceId}/resume
 
 返回原 `practiceId`、`sessionType`、`courseTitle` 和与出题响应相同的 `questions`。不创建会话，不占用出题次数，不返回参考答案、评分细则或解析。未提交的输入和题号由浏览器保存。
 
-学员编号与会话不匹配时返回 403，记录不存在时返回 404。提交锁有效期间 `canResume` 为 `false`。提交中或已交卷时请求续答返回 400。当前联调环境沿用学员编号参数，身份校验边界见 [身份与资源授权 ADR](identity-authorization-adr.md)。
+请求携带登录令牌。可选 `studentId` 必须与令牌身份一致。令牌身份与会话不匹配时返回 403，记录不存在时返回 404。提交锁有效期间 `canResume` 为 `false`。提交中或已交卷时请求续答返回 400。身份校验边界见 [身份与资源授权 ADR](identity-authorization-adr.md)。
 
 ---
 
