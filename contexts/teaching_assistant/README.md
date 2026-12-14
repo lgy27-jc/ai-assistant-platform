@@ -37,8 +37,11 @@ application 里出现 `conversationId` 这类名字就是分层串了。
 | GET | `/api/v1/teaching/conversations/{id}?studentId=` | 会话消息 |
 | DELETE | `/api/v1/teaching/conversations/{id}?studentId=` | 删除会话 |
 
-学员身份走 body/query 的 `studentId`，落库时写入 `conversation_message.user_id`；
-所有查询都带 `userId == studentId`，越权访问等价于「会话不存在」（40400）。
+学员身份以登录 token 为准（`shared.infrastructure.auth.dependencies` 的
+`get_identity` + `resolve_student_id`，与练习、学情同一份实现）：匿名 → 401/40100；
+body/query 里的 `studentId` 已改为可选，传了必须与 token 一致，否则 403/40300。
+落库时把 token 里的真实 id 写入 `conversation_message.user_id`，所有查询都带
+`userId == studentId`，跨学员访问等价于「会话不存在」（40400）。
 
 ## 课件入库
 

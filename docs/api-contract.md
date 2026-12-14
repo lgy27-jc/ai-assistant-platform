@@ -124,6 +124,11 @@ GET  /api/v1/auth/me        Authorization: Bearer <token>（或 token 请求头�
 
 ## 2. 智能助教（teaching_assistant · 承丞）
 
+身份约定（2026-12-14 接入，与练习/学情同一份 `shared` 依赖）：
+四个端点都要 `Authorization: Bearer <token>`（或 `token` 请求头）。匿名 → `401/40100`；
+body/query 里的 `studentId` **改为可选**，传了必须与 token 身份一致，不一致 → `403/40300`；
+一致或不传 → 以 token 身份取数。所以 `studentId` 只用于兼容旧调用，**不能再当作访问凭据**。
+
 ### POST /api/v1/teaching/ask
 
 ```json
