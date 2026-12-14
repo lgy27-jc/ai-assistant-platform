@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 from contexts.self_practice.domain.aggregation import summarize_grades
@@ -40,6 +41,7 @@ from contexts.self_practice.domain.repository import (
     CourseView,
     DuplicatePracticeSubmission,
     PracticeRepositoryPort,
+    PracticeSessionState,
     SessionDraft,
     SessionTotals,
     VideoView,
@@ -522,6 +524,51 @@ class PracticeService:
         except (LLMUnavailableError, TimeoutError, ConnectionError):
             logger.warning("grading unavailable", questionId=question.id)
             return manual_grade(question, "批改服务暂时不可用，本题自动批改未完成")
+
+    def _can_resume(self, session: PracticeSessionState) -> bool:
+        if session.status != "submitting":
+            return session.status == "in_progress"
+        # 与交卷锁租期一致。进程中断后，过期的提交仍可继续作答。
+        lease = timedelta(seconds=max(self._settings.submit_lock_timeout_seconds, 0))
+        return session.submit_started_at is None or session.submit_started_at < utcnow() - lease
+
+    def unfinished(self, *, student_id: str, session_type: str) -> dict[str, Any]:
+        student_id = _require_student_id(student_id)
+        if session_type not in _SESSION_TYPES:
+            raise BadRequestError("sessionType 只能是 practice 或 chapter_exam")
+        return {
+            "sessions": [
+                {
+                    "practiceId": session.practice_id,
+                    "courseTitle": session.course_title or "",
+                    "sessionType": session.session_type,
+                    "startedAt": to_api_time(session.started_at),
+                    "questionCount": session.question_count,
+                    "canResume": self._can_resume(session),
+                }
+                for session in self._repo.list_unfinished(student_id, session_type)
+            ]
+        }
+
+    def resume(self, *, practice_id: str, student_id: str) -> dict[str, Any]:
+        """复用出题响应的白名单，不走交卷回顾，不消耗新的出题次数。"""
+        student_id = _require_student_id(student_id)
+        session = self._repo.get_session(practice_id)
+        if session is None:
+            raise NotFoundError("练习不存在")
+        if session.student_id != student_id:
+            raise ForbiddenError("无权查看该练习")
+        if not self._can_resume(session):
+            raise BadRequestError("该练习已提交或正在提交，请刷新查看记录")
+        questions = self._repo.get_questions(practice_id)
+        if not questions:
+            raise NotFoundError("练习题目不存在")
+        return {
+            "practiceId": practice_id,
+            "sessionType": session.session_type,
+            "courseTitle": session.course_title or "",
+            "questions": [question_to_api(question) for question in questions],
+        }
 
     # ----------------------------------------------------------- 历史/详情
     def history(

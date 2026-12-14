@@ -37,10 +37,11 @@ export function newId() {
 const sessionStorageFallback = new Map();
 
 export function readLocal(key, fallback) {
+  if (sessionStorageFallback.has(key)) return sessionStorageFallback.get(key) ?? fallback;
   try {
-    return sessionStorageFallback.get(key) ?? JSON.parse(localStorage.getItem(`mabangzhi:${key}`)) ?? fallback;
+    return JSON.parse(localStorage.getItem(`mabangzhi:${key}`)) ?? fallback;
   } catch {
-    return sessionStorageFallback.get(key) ?? fallback;
+    return fallback;
   }
 }
 
@@ -48,7 +49,18 @@ export function writeLocal(key, value) {
   try {
     localStorage.setItem(`mabangzhi:${key}`, JSON.stringify(value));
     sessionStorageFallback.delete(key);
+    return true;
   } catch {
     sessionStorageFallback.set(key, value);
+    return false;
+  }
+}
+
+export function removeLocal(key) {
+  try {
+    localStorage.removeItem(`mabangzhi:${key}`);
+    sessionStorageFallback.delete(key);
+  } catch {
+    sessionStorageFallback.set(key, null);
   }
 }

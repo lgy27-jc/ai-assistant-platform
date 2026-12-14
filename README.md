@@ -61,11 +61,11 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 **本地前端调试：**
 
 ```powershell
-python -m http.server 5173 --bind 127.0.0.1 --directory frontend
+python -m scripts.preview_frontend --frontend-only
 # 另开终端启动后端：uvicorn api.main:app --reload
 ```
 
-前端默认请求 `http://127.0.0.1:8000/api/v1`；可在浏览器 localStorage 改 `project_api_base`。
+本地预览默认请求 `http://127.0.0.1:8000/api/v1`。也可按[前端说明](frontend/README.md)同时启动前后端。
 
 **课程与向量库本地准备：**
 

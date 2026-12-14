@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import select
 
@@ -10,6 +12,7 @@ from shared.common.util.date_util import utcnow
 from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
     Course,
+    StudentCourse,
     StudentVideoProgress,
     Video,
 )
@@ -21,6 +24,7 @@ from tests.self_practice.application.test_practice_service import (
 
 def _seed(db_session) -> None:
     db_session.add(Course(courseId="c_1", title="Python 基础"))
+    db_session.add(StudentCourse(id="sc_1", studentId="stu_1", courseId="c_1"))
     db_session.add_all(
         [
             Video(
@@ -68,6 +72,63 @@ def test_available_videos_route(client, db_session):
     assert body["code"] == 0
     # 默认全部视频视为已看完，不再按 student_video_progress 过滤。
     assert [video["videoId"] for video in body["data"]["videos"]] == ["v1", "v2"]
+
+
+@pytest.mark.parametrize("kind", ["practice", "chapter_exam"])
+def test_resume_unfinished_without_grading_data_or_new_session(client, db_session, kind):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+    base = "/api/v1/practice"
+    owner = {"studentId": "stu_1"}
+    other = {"studentId": "other"}
+    if kind == "practice":
+        path = "/generate"
+        payload = {"courseDocument": "变量与类型", "videos": [{"videoId": "v1"}]}
+    else:
+        path = "/chapter-exam"
+        payload = {
+            "courseId": "c_1", "chapterId": "ch_1", "courseTitle": "Python 基础",
+            "videos": [{"videoId": "v1", "title": "变量", "summary": "变量与类型"}],
+        }
+    generated = client.post(base + path, json={**owner, **payload}).json()["data"]
+    pid = generated["practiceId"]
+
+    def pending(user, session_type):
+        response = client.get(base + "/unfinished", params={**user, "sessionType": session_type})
+        assert response.status_code == 200
+        return response.json()["data"]["sessions"]
+
+    assert pending(other, kind) == []
+    assert pending(owner, "chapter_exam" if kind == "practice" else "practice") == []
+    row, = pending(owner, kind)
+    assert row["practiceId"] == pid and row["questionCount"] == len(generated["questions"])
+    assert row["canResume"] is True
+    assert "questions" not in row
+    assert client.get(f"{base}/{pid}", params=owner).status_code == 400
+    url = f"{base}/{pid}/resume"
+    assert client.get(url, params=other).status_code == 403
+    resumed = client.get(url, params=owner).json()["data"]
+    assert resumed["practiceId"] == pid and resumed["sessionType"] == kind
+    assert resumed["questions"] == generated["questions"]
+    assert not any(
+        {"referenceAnswer", "explanation", "gradingRubric", "answer"} & q.keys()
+        for q in resumed["questions"]
+    )
+    assert db_session.query(PracticeSession).count() == 1
+    session = db_session.get(PracticeSession, pid)
+    session.status, session.submitStartedAt = "submitting", utcnow()
+    db_session.commit()
+    assert pending(owner, kind)[0]["canResume"] is False
+    assert client.get(url, params=owner).status_code == 400
+    session.submitStartedAt = utcnow() - timedelta(days=1)
+    db_session.commit()
+    assert pending(owner, kind)[0]["canResume"] is True
+    assert client.get(url, params=owner).status_code == 200
+    answer = {"questionId": resumed["questions"][0]["id"], "answer": [0]}
+    result = client.post(base + "/grade", json={**owner, "practiceId": pid, "answers": [answer]})
+    assert result.status_code == 200
+    assert pending(owner, kind) == []
+    assert client.get(url, params=owner).status_code == 400
 
 
 def test_generate_grade_history_detail_flow(client, db_session):

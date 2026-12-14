@@ -1,43 +1,21 @@
-import { catalogArtwork } from "./course-catalog.js";
-import { empty, escape, icon, notice, retry, workspace } from "./ui.js";
-
-function duration(seconds) {
-  if (!(seconds > 0)) return "";
-  const minutes = Math.ceil(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  return [hours && `${hours} 小时`, minutes % 60 && `${minutes % 60} 分钟`].filter(Boolean).join(" ");
-}
-
-function coverUrl(cover, baseUrl) {
-  if (!cover) return "";
-  try {
-    const url = new URL(cover, `${baseUrl}/`);
-    if (["http:", "https:"].includes(url.protocol)) return url.href;
-  } catch {
-    // An unusable remote cover falls back to the local artwork.
-  }
-  return "";
-}
+import { purchasedCourseCover } from "./course-cover.js";
+import { courseDuration, empty, escape, icon, notice, retry, workspace } from "./ui.js";
 
 function courseCard(course, index, baseUrl) {
-  const art = catalogArtwork(course.courseId);
-  const cover = coverUrl(course.cover, baseUrl);
-  const loading = index < 4 ? "eager" : "lazy";
   const details = [
     course.chapterCount > 0 && `${course.chapterCount} 章`,
     course.videoCount > 0 && `${course.videoCount} 节课`,
-    duration(course.durationSeconds),
+    courseDuration(Math.ceil(course.durationSeconds / 60)),
   ].filter(Boolean);
   return `<li>
     <button type="button" class="owned-card" data-index="${index}" aria-haspopup="dialog">
-      <span class="owned-art ${art?.id ?? ""}" aria-hidden="true">
-        ${art ? `<img class="owned-illustration" src="./assets/${art.image}" alt="" loading="${loading}">` : icon("library")}
-        ${cover ? `<img class="owned-cover" src="${escape(cover)}" alt="" loading="${loading}" referrerpolicy="no-referrer">` : ""}
-      </span>
+      ${purchasedCourseCover(course, baseUrl)}
       <span class="owned-copy">
         <strong>${escape(course.title)}</strong>
-        ${details.length ? `<span class="owned-meta">${details.map((text) => `<span>${escape(text)}</span>`).join(" · ")}</span>` : ""}
-        <span class="owned-open">查看目录 ${icon("arrow")}</span>
+        <span class="owned-details">
+          ${details.length ? `<span class="owned-meta">${details.map((text) => `<span>${escape(text)}</span>`).join("")}</span>` : ""}
+          <span class="owned-open">查看目录 ${icon("arrow")}</span>
+        </span>
       </span>
     </button>
   </li>`;
@@ -60,7 +38,7 @@ function lessonList(videos) {
           <span class="lesson-name"><strong>${escape(lesson.title || lesson.videoId)}</strong>
             ${lesson.summary ? `<small>${escape(lesson.summary)}</small>` : ""}
           </span>
-          <span class="video-length">${duration(lesson.durationSeconds)}</span>
+          <span class="video-length">${courseDuration(Math.ceil(lesson.durationSeconds / 60))}</span>
         </li>`).join("")}
       </ul>`;
   }).join("");
@@ -70,7 +48,7 @@ export function mountMyCourses(container, api, baseUrl) {
   container.innerHTML = workspace("我的课程", "查看已购买的课程和课时目录。", `
     <div class="owned-toolbar">
       <h2>已购课程 <span class="owned-count"></span></h2>
-      <a href="#courses">浏览课程 ${icon("arrow")}</a>
+      <a href="#courses">购买课程 ${icon("arrow")}</a>
     </div>
     <div class="owned-list"></div>
     <dialog class="owned-dialog" aria-labelledby="owned-title">
@@ -121,9 +99,6 @@ export function mountMyCourses(container, api, baseUrl) {
     }
   }
 
-  list.addEventListener("error", ({ target }) => {
-    if (target.matches(".owned-cover")) target.remove();
-  }, true);
   list.addEventListener("click", ({ target }) => {
     const card = target.closest(".owned-card");
     if (card) void openDirectory(purchased[card.dataset.index]);

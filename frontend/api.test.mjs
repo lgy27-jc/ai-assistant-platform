@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "./api.js";
+import { AssistantUnavailableError, createClient } from "./api.js";
 import { defaultSettings, resolveSettings } from "./config.js";
 import { salesCourses } from "./sales-courses.js";
 
@@ -93,8 +93,21 @@ test("未选择记录类型时不传 sessionType", async (t) => {
   assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), { studentId });
 });
 
-test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
+test("未交卷按学员与类型查询，续答只读取原题", async t => {
   const requests = capture(t);
+  for (const sessionType of ["chapter_exam", "practice"]) {
+    await api.unfinished(sessionType);
+    assert.equal(requests.at(-1).url.pathname, "/api/v1/practice/unfinished");
+    assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId, sessionType });
+  }
+  await api.resume("pr #1");
+  assert.equal(requests.at(-1).url.pathname, "/api/v1/practice/pr%20%231/resume");
+  assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId });
+  assert.ok(requests.every(r => r.method === "GET"));
+});
+
+test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
+  const requests = capture(t, { answer: "好的" });
   const turn = { message: "前端开发", clientMessageId: "msg", selection: { tableId: "table", itemId: "frontend" } };
   await api.consult("c", "visitor", turn);
   assert.equal(requests[0].url.pathname, "/api/v1/sales/chat");
@@ -120,4 +133,34 @@ test("公开课程快照使用码帮主真实分类，不保留演示岗位名",
   assert.ok(classified.length > 0);
   assert.ok(classified.every(course => !fakeJobs.includes(course.job)));
   assert.ok(classified.every(course => /^\d+$/.test(course.id)));
+});
+
+test("咨询和助教的服务故障可转为对话回复，不覆盖其他业务提示", async (t) => {
+  const failed = t.mock.method(globalThis, "fetch", async () => Response.json(
+    { code: 50000, message: "服务器内部错误", traceId: "private" }, { status: 500 },
+  ));
+  const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
+  await assert.rejects(api.consult("c", "visitor", { message: "测试" }), expected);
+  await assert.rejects(api.ask("c", "测试"), expected);
+  await assert.rejects(api.generatePractice([]), /服务暂时不可用/);
+  failed.mock.mockImplementation(() => new Response("Bad gateway", { status: 502 }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => new Response(null, { status: 408 }));
+  await assert.rejects(api.consult("c", "visitor", { message: "测试" }), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 50001, message: "模型故障" }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 0, data: { answer: "" } }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 42900, message: "今日出题已达上限" }, { status: 429 }));
+  await assert.rejects(api.generatePractice([]), /今日出题已达上限/);
+});
+
+test("断网或超时时两位助手使用相同的维修对话", async (t) => {
+  const network = t.mock.method(globalThis, "fetch");
+  for (const error of [new TypeError("Failed to fetch"), new DOMException("Timeout", "TimeoutError")]) {
+    network.mock.mockImplementation(async () => { throw error; });
+    const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
+    await assert.rejects(api.ask("c", "问题"), expected);
+    await assert.rejects(api.consult("c", "visitor", { message: "问题" }), expected);
+  }
 });

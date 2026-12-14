@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="servers" viewBox="0 0 110 100">
+    <g stroke="currentColor" stroke-linejoin="round" stroke-width="3.3">
+      <path fill="#b9d4ff" d="M14 32 41 11h51v58L68 89H14z"/>
+      <path fill="#fff" d="M14 32h54v57H14zM14 51h54M14 70h54"/>
+      <path fill="#85adff" d="M68 32 92 11v58L68 89z"/>
+      <path d="m68 51 24-21M68 70l24-21"/>
+      <path stroke-linecap="round" d="M22 42h16M22 61h16M22 80h16"/>
+      <g fill="#4ee3ca" stroke-width="2"><circle cx="56" cy="42" r="4"/><circle cx="56" cy="61" r="4"/><circle cx="56" cy="80" r="4"/></g>
+      <path fill="#ffcf38" d="m97 52-19 23h11L84 92l21-26H94z"/>
+    </g>
+  </symbol>
+  <symbol id="network" viewBox="0 0 110 100">
+    <g stroke="currentColor" stroke-width="3.3" fill="#fff" stroke-linejoin="round">
+      <path fill="#baf6e9" d="m17 37 36-20 38 18-8 42-58 4z"/>
+      <path d="m17 37 35 17 39-19M53 17l-1 37-27 27m27-27 31 23"/>
+      <circle cx="17" cy="37" r="10"/><circle cx="53" cy="17" r="11"/>
+      <circle cx="91" cy="35" r="12"/><circle cx="25" cy="81" r="11"/><circle cx="83" cy="77" r="12"/>
+      <circle cx="52" cy="54" r="17" fill="#ffce45"/>
+      <path fill="none" stroke-linecap="round" d="m44 54 6 6 10-12"/>
+    </g>
+  </symbol>
+  <symbol id="tuning" viewBox="0 0 110 100">
+    <g stroke="currentColor" stroke-width="3.3" stroke-linecap="round">
+      <rect x="18" y="17" width="79" height="72" rx="10" fill="#b4a5ff"/>
+      <rect x="12" y="11" width="79" height="72" rx="10" fill="white"/>
+      <path d="M24 29h55M24 47h55M24 65h55"/>
+      <circle cx="43" cy="29" r="8" fill="#b4a5ff"/><circle cx="66" cy="47" r="8" fill="#ffce45"/>
+      <circle cx="32" cy="65" r="8" fill="#6fe2da"/>
+    </g>
+  </symbol>
+  <symbol id="chip" viewBox="0 0 110 100">
+    <g stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M33 7v85m15-85v85M63 7v85M78 7v85M9 27h92M9 42h92M9 57h92M9 72h92"/>
+      <rect x="19" y="16" width="72" height="67" rx="9" fill="#ff965d"/>
+      <rect x="27" y="24" width="56" height="51" rx="4" fill="#fff"/>
+      <path d="m37 59 9-20 9 20m-16-6h14m9-14h11M67 39v20m-5 0h11" fill="none" stroke-width="5"/>
+    </g>
+  </symbol>
+  <symbol id="data" viewBox="0 0 110 100">
+    <g stroke="currentColor" stroke-width="3.4" stroke-linejoin="round" fill="#fff">
+      <path d="M19 24v52a36 14 0 0 0 72 0V24" fill="#89eadf"/>
+      <path d="M19 43a36 14 0 0 0 72 0v17a36 14 0 0 1-72 0z"/>
+      <ellipse cx="55" cy="24" rx="36" ry="14"/>
+      <path fill="none" stroke-width="4" stroke-linecap="round" d="m29 40 8 3m-8 14 8 3m-8 14 8 3"/>
+    </g>
+  </symbol>
+</svg>

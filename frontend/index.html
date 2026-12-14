@@ -5,13 +5,50 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#175dbd">
     <meta name="description" content="码聪学编程学习平台，提供已购课程、课程咨询、助教答疑、自主练习、章节练习和学情分析。">
-    <title>码聪学 · 编程学习平台</title>
+    <title>码聪学·编程学习平台</title>
     <link rel="icon" href="./assets/brand.svg" type="image/svg+xml">
     <link rel="preload" href="./assets/noto-sc-heavy.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="./styles.css">
-    <link rel="stylesheet" href="./landing.css">
-    <link rel="stylesheet" href="./center.css">
-    <script type="module" src="./app.js"></script>
+    <link rel="stylesheet" href="./styles.css?v=20261214.2">
+    <link rel="stylesheet" href="./landing.css?v=20261214.2">
+    <link rel="stylesheet" href="./center.css?v=20261214.2">
+    <!-- The entry's query is not inherited by its imports. Bypass previously cached unversioned modules too. -->
+    <script type="importmap">
+      { "imports": {
+        "./account.js": "./account.js?v=20261214.2",
+        "./analytics-chart.js": "./analytics-chart.js?v=20261214.2",
+        "./analytics.js": "./analytics.js?v=20261214.2",
+        "./api.js": "./api.js?v=20261214.2",
+        "./chat.js": "./chat.js?v=20261214.2",
+        "./config.js": "./config.js?v=20261214.2",
+        "./consultation-flight.js": "./consultation-flight.js?v=20261214.2",
+        "./consultation.js": "./consultation.js?v=20261214.2",
+        "./course-catalog.js": "./course-catalog.js?v=20261214.2",
+        "./course-cover.js": "./course-cover.js?v=20261214.2",
+        "./course-showcase.js": "./course-showcase.js?v=20261214.2",
+        "./demo.js": "./demo.js?v=20261214.2",
+        "./hero-art.js": "./hero-art.js?v=20261214.2",
+        "./home-hero.js": "./home-hero.js?v=20261214.2",
+        "./landing-motion.js": "./landing-motion.js?v=20261214.2",
+        "./landing-paging.js": "./landing-paging.js?v=20261214.2",
+        "./mbz-session.js": "./mbz-session.js?v=20261214.2",
+        "./my-courses.js": "./my-courses.js?v=20261214.2",
+        "./practice-draft.js": "./practice-draft.js?v=20261214.2",
+        "./practice-selection.js": "./practice-selection.js?v=20261214.2",
+        "./practice.js": "./practice.js?v=20261214.2",
+        "./result-summary.js": "./result-summary.js?v=20261214.2",
+        "./sales-courses.js": "./sales-courses.js?v=20261214.2",
+        "./ui.js": "./ui.js?v=20261214.2"
+      } }
+    </script>
+    <link rel="modulepreload" href="./app.js?v=20261214.2">
+    <script type="module">
+      import("./app.js?v=20261214.2").catch(error => {
+        console.error("页面启动失败", error);
+        const failure = document.querySelector("#startup-error").content.cloneNode(true);
+        failure.querySelector("button").onclick = () => location.reload();
+        document.querySelector("main").replaceChildren(failure);
+      });
+    </script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -20,7 +57,7 @@
         <a class="wordmark" href="#home"><img src="./assets/brand.svg" alt="" width="44" height="40"><span>码聪学</span></a>
         <nav class="site-nav" aria-label="主导航">
           <a href="#home">首页</a>
-          <a href="#courses">课程</a>
+          <a href="#courses">全部课程</a>
           <a href="#center">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <circle cx="12" cy="7.5" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1" stroke-linecap="round"/>
@@ -31,6 +68,12 @@
     </header>
 
     <main id="main-content" tabindex="-1"></main>
+    <template id="startup-error">
+      <div class="shell startup-error" role="alert">
+        <p>页面加载失败，请重新加载。</p>
+        <button type="button" class="button primary">重新加载</button>
+      </div>
+    </template>
     <noscript><p class="shell">请启用 JavaScript 后打开学习平台。</p></noscript>
 
     <footer class="site-footer">
@@ -41,7 +84,89 @@
 
     <button class="consult-launcher" id="consult-launcher" hidden type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="consultation" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
       <span class="consult-sprite" aria-hidden="true">
-        <img src="./assets/course-robot.webp" width="232" height="232" alt="" draggable="false">
+        <svg class="xiaocong" viewBox="0 0 200 200">
+          <defs>
+            <linearGradient id="xc-shell" x2=".32" y2="1">
+              <stop stop-color="#fffdf4"/><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#cce5ff"/>
+            </linearGradient>
+            <linearGradient id="xc-blue" x2=".2" y2="1">
+              <stop stop-color="#5ddaff"/><stop offset=".38" stop-color="#2288ff"/><stop offset="1" stop-color="#1945c5"/>
+            </linearGradient>
+            <linearGradient id="xc-glass" x2=".16" y2="1">
+              <stop stop-color="#27467d"/><stop offset=".47" stop-color="#0e204c"/><stop offset="1" stop-color="#143d70"/>
+            </linearGradient>
+            <linearGradient id="xc-light" x2="0" y2="1">
+              <stop stop-color="#f5ffff"/><stop offset=".45" stop-color="#78ffff"/><stop offset="1" stop-color="#37d8ff"/>
+            </linearGradient>
+            <g id="xc-arm">
+              <path fill="#234c93" d="M61 135q-10-2-20 11l8 13 14-9q8-10-2-15Z"/>
+              <path fill="url(#xc-blue)" d="M38 142q8-6 16 4t-3 16l-14-7Z"/>
+              <path fill="url(#xc-shell)" d="M46 145c-6-7-14-6-21 3-9 11-7 22 1 24 5 2 10 0 14-3 6-1 10-6 10-11 0-3-1-5-3-5q2-4-1-8Z"/>
+              <path fill="#89b5ef" stroke="none" d="M22 166q8 5 14-2 1-7 10-9 5 4-6 12-13 9-18-1Z"/>
+              <path d="M47 153q-8 0-10 9" stroke-width="2.8"/>
+            </g>
+          </defs>
+
+          <!-- Scarf, stabilizer and variable-length jet -->
+          <g class="xc-scarf">
+            <path fill="#ffcb2e" d="M121 130c28-18 47 5 74-16l-6 15 8 4c-31 18-49-6-71 6Z"/>
+            <path fill="#fff4a1" stroke="none" d="M142 126q32 4 48-6-11 14-48 6Z"/>
+          </g>
+          <g class="xc-jet" stroke="none">
+            <path fill="#21c9ff" d="M79 176q2 17 19 25 17-8 19-25Z"/>
+            <path fill="url(#xc-light)" d="M85 177q1 12 13 19 11-6 13-19Z"/>
+          </g>
+          <path fill="url(#xc-blue)" d="M74 164h48l-3 12q-21 11-42 0Z"/>
+          <path stroke="#86ffff" stroke-width="4" d="M86 176q12 3 24 0"/>
+          <use href="#xc-arm" transform="translate(196 0) scale(-1 1)"/>
+          <path fill="url(#xc-shell)" d="M67 129c-11 13-8 29 4 38 10 8 42 8 53-1 12-9 15-26 3-39Z"/>
+          <path fill="#80afef" stroke="none" d="M63 142q2-8 7-11l54-1q13 13-2 35-9 6-28 6 23-3 22-27-30 2-53-2Z"/>
+          <path stroke="#1260d9" stroke-width="4.6" d="m81 151-7 5 7 5m12-12-6 14m12-12 7 5-7 5"/>
+          <path fill="#ffbe22" d="M61 117q-11 11 3 17c19 9 52 8 68-2q8-5-1-14Z"/>
+          <path stroke="#fff491" stroke-width="3" d="M67 131q16 7 40 4"/>
+
+          <!-- The helmet also supplies the avatar in the consultation window. -->
+          <g class="xc-head">
+            <g id="xc-helmet">
+              <g class="xc-plane">
+                <path d="M94 37q0-12 13-19" stroke-width="5"/>
+                <path fill="#ffcb32" d="m82 11 49-10-16 28-12-8-9 4 2-9Z"/>
+                <path fill="#fff4ab" stroke="none" d="m88 12 38-8-29 12Z"/>
+                <path fill="#ef861a" stroke="none" d="m96 22 1-6 29-12-24 16Z"/>
+                <path stroke="#fff0a3" stroke-width="2.4" d="m103 20 23-16"/>
+              </g>
+              <path fill="url(#xc-blue)" d="M33 70C6 61 2 109 29 110Z"/>
+              <path stroke="#a7faff" stroke-width="4" d="M19 80q-5 10 0 18"/>
+              <path fill="url(#xc-shell)" d="M23 86C23 49 50 31 94 31s78 19 78 58c0 31-28 40-75 40-51 0-74-13-74-43Z"/>
+              <path fill="#90baf0" stroke="none" d="M27 98q15 25 69 23c45-2 64-25 51-66 31 24 36 72-50 72-42 0-63-9-70-29Z"/>
+              <path fill="#3776d9" stroke="none" d="M135 45q29 12 34 38l-12 26-16 8q25-33-6-72Z"/>
+              <path fill="#ffb21a" stroke="none" d="m115 38 6 1-8 12-6-1Zm10 3 6 2-8 11-6-2Z"/>
+              <path fill="url(#xc-glass)" d="M31 88c0-25 20-35 55-35 38 0 59 12 59 36 0 22-20 29-58 29-36 0-56-8-56-30Z"/>
+              <path fill="#85baff" opacity=".34" stroke="none" d="M35 86q4-30 51-30 31 0 44 12-63-14-95 18Z"/>
+              <path d="M46 70q6-6 17-8m7-1 3-.5" stroke="#fff" stroke-width="4" opacity=".8"/>
+              <path d="M110 113q21-2 27-13" stroke="#4494de" stroke-width="2.6"/>
+              <g class="xc-face">
+                <g class="xc-eyes" fill="url(#xc-light)" stroke="none">
+                  <rect x="53" y="73" width="15" height="28" rx="7.5"/>
+                  <rect x="105" y="73" width="15" height="28" rx="7.5"/>
+                </g>
+                <path class="xc-happy" d="M50 91q10-21 21 0m31 0q10-21 21 0" stroke="#84ffff" stroke-width="7"/>
+                <path stroke="#8fffff" stroke-width="4.5" d="M78 97q8 10 17 0"/>
+                <path stroke="#ff947c" stroke-width="5" d="m47 100 5 1m69 0 6-1"/>
+              </g>
+              <g class="xc-thinking" stroke="none" fill="url(#xc-light)">
+                <circle cx="60" cy="88" r="8"/><circle cx="87" cy="88" r="8"/><circle cx="114" cy="88" r="8"/>
+              </g>
+              <g transform="rotate(9 166 90)">
+                <rect x="151" y="66" width="33" height="49" rx="16" fill="url(#xc-blue)"/>
+                <ellipse cx="170" cy="90" rx="13" ry="21" fill="#17479d" stroke-width="2.4"/>
+                <ellipse cx="170" cy="90" rx="8.5" ry="15" fill="url(#xc-light)" stroke="none"/>
+                <ellipse cx="171" cy="90" rx="4" ry="9" fill="#1983f7" stroke="none"/>
+              </g>
+            </g>
+          </g>
+          <use class="xc-wave" href="#xc-arm"/>
+        </svg>
       </span>
       <span class="consult-label">小聪助手</span>
     </button>
@@ -54,10 +179,15 @@
 
     <template id="home-view">
       <section class="hero" aria-labelledby="home-heading">
-        <picture class="hero-art">
-          <source media="(max-aspect-ratio: 1/1)" srcset="./assets/learning-hero-mobile.webp">
-          <img src="./assets/learning-hero.webp" alt="" fetchpriority="high">
-        </picture>
+        <div class="hero-art">
+          <div class="hero-desk">
+            <img src="./assets/desk.webp" alt="" width="1838" height="856" fetchpriority="high" draggable="false">
+            <button type="button" class="hero-screen" aria-label="暂停动画" disabled>
+              <canvas aria-hidden="true"></canvas>
+            </button>
+          </div>
+          <canvas class="hero-sketch" aria-hidden="true"></canvas>
+        </div>
         <div class="shell hero-inner">
           <div class="hero-copy">
             <h1 id="home-heading" aria-label="学编程，从这里出发">
@@ -89,93 +219,102 @@
         </a>
       </section>
       <section class="course-showcase" id="course-showcase" aria-labelledby="courses-heading">
-        <h2 class="sr-only" id="courses-heading" tabindex="-1">课程展示</h2>
+        <h2 class="sr-only" id="courses-heading" tabindex="-1">全部课程</h2>
         <div class="course-layout">
-          <div class="course-visual">
-            <div class="course-stage" aria-hidden="true"></div>
-            <div class="course-picker">
-              <button class="button secondary" type="button" data-course-prev aria-label="上一门课程"></button>
-              <div class="course-browse">
-                <div class="course-filter">
-                  <div class="course-tabs" role="group" aria-label="一级方向"></div>
-                  <span class="course-position"></span>
-                </div>
-                <div class="course-track" id="course-track" role="group" aria-label="可选课程"></div>
-              </div>
-              <button class="button secondary" type="button" data-course-next aria-label="下一门课程"></button>
-            </div>
+          <div class="course-directions">
+            <div class="direction-copy" aria-live="polite" aria-atomic="true"></div>
+            <div class="direction-label">课程方向</div>
+            <div class="direction-options" role="group" aria-label="课程方向"></div>
           </div>
-          <div class="course-details" id="course-details" aria-live="polite" aria-atomic="true"></div>
+          <div class="course-results">
+            <div class="course-picker" role="group" aria-label="课程分类"></div>
+            <div class="course-list-heading">
+              <h3>课程列表 <small role="status"></small></h3>
+              <div class="course-pager">
+                <button type="button" data-prev aria-label="上一页课程"><span data-icon="previous"></span></button>
+                <span class="course-position"></span>
+                <button type="button" data-next aria-label="下一页课程"><span data-icon="next"></span></button>
+              </div>
+            </div>
+            <ul class="catalog-grid" id="catalog-grid" aria-label="课程列表"></ul>
+          </div>
         </div>
-        <dialog class="course-outline" aria-labelledby="course-outline-title">
-          <h2 id="course-outline-title" tabindex="-1"></h2>
-          <div class="outline-meta"></div>
-          <p class="subtle"></p>
-          <small class="outline-empty" hidden>暂无章节目录</small>
-          <ol aria-label="大纲"></ol>
-          <form method="dialog" class="button-row">
-            <button class="button secondary" type="submit">关闭大纲</button>
-          </form>
+        <dialog class="course-detail" aria-labelledby="course-detail-title" closedby="any">
+          <header>
+            <h2 id="course-detail-title" tabindex="-1" autofocus>课程详情</h2>
+            <form method="dialog">
+              <button type="submit" aria-label="关闭课程详情"><span data-icon="close"></span></button>
+            </form>
+          </header>
+          <div class="detail-body"></div>
         </dialog>
       </section>
     </template>
+
+    <dialog id="center-login" class="profile-dialog" aria-labelledby="login-heading">
+      <header>
+        <div>
+          <h2 id="login-heading" tabindex="-1">登录个人中心</h2>
+          <p role="status">使用码帮主学院账号登录</p>
+        </div>
+        <button type="button" data-close aria-label="关闭登录"><span data-icon="close"></span></button>
+      </header>
+      <form class="profile-login">
+        <label>手机号
+          <input type="tel" name="mobile" inputmode="numeric" autocomplete="username" placeholder="请输入手机号" maxlength="11" pattern="1[0-9]{10}" title="请输入 11 位手机号" required autofocus>
+        </label>
+        <label>密码
+          <input type="password" name="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <p class="notice error" role="alert" hidden></p>
+        <button class="button primary" type="submit">登录</button>
+      </form>
+    </dialog>
 
     <template id="center-frame">
       <section class="center shell" aria-label="个人中心">
         <div class="center-sidebar">
           <header class="center-header">
+            <span class="account-avatar" aria-hidden="true"></span>
             <a href="#center" class="center-title">个人中心</a>
             <p class="center-identity"></p>
           </header>
           <nav class="center-nav" aria-label="个人中心导航">
-            <a href="#center"><span data-icon="overview"></span>概览</a>
-            <a href="#center/courses"><span data-icon="library"></span>我的课程</a>
-            <a href="#center/teaching"><span data-icon="teaching"></span>智能助教</a>
-            <a href="#center/practice"><span data-icon="practice"></span>自主练习</a>
-            <a href="#center/chapter"><span data-icon="book"></span>章节练习</a>
-            <a href="#center/analytics"><span data-icon="analytics"></span>学情分析</a>
+            <a href="#center/analytics"><img src="./assets/analytics.svg" alt="">学情分析</a>
+            <a href="#center/courses"><img src="./assets/my-courses.svg" alt="">我的课程</a>
+            <a href="#center/teaching"><img src="./assets/teaching.svg" alt="">智能助教</a>
+            <a href="#center/practice"><img src="./assets/practice.svg" alt="">自主练习</a>
+            <a href="#center/chapter"><img src="./assets/chapter.svg" alt="">章节练习</a>
           </nav>
-          <a href="#center/profile" class="profile-button" aria-label="用户信息" title="用户信息">
-            <span data-icon="user"></span><span>用户信息</span>
-          </a>
-          <button class="logout-button button secondary" type="button" data-action="logout" hidden>退出登录</button>
+          <button class="profile-button" type="button" aria-label="用户信息" title="用户信息" aria-haspopup="dialog" aria-controls="user-info">
+            <img src="./assets/profile.svg" alt=""><span>用户信息</span>
+          </button>
         </div>
         <div class="center-content"></div>
-      </section>
-    </template>
-
-    <template id="center-overview">
-      <section class="learning-section" aria-labelledby="learning-heading">
-        <div class="section-heading">
-          <h1 id="learning-heading">学习工作台</h1>
-          <a href="#center/courses"><span data-icon="library"></span> 我的课程 <span data-icon="arrow"></span></a>
-        </div>
-        <div class="learning-links">
-          <a class="learning-link teaching-link" href="#center/teaching">
-            <img class="feature-art" src="./assets/teaching.svg" width="90" height="76" alt="">
-            <h2>智能助教</h2>
-            <p>贴一段代码，让助教结合课件解答。</p>
-            <span class="link-caption">向助教提问 <span data-icon="arrow"></span></span>
-          </a>
-          <a class="learning-link practice-link" href="#center/practice">
-            <img class="feature-art" src="./assets/practice.svg" width="90" height="76" alt="">
-            <h2>自主练习</h2>
-            <p>按学过的视频出题，做完看解析。</p>
-            <span class="link-caption">选择视频 <span data-icon="arrow"></span></span>
-          </a>
-          <a class="learning-link chapter-link" href="#center/chapter">
-            <img class="feature-art" src="./assets/chapter.svg" width="90" height="76" alt="">
-            <h2>章节练习</h2>
-            <p>选一个章节，集中练习本章内容。</p>
-            <span class="link-caption">选择章节 <span data-icon="arrow"></span></span>
-          </a>
-          <a class="learning-link analytics-link" href="#center/analytics">
-            <img class="feature-art" src="./assets/analytics.svg" width="90" height="76" alt="">
-            <h2>学情分析</h2>
-            <p>查看答题记录，找出要复习的章节。</p>
-            <span class="link-caption">查看学情 <span data-icon="arrow"></span></span>
-          </a>
-        </div>
+        <dialog id="user-info" class="profile-dialog" aria-labelledby="profile-heading" closedby="any">
+          <header>
+            <h2 id="profile-heading" tabindex="-1" autofocus>用户信息</h2>
+            <form method="dialog">
+              <button type="submit" aria-label="关闭用户信息"><span data-icon="close"></span></button>
+            </form>
+          </header>
+          <div class="profile-identity">
+            <span class="account-avatar" aria-hidden="true"></span>
+            <div>
+              <strong></strong>
+              <span class="profile-account"></span>
+            </div>
+          </div>
+          <dl class="profile-details"></dl>
+          <section class="profile-study" aria-label="学习时长" hidden>
+            <h3>学习时长</h3>
+            <div role="status"></div>
+          </section>
+          <div class="profile-activity" role="status"></div>
+          <div class="profile-actions">
+            <button type="button" class="button danger" data-action="logout">退出登录</button>
+          </div>
+        </dialog>
       </section>
     </template>
   </body>

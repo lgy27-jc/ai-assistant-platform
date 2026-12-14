@@ -14,18 +14,15 @@ export function token() {
 
 export function setToken(value) {
   const expiration = value ? "" : "; Max-Age=0";
-  document.cookie = `${COOKIE}=${encodeURIComponent(value)}; Path=/; SameSite=Lax${expiration}`;
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${COOKIE}=${encodeURIComponent(value)}; Path=/; SameSite=Lax${secure}${expiration}`;
   return token() === value;
 }
 
-async function request(path, { body, authenticated = false } = {}) {
+async function request(path, { body, accessToken } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (authenticated) {
-    const value = token();
-    if (!value) throw Object.assign(new Error("请先登录"), { unauthorized: true });
-    headers.token = value;
-  }
+  if (accessToken) headers.token = accessToken;
   let response;
   try {
     response = await fetch(ORIGIN + path, {
@@ -42,10 +39,11 @@ async function request(path, { body, authenticated = false } = {}) {
   if (!response.ok || !payload || payload.success === false ||
       (payload.code != null && Number(payload.code) !== 20000)) {
     const message = typeof payload?.message === "string" ? payload.message : "";
-    const unauthorized = response.status === 401 || (authenticated &&
+    const unauthorized = response.status === 401 || (accessToken &&
       ([20003, 20081].includes(Number(payload?.code)) ||
        /未登[录陆]|请(重新|先)?登[录陆]|登[录陆].{0,5}(过期|失效)|token.{0,12}(过期|无效|失效)/i.test(message)));
-    throw Object.assign(new Error(message || "课程服务暂时不可用，请稍后重试。"), { unauthorized });
+    const reason = response.status >= 500 || !message ? "课程服务暂时不可用，请稍后重试。" : message;
+    throw Object.assign(new Error(reason), { unauthorized });
   }
   return payload;
 }
@@ -55,21 +53,27 @@ export async function login(mobile, password) {
   const value = result.data?.token ?? result.token ??
     (typeof result.data === "string" ? result.data : "");
   if (typeof value !== "string" || !value.trim()) throw new Error("登录接口未返回有效令牌。");
-  if (!setToken(value.trim())) {
-    throw new Error("浏览器无法保存登录状态，请通过本地 HTTP 地址打开并允许 Cookie。");
-  }
   return value.trim();
 }
 
-export async function profile() {
-  const result = await request("/educenter/member/getMemberInfo", { authenticated: true });
+export async function profile(accessToken) {
+  if (!accessToken) throw Object.assign(new Error("请先登录"), { unauthorized: true });
+  const result = await request("/educenter/member/getMemberInfo", { accessToken });
   return result.data?.userInfo ?? result.data?.memberInfo ?? result.data?.member ??
     result.data?.user ?? result.data ?? {};
 }
 
-export async function study() {
-  const result = await request("/educenter/member/getUcenterInfo", { authenticated: true });
-  return result.data?.userInfo ?? result.data ?? result;
+export async function studyTimes(accessToken) {
+  if (!accessToken) throw new Error("请先登录");
+  const result = await request("/educenter/member/getUcenterInfo", { accessToken });
+  const data = result.data?.userInfo ?? result.data ?? result;
+  const times = ["dayStudyTime", "weekStudyTime", "monthStudyTime"].map(key => {
+    const value = data?.[key];
+    const seconds = typeof value === "string" && value.trim() ? Number(value) : value;
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  });
+  if (times.every(value => value === null)) throw new Error("暂无学习时长数据");
+  return times;
 }
 
 export function logout() {
@@ -77,12 +81,30 @@ export function logout() {
   return !token();
 }
 
+function avatarUrl(profile) {
+  for (const value of [profile.avatar, profile.headImg, profile.avatarUrl]) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    try {
+      const url = new URL(value.trim(), ORIGIN);
+      if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+    } catch {
+      // A missing or malformed photo should not prevent login.
+    }
+  }
+  return "";
+}
+
 export function normalizeProfile(profile, mobile = "") {
+  const phone = String(profile.mobile || profile.phone || mobile || "").trim();
+  const id = profile.id || profile.memberId;
+  const memberId = typeof id === "string" || Number.isSafeInteger(id) ? String(id).trim() : "";
+  const registered = String(profile.gmtCreate || profile.createTime || "").match(/^\d{4}-\d\d-\d\d/);
   return {
     name: profile.nickname || profile.nickName || profile.name || profile.username || "学员",
-    phone: profile.mobile || profile.phone || mobile || "",
-    registeredAt: profile.gmtCreate || profile.createTime || "",
-    avatar: profile.avatar || profile.headImg || profile.avatarUrl || "",
-    vip: profile.isVip,
+    studentId: phone || memberId,
+    memberId,
+    maskedPhone: phone.replace(/^(\+?86)?(1\d{2})\d{4}(\d{4})$/, "$1$2****$3"),
+    registeredAt: registered?.[0] || "",
+    avatar: avatarUrl(profile),
   };
 }

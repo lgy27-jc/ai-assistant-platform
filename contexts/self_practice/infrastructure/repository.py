@@ -7,6 +7,7 @@ application 不再 import SQLAlchemy 或 ORM 实体。
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, distinct, func, or_, select, update
@@ -65,6 +66,30 @@ class PracticeRepository(PracticeRepositoryPort):
     def get_session(self, practice_id: str) -> PracticeSessionState | None:
         row = self.session.get(PracticeSession, practice_id, populate_existing=True)
         return None if row is None else _session_state(row)
+
+    def list_unfinished(
+        self, student_id: str, session_type: str
+    ) -> Sequence[PracticeSessionState]:
+        # 未交卷时会话还没有批改汇总，直接统计题目快照，不读取答案。
+        count = (
+            select(func.count(PracticeQuestion.questionId))
+            .where(PracticeQuestion.practiceId == PracticeSession.practiceId)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(PracticeSession, count)
+            .where(
+                PracticeSession.studentId == student_id,
+                PracticeSession.sessionType == session_type,
+                PracticeSession.status.in_(("in_progress", "submitting")),
+            )
+            .order_by(PracticeSession.startedAt.desc(), PracticeSession.practiceId.desc())
+        )
+        return [
+            replace(_session_state(row), question_count=total)
+            for row, total in self.session.execute(stmt)
+            if total
+        ]
 
     def list_history(
         self,

@@ -9,10 +9,46 @@
  * 不依赖 DOM，供 practice.js 与 node:test 复用。
  */
 
+export const questionTypes = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
+
 /** 待评判定：与报名结果页的「待批改」口径保持一致。 */
 export function isPending(item) {
   if (!item) return false;
   return Boolean(item.needsManualReview || item.gradingStatus === "manual" || item.score == null);
+}
+
+export function isGraded(item) {
+  return !isPending(item) && (!item.gradingStatus || item.gradingStatus === "auto") && Number.isFinite(item.score);
+}
+
+export function scoreRate(item) {
+  const max = item.maxScore ?? item.points;
+  return isGraded(item) && Number.isFinite(max) && max > 0 && item.score >= 0 && item.score <= max
+    ? item.score / max : null;
+}
+
+// Compare like question types within one paper. Keep original question numbers for review.
+export function paperBreakdown(items) {
+  const groups = new Map();
+  let excluded = 0;
+  items.forEach((item, index) => {
+    const rate = scoreRate(item);
+    if (rate == null) {
+      excluded++;
+      return;
+    }
+    const type = item.type || "其他题型";
+    const label = questionTypes[type] ?? type;
+    if (!groups.has(type)) groups.set(type, { label, score: 0, max: 0, count: 0, losses: [] });
+    const group = groups.get(type);
+    group.score += item.score;
+    group.max += item.maxScore ?? item.points;
+    group.count++;
+    if (rate < 1) group.losses.push({ number: index + 1, label, item });
+  });
+  const types = Array.from(groups.values(), group => ({ ...group, rate: group.score / group.max }));
+  types.sort((a, b) => a.rate - b.rate);
+  return { types, losses: types.flatMap(group => group.losses), excluded };
 }
 
 function round2(value) {

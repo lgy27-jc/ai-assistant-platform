@@ -28,6 +28,8 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 | POST | `/api/v1/practice/generate` | 发起自主练习 |
 | POST | `/api/v1/practice/grade` | 提交判分 |
 | POST | `/api/v1/practice/chapter-exam` | 发起章节考试 |
+| GET | `/api/v1/practice/unfinished` | 按 `studentId` 和 `sessionType` 查询未交卷列表，含题量及能否继续作答 |
+| GET | `/api/v1/practice/{practiceId}/resume` | 校验学员与试卷状态后按原编号返回出题视图，无参考答案、解析或评分 |
 | GET | `/api/v1/practice/history` | 已提交记录，`sessionType` 可选 |
 | GET | `/api/v1/practice/{practiceId}` | 回顾详情 |
 

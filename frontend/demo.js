@@ -1,4 +1,5 @@
 import { salesCourses } from "./sales-courses.js";
+import { isGraded, scoreRate } from "./result-summary.js";
 import { courseCatalog } from "./course-catalog.js";
 import { courses, defaultSettings, newId, readLocal, writeLocal } from "./config.js";
 
@@ -94,7 +95,7 @@ const frontendSet = [
   },
 ];
 
-const pending = new Map();
+const pending = new Map(readLocal("demo-pending", []));
 
 function getVideos(courseId) {
   return (videosByCourse[courseId] ?? []).map(([videoId, chapterId, title, minutes, summary]) => ({
@@ -187,31 +188,37 @@ function generate(path, data) {
   const first = chosen[0];
   if (!first) throw new Error("请选择至少一节有课件的视频。");
   const practiceId = newId();
-  let sample = pythonSet;
-  if (first.courseId === "c_frontend") sample = frontendSet;
-  if (first.chapterId === "ch_py_2") sample = functionSet;
-
-  const questions = sample.map((question, index) => ({
-    ...question, id: `${practiceId}-${index + 1}`, videoId: first.videoId,
-    options: question.options?.map((text, option) => ({ label: "ABCD"[option], text })),
-  }));
-  pending.set(practiceId, {
+  const session = {
     practiceId, studentId: data.studentId,
     courseTitle: courses[first.courseId], chapterId: first.chapterId,
     sessionType: isExam ? "chapter_exam" : "practice",
-    startedAt: new Date().toISOString(), questions,
-  });
+    startedAt: new Date().toISOString(), courseId: first.courseId, videoId: first.videoId,
+  };
+  pending.set(practiceId, session);
+  writeLocal("demo-pending", [...pending]);
+  return demoPaper(session);
+}
+
+function demoQuestions({ courseId, chapterId, practiceId, videoId }) {
+  const sample = chapterId === "ch_py_2" ? functionSet : courseId === "c_frontend" ? frontendSet : pythonSet;
+  return sample.map((question, index) => ({
+    ...question, id: `${practiceId}-${index + 1}`, videoId,
+    options: question.options?.map((text, option) => ({ label: "ABCD"[option], text })),
+  }));
+}
+
+function demoPaper(session) {
   return {
-    practiceId,
-    questions: questions.map(({ referenceAnswer, reference, keywords, explanation, ...question }) => question),
-    warnings: isExam ? ["本次章节练习使用 4 道示例题。"] : [],
+    ...session,
+    questions: demoQuestions(session).map(({ referenceAnswer, reference, keywords, explanation, ...question }) => question),
+    warnings: session.sessionType === "chapter_exam" ? ["本次章节练习使用 4 道示例题。"] : [],
   };
 }
 
 function grade(data, history) {
   const session = pending.get(data.practiceId);
-  if (!session) throw new Error("该练习已提交或已失效，请重新开始。");
-  const items = session.questions.map(({ id, keywords, ...question }) => {
+  if (!session || session.studentId !== data.studentId) throw new Error("该练习已提交或已失效，请重新开始。");
+  const items = demoQuestions(session).map(({ id, keywords, ...question }) => {
     const answer = data.answers.find(({ questionId }) => questionId === id)?.answer;
     const compact = (value) => JSON.stringify(value)?.replace(/\s/g, "");
     const isCorrect = keywords
@@ -224,37 +231,50 @@ function grade(data, history) {
       needsManualReview: false,
     };
   });
-  const { questions, ...summary } = session;
   const result = {
-    ...summary, status: "submitted", submittedAt: new Date().toISOString(),
+    ...session, status: "submitted", submittedAt: new Date().toISOString(),
     totalScore: items.reduce((sum, item) => sum + item.score, 0),
     fullScore: 100, correctCount: items.filter(({ isCorrect }) => isCorrect).length,
     questionCount: items.length, items,
   };
   writeLocal("reviews", [result, ...history]);
   pending.delete(data.practiceId);
+  writeLocal("demo-pending", [...pending]);
   return { ...result, results: items };
 }
 
 function analytics(history) {
-  const items = history.flatMap((session) => session.items);
-  const subjective = items.filter(({ type }) => type === "essay" || type === "scenario");
+  const items = history.flatMap((session) => session.items).filter(isGraded);
+  const subjective = items.filter(({ type }) => type === "essay" || type === "scenario")
+    .map(scoreRate).filter(rate => rate !== null);
   const accuracy = (items) => items.length
     ? items.filter(({ isCorrect }) => isCorrect).length / items.length
     : null;
-  const masteryTrend = history.slice(0, 8).reverse().map((session) => ({
-    chapterId: session.chapterId, chapterTitle: chapterTitles[session.chapterId],
-    periodDate: session.submittedAt.slice(0, 10), accuracy: accuracy(session.items),
+  // Match the server's per-chapter, per-day grouping even for several papers on the same day.
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+  const groups = new Map();
+  for (const session of history) {
+    const { chapterId, submittedAt } = session;
+    const graded = session.items.filter(isGraded);
+    if (!chapterId || !graded.length) continue;
+    const periodDate = day.format(new Date(submittedAt));
+    const key = `${chapterId}/${periodDate}`;
+    if (!groups.has(key)) groups.set(key, { chapterId, periodDate, answers: [] });
+    groups.get(key).answers.push(...graded);
+  }
+  const masteryTrend = Array.from(groups.values(), ({ chapterId, periodDate, answers }) => ({
+    chapterId, chapterTitle: chapterTitles[chapterId], periodDate, accuracy: accuracy(answers),
   }));
-  const weakPoints = Array.from(new Set(history.map(({ chapterId }) => chapterId))).map((chapterId) => ({
+  const weakPoints = Array.from(new Set(masteryTrend.map(({ chapterId }) => chapterId))).map((chapterId) => ({
     chapterId, chapterTitle: chapterTitles[chapterId],
-    accuracy: accuracy(history.filter((session) => session.chapterId === chapterId).flatMap((session) => session.items)),
+    accuracy: accuracy(history.filter((session) => session.chapterId === chapterId).flatMap((session) => session.items).filter(isGraded)),
     reason: "回看本章视频，再练习答错的题目。",
   })).filter(({ accuracy }) => accuracy < 0.6).sort((a, b) => a.accuracy - b.accuracy).slice(0, 3);
   return {
     profile: {
       courseCount: Object.keys(videosByCourse).length, completedVideoCount: 5, totalVideoCount: 5,
-      overallAccuracy: accuracy(items), subjectiveAverageScore: accuracy(subjective),
+      overallAccuracy: accuracy(items),
+      subjectiveAverageScore: subjective.length ? subjective.reduce((a, b) => a + b, 0) / subjective.length : null,
       lastActiveAt: history[0]?.submittedAt ?? null,
     },
     masteryTrend, weakPoints,
@@ -299,6 +319,17 @@ export async function demoRequest(path, { method, data, query }) {
   if (path === "/practice/available-videos") return { videos: getVideos(query.courseId) };
   if (path === "/practice/generate" || path === "/practice/chapter-exam") return generate(path, data);
   if (path === "/practice/grade") return grade(data, history);
+  if (path === "/practice/unfinished") {
+    const sessions = [...pending.values()].reverse()
+      .filter(item => item.studentId === query.studentId && item.sessionType === query.sessionType)
+      .map(item => ({ ...item, questionCount: demoQuestions(item).length, canResume: true }));
+    return { sessions };
+  }
+  if (path.endsWith("/resume")) {
+    const session = pending.get(decodeURIComponent(path.split("/").at(-2)));
+    if (!session || session.studentId !== query.studentId) throw new Error("该练习不存在或已交卷。");
+    return demoPaper(session);
+  }
   if (path === "/practice/history") {
     const sessions = query.sessionType ? history.filter((row) => row.sessionType === query.sessionType) : history;
     return { sessions };
