@@ -10,6 +10,7 @@ from shared.common.util.date_util import utcnow
 from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
     Course,
+    StudentCourse,
     StudentVideoProgress,
     Video,
 )
@@ -21,6 +22,7 @@ from tests.self_practice.application.test_practice_service import (
 
 def _seed(db_session) -> None:
     db_session.add(Course(courseId="c_1", title="Python 基础"))
+    db_session.add(StudentCourse(id="sc_1", studentId="stu_1", courseId="c_1"))
     db_session.add_all(
         [
             Video(
@@ -68,6 +70,58 @@ def test_available_videos_route(client, db_session):
     assert body["code"] == 0
     # 默认全部视频视为已看完，不再按 student_video_progress 过滤。
     assert [video["videoId"] for video in body["data"]["videos"]] == ["v1", "v2"]
+
+
+def test_generate_rejects_unpurchased_course(client, db_session):
+    _seed(db_session)
+    db_session.add(Course(courseId="c_2", title="未购课"))
+    db_session.add(
+        Video(
+            videoId="v_unpurchased",
+            chapterId="ch_2",
+            courseId="c_2",
+            title="未购视频",
+            contentMd="# 未购内容",
+        )
+    )
+    db_session.commit()
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "stu_1",
+            "courseId": "c_2",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v_unpurchased"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
+
+
+def test_chapter_exam_rejects_unpurchased_course(client, db_session):
+    _seed(db_session)
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/chapter-exam",
+        json={
+            "studentId": "stu_1",
+            "chapterId": "ch_2",
+            "courseId": "c_2",
+            "courseTitle": "未购课",
+            "videos": [{"videoId": "v1", "title": "变量", "summary": "变量与类型"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
 
 
 def test_generate_grade_history_detail_flow(client, db_session):

@@ -29,6 +29,12 @@
 
 > v1.5 起，提交/详情缺失或空白 `studentId` 返回 400/40000，与登录身份不一致返回
 > 403/40300。客户端自报 ID 只做归属一致性校验；接入真实身份前仅用于模拟数据演示。
+>
+> **真实身份（v1.5.2 新增，推荐）**：调用 `POST /api/v1/auth/login`（码帮主学院账号密码）
+> 得到 `token` 与 `studentId`（即码帮主用户 id），后续请求带 `Authorization: Bearer <token>`，
+> 需要身份时用 `GET /api/v1/auth/me` 校验。`studentId` 由服务端从 token 反查码帮主得到
+> （`getMemberInfo`），不信任客户端自报；登录失败（含码帮主业务失败/封号）统一 401/40100，
+> 不使用模拟数据。过渡期 body/query 传法保留，待各上下文接入登录态后收敛。
 
 ### 0.3 分页
 
@@ -53,6 +59,19 @@
 - `GradeResult.maxScore` 必须等于 `Question.points`；`totalScore = Σscore`、`fullScore = 100`。
 
 ---
+
+## 0A. 码帮主登录（auth · 组长）
+
+```
+POST /api/v1/auth/login     { mobile, password }
+GET  /api/v1/auth/me        Authorization: Bearer <token>（或 token 请求头）
+```
+
+`POST login` 成功返回 `{ token, studentId, nickname }`；失败 401/40100
+（账号密码错误、上游不可达、码帮主业务失败如"暂时封号"均按失败处理）。
+`studentId` 取自码帮主用户 id。`GET me` 拿 token 反问码帮主 `getMemberInfo` 校验，
+成功返回 `{ studentId, nickname }`，失效/伪造返回 401/40100。
+两者都**不返回**码帮主的 `mobile` / `password` 等敏感字段。
 
 ## 1. 售前咨询（sales_assistant · 家俊）
 

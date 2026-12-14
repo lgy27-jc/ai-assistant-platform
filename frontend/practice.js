@@ -4,6 +4,12 @@ import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace 
 
 const types = { indefinite: "多选题", essay: "论述题", code: "代码填空", scenario: "情境题" };
 
+function admissionErrorText(failure, fallback) {
+  if (failure?.status === 403) return "该课程未购买，无法进行练习或考试。请重新选择已购课程。";
+  if (failure?.status === 400 && failure?.code === 40000) return "无法识别所选课程，请重新选择课程后再试。";
+  return failure?.message || fallback;
+}
+
 function answered(answer) {
   return Array.isArray(answer) ? answer.some((value) => String(value).trim()) : typeof answer === "string" && Boolean(answer.trim());
 }
@@ -439,7 +445,7 @@ export function createPracticeView(api, sessionType) {
     } catch (failure) {
       if (request !== videoRequest) return;
       videoStatus = "error";
-      videoError = failure.message;
+      videoError = admissionErrorText(failure, "加载视频失败，请稍后重试。");
     }
     render();
   }
@@ -454,13 +460,13 @@ export function createPracticeView(api, sessionType) {
       const courseTitle = courseList.find((course) => course.courseId === courseId).title;
       const result = byChapter
         ? await api.generateExam(courseId, courseTitle, chapterId, selected)
-        : await api.generatePractice(selected);
+        : await api.generatePractice(courseId, selected);
       if (!result.questions?.length) throw new Error("后端未生成可用题目，请检查课件后重试。");
       activeQuestion = 0;
       attempt = { ...result, courseTitle };
       answers = new Map();
     } catch (failure) {
-      taskError = failure.message;
+      taskError = admissionErrorText(failure, "出题失败，请稍后重试。");
     } finally {
       busy = "";
       render();

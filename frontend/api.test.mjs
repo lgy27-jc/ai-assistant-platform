@@ -66,10 +66,10 @@ test("自主练习仅发送完整课件，缺页时由服务端按视频编号�
   const videos = [
     { videoId: "a", contentMd: "第一节" }, { videoId: "b", contentMd: "", summary: "只有摘要" },
   ];
-  await api.generatePractice(videos);
-  assert.deepEqual(requests[0].data, { studentId, courseDocument: "", videos: [{ videoId: "a" }, { videoId: "b" }] });
+  await api.generatePractice(courseId, videos);
+  assert.deepEqual(requests[0].data, { studentId, courseId, courseDocument: "", videos: [{ videoId: "a" }, { videoId: "b" }] });
   videos[1].contentMd = "第二节";
-  await api.generatePractice(videos);
+  await api.generatePractice(courseId, videos);
   assert.equal(requests[1].data.courseDocument, "第一节\n\n第二节");
 });
 
