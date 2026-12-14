@@ -10,11 +10,19 @@ from composition.dependencies import question_adapter_dep
 from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.db.models import PracticeAnswer, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
-from tests.learning_analytics.integration.test_grading_flow import FixedPaper
+from tests.learning_analytics.integration.test_grading_flow import (
+    FixedPaper,
+    install_claimed_student_identity,
+)
 
 PRACTICE = "/api/v1/practice"
 STUDENT = {"studentId": "combined"}
 REPORT = "/api/v1/analytics/student/combined"
+
+
+@pytest.fixture(autouse=True)
+def _trust_claimed_student(client, monkeypatch):
+    install_claimed_student_identity(client, monkeypatch)
 
 
 def exam_material(db, blocks):
@@ -41,21 +49,22 @@ def exam_material(db, blocks):
     return dict(STUDENT, courseId="course", chapterId="ch", courseTitle="入门", videos=videos)
 
 
-def start_exam(client, db, model, blocks):
+def start_exam(client, db, model, blocks, seed_purchase):
     client.app.dependency_overrides[get_course_client] = lambda: None
+    seed_purchase(db, STUDENT["studentId"], "course")
     model.responder = _chapter_responder
     response = client.post(f"{PRACTICE}/chapter-exam", json=exam_material(db, blocks))
     model.responder = None
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert "referenceAnswer" not in response.text and "explanation" not in response.text
     return response.json()["data"]
 
 
 @pytest.mark.parametrize("blocks", [(), (14,), (8, 7)])
 def test_only_one_qualifying_block_can_trigger_a_code_question(
-    client, db_session, fake_llm, blocks
+    client, db_session, fake_llm, seed_purchase, blocks
 ):
-    exam = start_exam(client, db_session, fake_llm, blocks)
+    exam = start_exam(client, db_session, fake_llm, blocks, seed_purchase)
     assert Counter(q["type"] for q in exam["questions"]) == {
         "indefinite": 20,
         "essay": 5,
@@ -114,13 +123,13 @@ def check_report(client, accuracy, average):
 
 
 def test_exam_and_pending_practice_have_separate_histories_and_shared_stats(
-    client, db_session, fake_llm, monkeypatch
+    client, db_session, fake_llm, monkeypatch, seed_purchase
 ):
     # Keep both submissions on one Beijing day, with distinct times for history ordering.
     monkeypatch.setattr(
         "contexts.self_practice.application.service.utcnow", lambda: datetime(2026, 12, 12, 1)
     )
-    exam = start_exam(client, db_session, fake_llm, (15,))
+    exam = start_exam(client, db_session, fake_llm, (15,), seed_purchase)
     questions = exam["questions"]
     assert Counter(q["type"] for q in questions) == {
         "indefinite": 20,
@@ -152,10 +161,12 @@ def test_exam_and_pending_practice_have_separate_histories_and_shared_stats(
         "contexts.self_practice.application.service.utcnow", lambda: datetime(2026, 12, 12, 2)
     )
     client.app.dependency_overrides[question_adapter_dep] = FixedPaper
-    practice = client.post(
+    generation = client.post(
         f"{PRACTICE}/generate",
         json=dict(STUDENT, videos=[{"videoId": "v"}], courseDocument="累计值"),
-    ).json()["data"]
+    )
+    assert generation.status_code == 200, generation.text
+    practice = generation.json()["data"]
     assert history(client, "practice") == []
     fake_llm.set_responses(['{"score":60,"feedback":"达标"}', "invalid", "invalid"])
     pending = submit_and_check_review(
