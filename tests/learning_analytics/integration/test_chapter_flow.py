@@ -5,16 +5,13 @@ from sqlalchemy import select
 
 from shared.infrastructure.db.models import PracticeQuestion, PracticeSession, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
-from tests.learning_analytics.integration.test_grading_flow import (
-    install_claimed_student_identity,
-)
 
 PRACTICE = "/api/v1/practice"
 
 
 @pytest.fixture(autouse=True)
-def _trust_claimed_student(client, monkeypatch):
-    install_claimed_student_identity(client, monkeypatch)
+def _login_learner(login_as):
+    login_as("learner")
 
 
 @pytest.mark.parametrize(

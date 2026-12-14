@@ -12,7 +12,8 @@ from shared.infrastructure.db.models import (
 )
 
 
-def data_for(client, student_id):
+def data_for(client, login_as, student_id):
+    login_as(student_id)
     response = client.get(f"/api/v1/analytics/student/{student_id}")
     assert response.status_code == 200
     body = response.json()
@@ -21,7 +22,7 @@ def data_for(client, student_id):
 
 
 def test_seed_uses_question_chapters_and_weight_normalized_subjective_scores(
-    client, db_session, fake_llm
+    client, db_session, fake_llm, login_as
 ):
     records = _practice_records()
     latest = max(row.submittedAt for row in records if isinstance(row, PracticeSession))
@@ -29,7 +30,7 @@ def test_seed_uses_question_chapters_and_weight_normalized_subjective_scores(
     db_session.commit()
     fake_llm.set_responses(['{"reason":"建议复习函数与异常处理。"}'])
 
-    result = data_for(client, "stu_1")
+    result = data_for(client, login_as, "stu_1")
     profile = result["profile"]
     assert profile["courseCount"] == 2
     assert profile["completedVideoCount"] is None
@@ -51,7 +52,9 @@ def test_seed_uses_question_chapters_and_weight_normalized_subjective_scores(
     ]
 
 
-def test_stats_exclude_review_failures_drafts_and_other_students(client, db_session, fake_llm):
+def test_stats_exclude_review_failures_drafts_and_other_students(
+    client, db_session, fake_llm, login_as
+):
     submitted = datetime(2026, 12, 9, 16, 5)
     db_session.add_all(
         [
@@ -111,7 +114,7 @@ def test_stats_exclude_review_failures_drafts_and_other_students(client, db_sess
     db_session.commit()
     fake_llm.set_responses(["不是 JSON"])
 
-    result = data_for(client, "s")
+    result = data_for(client, login_as, "s")
     assert result["profile"]["overallAccuracy"] == 0
     assert result["profile"]["subjectiveAverageScore"] == 0
     assert result["profile"]["lastActiveAt"] == "2026-12-10T00:05:00+08:00"
@@ -123,8 +126,8 @@ def test_stats_exclude_review_failures_drafts_and_other_students(client, db_sess
     assert "建议回顾" in result["weakPoints"][0]["reason"]
 
 
-def test_no_answers_has_empty_series_and_null_metrics(client, fake_llm):
-    assert data_for(client, "no-records") == {
+def test_no_answers_has_empty_series_and_null_metrics(client, fake_llm, login_as):
+    assert data_for(client, login_as, "no-records") == {
         "profile": {
             "courseCount": 0,
             "completedVideoCount": None,
@@ -139,21 +142,23 @@ def test_no_answers_has_empty_series_and_null_metrics(client, fake_llm):
     assert not fake_llm.calls
 
 
-def test_video_progress_does_not_affect_profile(client, db_session):
+def test_video_progress_does_not_affect_profile(client, db_session, login_as):
     records = _basic_records()
     progress = [row for row in records if isinstance(row, StudentVideoProgress)]
     assert progress
     db_session.add_all([row for row in records if not isinstance(row, StudentVideoProgress)])
     db_session.commit()
-    before = data_for(client, "stu_1")
+    before = data_for(client, login_as, "stu_1")
     assert before["profile"]["completedVideoCount"] is None
     assert before["profile"]["lastActiveAt"] is None
     db_session.add_all(progress)
     db_session.commit()
-    assert data_for(client, "stu_1") == before
+    assert data_for(client, login_as, "stu_1") == before
 
 
-def test_last_activity_includes_submission_without_answers_only_for_owner(client, db_session):
+def test_last_activity_includes_submission_without_answers_only_for_owner(
+    client, db_session, login_as
+):
     for key, student, status, day in [
         ("valid", "s", "submitted", 8),
         ("draft", "s", "in_progress", 9),
@@ -169,6 +174,6 @@ def test_last_activity_includes_submission_without_answers_only_for_owner(client
             )
         )
     db_session.commit()
-    profile = data_for(client, "s")["profile"]
+    profile = data_for(client, login_as, "s")["profile"]
     assert profile["lastActiveAt"] == "2026-12-09T01:00:00+08:00"
     assert profile["overallAccuracy"] is None

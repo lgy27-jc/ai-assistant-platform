@@ -10,10 +10,7 @@ from composition.dependencies import question_adapter_dep
 from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.db.models import PracticeAnswer, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
-from tests.learning_analytics.integration.test_grading_flow import (
-    FixedPaper,
-    install_claimed_student_identity,
-)
+from tests.learning_analytics.integration.test_grading_flow import FixedPaper
 
 PRACTICE = "/api/v1/practice"
 STUDENT = {"studentId": "combined"}
@@ -21,8 +18,8 @@ REPORT = "/api/v1/analytics/student/combined"
 
 
 @pytest.fixture(autouse=True)
-def _trust_claimed_student(client, monkeypatch):
-    install_claimed_student_identity(client, monkeypatch)
+def _login_student(login_as):
+    login_as(STUDENT["studentId"])
 
 
 def exam_material(db, blocks):

@@ -16,6 +16,11 @@ from shared.infrastructure.dependencies import LazyLLM, lazy_llm_dep
 URL = "/api/v1/analytics/student/learner"
 
 
+@pytest.fixture(autouse=True)
+def _login_learner(login_as):
+    login_as("learner")
+
+
 def add_result(
     db,
     key,
