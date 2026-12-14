@@ -416,6 +416,22 @@
 .chat-layout .message:last-child { animation: content-in 260ms var(--ease); }
 .chat-layout .message-body { border-radius: 4px 16px 16px; background: #f3f7fb; font-size: 15px; }
 .chat-layout .message-user .message-body { border-radius: 16px 4px 16px 16px; background: var(--tint); }
+/* 模型答案现在带结构（段落/列表/代码），逐块排开比一段 pre-wrap 好读；
+   颜色全走变量，跟站点其它部分一致，不引入固定色值。 */
+.chat-layout .message-text { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.chat-layout .message-text p { margin: 0; }
+.chat-layout .message-text ul, .chat-layout .message-text ol { display: grid; gap: 4px; margin: 0; padding-left: 1.3em; }
+.chat-layout .message-text li { margin: 0; }
+.chat-layout .message-text strong { font-weight: 700; }
+.chat-layout .message-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--line);
+  color: var(--ink);
+  font: 0.92em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.chat-layout .message-text pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--line); overflow-x: auto; }
+.chat-layout .message-text pre code { padding: 0; background: none; font-size: 13px; }
 .chat-layout .chat-welcome, .analytics-empty { display: grid; justify-items: center; text-align: center; align-content: center; }
 .chat-welcome img, .analytics-empty img { animation: content-in 550ms 80ms backwards var(--ease); }
 .chat-welcome h2, .analytics-empty h2 { margin-top: 13px; font: 900 clamp(22px, 1.95vw, 30px)/1.35 var(--display); }

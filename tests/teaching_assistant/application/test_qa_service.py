@@ -8,6 +8,7 @@ from contexts.teaching_assistant.application import qa_service
 from contexts.teaching_assistant.application.qa_service import TeachingQaService
 from contexts.teaching_assistant.domain.models import (
     FALLBACK_ANSWER,
+    PERSONAL_DATA_ANSWER,
     Chunk,
     ConversationPage,
     ConversationSummary,
@@ -82,6 +83,19 @@ def _hit(score: float = 0.82) -> RetrievedChunk:
     )
 
 
+def _chunk(heading: str, score: float) -> RetrievedChunk:
+    """指定小节标题的命中，用来验证「新概念有没有进候选」。"""
+    return RetrievedChunk(
+        chunk=Chunk(
+            text=f"{heading} 的正文。",
+            chapter_id="ch_py_2",
+            chapter_title="面向对象编程",
+            heading_path=heading,
+        ),
+        score=score,
+    )
+
+
 def _service(
     retriever: StubRetriever,
     repository: StubRepository,
@@ -133,8 +147,10 @@ def test_prompt_forbids_treating_examples_as_facts():
     示例，错在 prompt 没区分「举例」和「事实」。这条测试锁住该约束不被顺手删掉。
     """
     llm = FakeLLMAdapter(["资料里只有示例数据，不是真实答案。"])
+    # 问句不能用「我们期末考试什么时候」：那句已按个人数据短路（不调模型），
+    # 拿不到 prompt。这里换成同一段示例数据、但属于课件内容的问题。
     _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
-        student_id="stu_1", question="我们期末考试什么时候？"
+        student_id="stu_1", question="资料里的课程项目列表是示例还是真实数据？"
     )
 
     prompt = llm.calls[0]["prompt"]
@@ -173,6 +189,77 @@ def test_no_hit_returns_fixed_fallback_without_calling_llm():
     assert result.sources == []
     assert llm.calls == []
     assert len(repository.appended) == 2
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "我有哪些课程",
+        "我买了哪些课",
+        "我的课程有哪些",
+        "我的学习进度怎么样",
+        "我的成绩是多少",
+        "我们还剩几节课",
+        "我什么时候考试",
+    ],
+)
+def test_personal_data_question_skips_retrieval_and_llm(question):
+    """个人数据类问题：不检索、不调模型、不挂依据，但两条消息照旧落库。
+
+    2026-12-14 实测（768 / 阈值 0.48）：「我有哪些课程」会命中 rag 课
+    `data/docs/rag/04-SqlLite-与-NLtoSql.md` 的 `courses = [...]`（0.5259），
+    模型把 9 个新加坡招生项目当成学员自己的课答出来。助教没有账号数据端口，
+    这类问题只能明确说查不到并指路。
+    """
+    retriever = StubRetriever([_hit()])
+    repository = StubRepository()
+    llm = FakeLLMAdapter(["不应该被调用"])
+
+    result = _service(retriever, repository, llm).ask(
+        student_id="stu_1", question=question
+    )
+
+    assert result.answer == PERSONAL_DATA_ANSWER
+    assert result.sources == []
+    assert retriever.calls == []
+    assert llm.calls == []
+    assert len(repository.appended) == 2
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Python 里 list 和 tuple 有什么区别",
+        "我的代码报错了怎么排查",
+        "我的课有什么重点",
+        "我觉得多态很难理解",
+        "我的 Python 环境怎么配",
+    ],
+)
+def test_knowledge_question_with_personal_pronoun_still_retrieves(question):
+    """含「我」的知识问题不能被误判成个人数据——误判的代价是能答的问题答不了。"""
+    retriever = StubRetriever([])
+
+    result = _service(retriever, StubRepository(), FakeLLMAdapter()).ask(
+        student_id="stu_1", question=question
+    )
+
+    assert retriever.calls, "应走检索"
+    assert result.answer == FALLBACK_ANSWER
+
+
+def test_foreign_conversation_id_wins_over_personal_data_short_circuit():
+    """短路在归属校验之后：拿别人的会话问「我有哪些课程」仍然是 404，且不落库。"""
+    repository = StubRepository(owners={"conv_other": "stu_2"})
+    retriever = StubRetriever([])
+
+    with pytest.raises(NotFoundError):
+        _service(retriever, repository, FakeLLMAdapter()).ask(
+            student_id="stu_1", question="我有哪些课程", conversation_id="conv_other"
+        )
+
+    assert retriever.calls == []
+    assert repository.appended == []
 
 
 def test_keeps_given_conversation_id():
@@ -453,9 +540,11 @@ def test_history_sits_after_contexts_in_prompt():
     )
 
     prompt = llm.calls[0]["prompt"]
-    assert "对话上文" in prompt, "历史必须带着：不带它，漏判的短追问会照着跑偏的资料编答案"
-    assert prompt.index("课程资料") < prompt.index("对话上文")
-    assert prompt.index("对话上文") < prompt.index("回答要求")
+    # 用历史段的标题行判断，不能按「对话上文」——模板第 6 条本身就提到这个词。
+    marker = "不能当作知识依据"
+    assert marker in prompt, "历史必须带着：不带它，漏判的短追问会照着跑偏的资料编答案"
+    assert prompt.index("课程资料") < prompt.index(marker)
+    assert prompt.index(marker) < prompt.index("回答要求")
 
 
 @pytest.mark.parametrize("question", ["再举个例子", "举个例子", "为什么", "详细点", "再说说"])
@@ -472,6 +561,63 @@ def test_bare_follow_up_phrase_borrows_context(question):
 def test_question_with_own_subject_is_not_follow_up(question):
     """自带主题的句子不算追问——「怎么/为什么」出现在有对象的句子里时不能借上文。"""
     assert qa_service._needs_context(question) is False
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["第 4 步是什么？", "第三步呢", "刚才说的那个再讲一遍", "上面提到的第二个点是什么"],
+)
+def test_ordinal_follow_up_borrows_context(question):
+    """序号型追问自己没有主题词，必须借上文。
+
+    12-14 实测：「第 4 步是什么？」三轮全部走兜底。旧判定只认指代词和「呢/吗/吧」
+    结尾，这种省略主语的问法两头都不沾。
+    """
+    assert qa_service._needs_context(question) is True
+
+
+@pytest.mark.parametrize("question", ["第二章讲什么", "第四章有几节"])
+def test_chapter_ordinal_is_not_follow_up(question):
+    """「第 N 章」自带对象，是独立问题，不能当成追问借上文。"""
+    assert qa_service._needs_context(question) is False
+
+
+def test_follow_up_retrieves_new_concept_separately():
+    """追问要查两次：带上文那次给「它」找对象，去代词那次给新概念占位。
+
+    12-14 实测「它和封装有什么区别？」：只拼上文时返回的全是多态的切片，
+    封装一条都进不来，模型于是答「资料中未出现封装」——而资料里就有封装。
+    """
+    retriever = QueryAwareRetriever(
+        {
+            "什么是多态？ 它和封装有什么区别？": [_chunk("面向对象编程 > 4. 多态", 0.55)],
+            "封装有什么区别": [_chunk("面向对象编程 > 2. 封装", 0.50)],
+        }
+    )
+    repository = StubRepository(recent=_history(("user", "什么是多态？")))
+    llm = FakeLLMAdapter(["答案"])
+
+    _service(retriever, repository, llm).ask(
+        student_id="stu_1", question="它和封装有什么区别？", conversation_id="conv_1"
+    )
+
+    # 两次检索，第二次是去掉「它」之后的句子
+    assert retriever.calls == ["什么是多态？ 它和封装有什么区别？", "封装有什么区别"]
+    prompt = llm.calls[0]["prompt"]
+    assert "2. 封装" in prompt
+    assert "4. 多态" in prompt
+
+
+def test_follow_up_skips_second_search_without_topic():
+    """去掉指代词后什么都不剩时，不要再查一次——只会带回无关切片。"""
+    retriever = QueryAwareRetriever({"列表和元组有什么区别？ 它呢": [_hit()]})
+    repository = StubRepository(recent=_history(("user", "列表和元组有什么区别？")))
+
+    _service(retriever, repository, FakeLLMAdapter(["答案"])).ask(
+        student_id="stu_1", question="它呢", conversation_id="conv_1"
+    )
+
+    assert retriever.calls == ["列表和元组有什么区别？ 它呢"]
 
 
 def test_other_word_is_not_treated_as_pronoun():
@@ -496,7 +642,8 @@ def test_new_conversation_has_no_history():
     )
 
     assert repository.recent_calls == []
-    assert "对话上文" not in llm.calls[0]["prompt"]
+    # 不能按「对话上文」这个词断言——模板第 6 条本身就提到它。用历史段的标题行判断。
+    assert "不能当作知识依据" not in llm.calls[0]["prompt"]
 
 
 def test_follow_up_falls_back_to_original_question():

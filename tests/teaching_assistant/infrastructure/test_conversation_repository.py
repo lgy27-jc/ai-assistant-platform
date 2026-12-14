@@ -51,8 +51,44 @@ def test_list_conversations_aggregates_and_orders_by_recent(db_session):
     assert [item.conversation_id for item in page.items] == ["conv_b", "conv_a"]
     first = page.items[0]
     assert first.message_count == 2
-    assert first.last_message.startswith("多态指")
+    assert first.last_message == "什么是多态？"
     assert first.updated_at == BASE + timedelta(minutes=5, seconds=1)
+
+
+def test_conversation_title_uses_first_question_not_last_answer(db_session):
+    """多轮会话的标题必须是第一句提问。
+
+    旧实现按时间倒序取「第一条」，实际拿到的是最后一条消息——通常是整段答案，
+    列表里被 CSS 截成一行，屏幕阅读器却会读全文。
+    """
+    repo = SqlConversationRepository(db_session)
+    records = _messages("conv_multi", "stu_1", BASE)
+    records.extend(
+        [
+            MessageRecord(
+                message_id="conv_multi-u2",
+                conversation_id="conv_multi",
+                student_id="stu_1",
+                role="user",
+                message="它和封装有什么区别？",
+                create_time=BASE + timedelta(seconds=2),
+            ),
+            MessageRecord(
+                message_id="conv_multi-a2",
+                conversation_id="conv_multi",
+                student_id="stu_1",
+                role="assistant",
+                message="资料中未出现「封装」这一概念……",
+                create_time=BASE + timedelta(seconds=3),
+            ),
+        ]
+    )
+    repo.append(records)
+
+    page = repo.list_conversations("stu_1", page=1, page_size=20)
+
+    assert page.items[0].last_message == "什么是多态？"
+    assert page.items[0].message_count == 4
 
 
 def test_conversations_are_isolated_by_student(db_session):

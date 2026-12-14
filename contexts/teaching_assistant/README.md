@@ -199,6 +199,7 @@ python -m contexts.teaching_assistant.tools.eval_retrieval \
 | §11.1 | LLM 失败「尝试备用方案（重试一次）」 | `_generate` 重试一次，仍失败 503 且不落库 | `test_llm_failure_is_retried_once_then_succeeds`、`test_llm_failure_raises_503_and_saves_nothing` |
 | §12.1 / §12.2 | 不得跨学员读写 | 归属校验 404/40400，不检索、不写消息 | `test_foreign_conversation_id_is_rejected_without_writing`、`test_history_is_isolated_by_student` |
 | ACC-005 | 能基于课件回答并定位到课件位置 | `sources` 给 `chapterId/chapterTitle/headingPath`，定位到章节而非页码 | 同上 |
+| §11.2 补充 | 「我有哪些课程 / 我的成绩」这类**学员个人数据**问题不能瞎答 | `_is_personal_data_question` → 不检索不调模型，回 `PERSONAL_DATA_ANSWER` 指到「我的课程 / 学情」页 | `test_personal_data_question_skips_retrieval_and_llm`、`test_knowledge_question_with_personal_pronoun_still_retrieves` |
 
 **需求与实现不一致、已按契约执行的三处**：
 
@@ -209,6 +210,11 @@ python -m contexts.teaching_assistant.tools.eval_retrieval \
 
 ## 已知限制
 
+- **个人数据类问题靠问法匹配，覆盖不了所有说法**：`_is_personal_data_question` 只认
+  「我/我们 + 有/买/报/选 + 课程」「我的进度/成绩/订单」「我什么时候考试」这几类固定搭配。
+  「我那两门课讲得咋样」这种绕开的问法仍会走检索，可能又照着 `courses = [...]` 的示例答。
+  不做「含我字就拦」是故意的：技术答疑里「我觉得」「我的代码报错了」很常见，
+  误伤会把能答的问题也拦成兜底。**这是取舍，不是遗漏**：漏判回到旧行为，误判会让功能变差。
 - **会话表没有独立主键**：一个会话的消息靠 `conversation_id` 聚合，没有 `conversation` 表，
   因此无法记录标题、创建时间等会话级字段；要支持「重命名会话」需先补表（找组长）。
 - **多轮上下文靠「显式信号」触发**：只有出现指代词（它 / 这个 / 上述 / 前者）或以
