@@ -384,6 +384,71 @@ def test_available_videos_rejects_unpurchased_course(seeded):
         service.available_videos("stu_1", "c_2")
 
 
+def test_external_purchased_catalog_cannot_authorize_without_local_record(
+    db_session,
+):
+    """外部目录是后端账号数据，不能给某个登录学生授权。"""
+    db_session.add(Course(courseId="c_ext", title="外部课"))
+    db_session.add(
+        Video(
+            videoId="v_ext",
+            chapterId="ch_ext",
+            courseId="c_ext",
+            title="外部视频",
+            contentMd="# 外部内容",
+        )
+    )
+    db_session.commit()
+    catalog = FakeCourseCatalog(
+        [
+            PurchasedVideo(
+                video_id="v_ext",
+                course_id="c_ext",
+                title="外部视频",
+                content_md="# 外部内容",
+            )
+        ]
+    )
+    generator = FakeQuestionGen()
+    service = _service(db_session, question_gen=generator, course_port=catalog)
+
+    with pytest.raises(ForbiddenError):
+        service.generate_practice(
+            student_id="stu_no_purchase",
+            course_id="c_ext",
+            course_document="# 外部内容",
+            videos=[VideoRef(videoId="v_ext")],
+        )
+    assert generator.calls == []
+
+
+def test_list_courses_uses_only_local_purchases(db_session, seed_purchase):
+    """外部目录里的课程不能出现在「我的已购课程」中。"""
+    db_session.add_all(
+        [
+            Course(courseId="c_local", title="本地已购"),
+            Course(courseId="c_ext", title="外部课"),
+            Video(
+                videoId="v_local",
+                chapterId="ch_local",
+                courseId="c_local",
+                title="本地视频",
+                contentMd="# 本地内容",
+            ),
+        ]
+    )
+    seed_purchase(db_session, "stu_local", "c_local")
+    db_session.commit()
+    catalog = FakeCourseCatalog(
+        [PurchasedVideo(video_id="v_ext", course_id="c_ext", title="外部视频")]
+    )
+    service = _service(db_session, course_port=catalog)
+
+    courses = service.list_courses("stu_local")["courses"]
+
+    assert [course["courseId"] for course in courses] == ["c_local"]
+
+
 def test_generate_practice_falls_back_to_external_course_document(seeded):
     generator = FakeQuestionGen()
     course_port = FakeCourseCatalog(

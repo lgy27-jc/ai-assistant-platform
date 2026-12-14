@@ -49,9 +49,9 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 
 0. **只有已购课程可以出题/考试**：`POST /generate` 与 `POST /chapter-exam` 在配额与
    LLM 之前校验课程已购；未购买返回 403/40300，不读课件、不占配额、不调用模型。
-   已购来源只有两类：真实已购目录（配置 MBZ 凭据时）或本地 `student_course`
-   同步表（按 `studentId`）。公共课程目录 `PublicMbzCourseCatalog` 不代表已购，
-   由 application 按类名排除（该适配器在 composition，本上下文不修改）。
+   授权来源只认本地 `student_course`（按 token 解析出的码帮主 `studentId`）。
+   外部已购目录是后端单账号数据，只用于补课程标题/内容，不能给某个登录学生授权；
+   公共课程目录 `PublicMbzCourseCatalog` 同样不是已购来源。
    `generate` 的 `courseId` 可省略，此时由 `videos[].videoId`
    反推唯一课程；无法反推则 400。
 1. **出题上下文以请求 `courseDocument` 为准**（需求 FR-012/FR-016）。有值时直接清洗出题，
@@ -95,27 +95,31 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 - 可选 `MBZ_BASE_URL`（默认 `https://www.mbz-edu.cn`）、`MBZ_TOKEN_HEADER`（默认 `token`）、
   `MBZ_PAGE_SIZE`（默认 8）。
 
-未配置任何凭据时 `get_course_client()` 返回 `None`，且 `create_app` 不再注入公共目录：
+无论是否配置凭据，已购授权都只查本地 `student_course`：
 
-- `GET /practice/courses` 从本地 `student_course` 返回该学员的已购课程；没有记录返回空列表；
-- `GET /practice/available-videos` 回退本地 `video` 表，但只返回已购课程下的视频；
+- `GET /practice/courses` 返回该学员的已购课程；没有记录返回空列表；
+- `GET /practice/available-videos` 只返回已购课程下的视频；
 - `POST /generate` / `POST /chapter-exam` 对未购课程返回 403/40300。
+
+未配置凭据时 `get_course_client()` 返回 `None`，且 `create_app` 不再注入公共目录，
+视频内容回退本地 `video` 表；配置凭据时外部目录只用于补标题/内容。
 
 回退与数据来源：
 
 - `available-videos`：外部接口可用时优先返回外部视频（按 `courseId` 过滤）；未配置、
   请求失败或该课程无数据时回退本地 `video` 表。不论来源，都只返回已购课程视频；
   `contentMissing=true` 表示该视频没有 `contentMd` 缓存。
-- `courses`：真实已购目录优先；无凭据时用本地 `student_course`；标题为空时回退
-  `course.title`。公共目录 `PublicMbzCourseCatalog` 不参与授权。
+- `courses`：只返回本地 `student_course`；标题为空时用外部已购目录补标题。
+  外部目录、公共目录都不参与授权。
 - 练习出题：请求 `courseDocument` 优先；为空时用本地 `video.contentMd`，再回退外部接口的
   `courseDocument`；部分视频缺失写 `warnings`，全部缺失 404/40410。
 - 章节考试：请求 `summary` 优先；为空时回退外部接口的 `summary`；单章节校验同时使用
   本地与外部 `chapterId`。
 - 外部接口的 `duration` 是秒（浮点），统一四舍五入为 `durationSeconds`；`summary` 和
   `courseDocument` 是教研在视频侧预置的内容。
-- 真实已购目录使用后端配置的单一账号，不按 `studentId` 区分；本地 `student_course`
-  才按学生区分。两者都只用于判断课程是否已购。
+- 真实已购目录使用后端配置的单一账号，不按 `studentId` 区分，因此只能用于补
+  标题/内容；课程是否已购只查本地 `student_course`（按登录学生的码帮主 user id）。
+  生产需用 `scripts/sync_purchased_courses` 把每个学生的已购记录同步到该表。
 
 本地自动化测试用 `FakeHttp` 覆盖 JSON 解析；外部接口可用、未配置凭据、请求失败三种场景
 需要真实 MBZ 账号在联调环境验证。
