@@ -8,6 +8,7 @@ from contexts.teaching_assistant.application import qa_service
 from contexts.teaching_assistant.application.qa_service import TeachingQaService
 from contexts.teaching_assistant.domain.models import (
     FALLBACK_ANSWER,
+    PERSONAL_DATA_ANSWER,
     Chunk,
     ConversationPage,
     ConversationSummary,
@@ -146,8 +147,10 @@ def test_prompt_forbids_treating_examples_as_facts():
     示例，错在 prompt 没区分「举例」和「事实」。这条测试锁住该约束不被顺手删掉。
     """
     llm = FakeLLMAdapter(["资料里只有示例数据，不是真实答案。"])
+    # 问句不能用「我们期末考试什么时候」：那句已按个人数据短路（不调模型），
+    # 拿不到 prompt。这里换成同一段示例数据、但属于课件内容的问题。
     _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
-        student_id="stu_1", question="我们期末考试什么时候？"
+        student_id="stu_1", question="资料里的课程项目列表是示例还是真实数据？"
     )
 
     prompt = llm.calls[0]["prompt"]
@@ -186,6 +189,77 @@ def test_no_hit_returns_fixed_fallback_without_calling_llm():
     assert result.sources == []
     assert llm.calls == []
     assert len(repository.appended) == 2
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "我有哪些课程",
+        "我买了哪些课",
+        "我的课程有哪些",
+        "我的学习进度怎么样",
+        "我的成绩是多少",
+        "我们还剩几节课",
+        "我什么时候考试",
+    ],
+)
+def test_personal_data_question_skips_retrieval_and_llm(question):
+    """个人数据类问题：不检索、不调模型、不挂依据，但两条消息照旧落库。
+
+    2026-12-14 实测（768 / 阈值 0.48）：「我有哪些课程」会命中 rag 课
+    `data/docs/rag/04-SqlLite-与-NLtoSql.md` 的 `courses = [...]`（0.5259），
+    模型把 9 个新加坡招生项目当成学员自己的课答出来。助教没有账号数据端口，
+    这类问题只能明确说查不到并指路。
+    """
+    retriever = StubRetriever([_hit()])
+    repository = StubRepository()
+    llm = FakeLLMAdapter(["不应该被调用"])
+
+    result = _service(retriever, repository, llm).ask(
+        student_id="stu_1", question=question
+    )
+
+    assert result.answer == PERSONAL_DATA_ANSWER
+    assert result.sources == []
+    assert retriever.calls == []
+    assert llm.calls == []
+    assert len(repository.appended) == 2
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Python 里 list 和 tuple 有什么区别",
+        "我的代码报错了怎么排查",
+        "我的课有什么重点",
+        "我觉得多态很难理解",
+        "我的 Python 环境怎么配",
+    ],
+)
+def test_knowledge_question_with_personal_pronoun_still_retrieves(question):
+    """含「我」的知识问题不能被误判成个人数据——误判的代价是能答的问题答不了。"""
+    retriever = StubRetriever([])
+
+    result = _service(retriever, StubRepository(), FakeLLMAdapter()).ask(
+        student_id="stu_1", question=question
+    )
+
+    assert retriever.calls, "应走检索"
+    assert result.answer == FALLBACK_ANSWER
+
+
+def test_foreign_conversation_id_wins_over_personal_data_short_circuit():
+    """短路在归属校验之后：拿别人的会话问「我有哪些课程」仍然是 404，且不落库。"""
+    repository = StubRepository(owners={"conv_other": "stu_2"})
+    retriever = StubRetriever([])
+
+    with pytest.raises(NotFoundError):
+        _service(retriever, repository, FakeLLMAdapter()).ask(
+            student_id="stu_1", question="我有哪些课程", conversation_id="conv_other"
+        )
+
+    assert retriever.calls == []
+    assert repository.appended == []
 
 
 def test_keeps_given_conversation_id():

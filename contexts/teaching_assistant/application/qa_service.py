@@ -3,6 +3,8 @@
 职责边界（对应 `docs/api-contract.md` §2）：
 - 命中为空时**不调模型**，直接返回固定文案，避免模型在无依据时编造；
 - 命中时把切片原文交给模型，要求只依据资料回答；
+- 学员个人数据类问题（我有哪些课程 / 我的进度成绩）**不检索也不调模型**：
+  助教没有账号数据通道，检索只会命中课件里的示例数组（见 `_is_personal_data_question`）；
 - 无论命中与否，user / assistant 两条消息都落库，assistant 带溯源数组。
 """
 
@@ -17,6 +19,7 @@ from shared.infrastructure.llm.port import LLMPort
 
 from ..domain.models import (
     FALLBACK_ANSWER,
+    PERSONAL_DATA_ANSWER,
     AnswerResult,
     ConversationPage,
     MessageRecord,
@@ -121,6 +124,46 @@ _FOLLOW_UP_PREFIXES = ("再举", "举个", "详细说", "具体说", "展开说"
 _FOLLOW_UP_PATTERNS = (
     re.compile(r"第\s*[0-9一二三四五六七八九十]+\s*[步条点项个]"),
     re.compile(r"^(刚才|刚刚|上面|前面)(说|讲|提)"),
+)
+
+# 「个人数据」类问句：问的是「我买了什么课 / 我的进度成绩」，不是课件知识点。
+# 助教没有学员数据端口（见 domain/ports.py），检索只会命中课件里的示例数组
+# （rag/04 的 `courses = [...]`、`users = [...]`），模型照着念就会把招生项目、
+# 示例学员当成用户自己的数据（12-14 实测：「我有哪些课程」答出 9 个新加坡留学项目）。
+#
+# 只认「我 + 固定动作/字段」的搭配，**不做「含我字就拦」**：技术答疑里
+# 「我觉得这题难」「我的代码报错了」很常见，误伤会把正常知识问题也拦成兜底。
+# 宁窄勿宽：漏判只是回到旧行为（走检索），误判会让能答的问题答不了。
+_PERSONAL_DATA_PATTERNS = (
+    # 我有哪些课程 / 我买了哪些课 / 我报了哪几门课 / 我选了什么课
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,6}(有|买|购|报|选)[^，。？！]{0,4}"
+        r"(哪些|什么|哪几|几门|多少)[^，。？！]{0,2}(课程|课(?!件))"
+    ),
+    # 我的课程有哪些 / 我的课有多少门 / 我的课程是什么
+    # 只认「列举 / 数量」意图：不认「我的课有什么重点」——那是问课程内容，
+    # 该走检索。「有哪些」比「有什么」明确，用它当分界。
+    re.compile(
+        r"(我|本人|我们)(的)?(已购|已报|已选)?(课程|课(?!件))(列表)?"
+        r"[^，。？！]{0,2}(有哪些|哪几门|多少门|是什么)"
+    ),
+    # 我的学习进度 / 我的成绩 / 我的分数 / 学分 / 错题
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(的)?[^，。？！]{0,4}"
+        r"(进度|成绩|分数|学分|学时|错题)"
+    ),
+    # 我的订单 / 学费 / 缴费 / 账号 / 手机号
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(的)?[^，。？！]{0,4}"
+        r"(订单|账单|学费|缴费|账号|手机号)"
+    ),
+    # 我学到哪了 / 我还剩几节课
+    re.compile(r"(我|本人)[^，。？！]{0,4}(学到哪|学到什么程度|还剩[几多少])"),
+    # 我什么时候考试 / 我们哪天上课（课程安排也属账号数据，不是课件内容）
+    re.compile(
+        r"(我|本人|我们)[^，。？！]{0,4}(什么时候|哪天|几号)[^，。？！]{0,4}"
+        r"(考试|考|上课)"
+    ),
 )
 
 # 模型判定「资料完全答不了」时输出的机器标记（prompt 里指定，便于程序判定）。
@@ -241,6 +284,21 @@ def _needs_context(question: str) -> bool:
     return len(core) <= _FOLLOW_UP_MAX_CHARS and core.endswith(_FOLLOW_UP_TAILS)
 
 
+def _is_personal_data_question(question: str) -> bool:
+    """这句话问的是不是「学员自己的账号数据」。
+
+    命中就不检索、不调模型，直接回 `PERSONAL_DATA_ANSWER`：
+    这类问题课件里没有答案，检索却总能命中（课件里有招生项目、示例学员、
+    `courses = [...]` 这类种子数据），交给模型只会把示例念成用户的事实。
+
+    边界：只覆盖 `_PERSONAL_DATA_PATTERNS` 里的固定问法。「我那两门课讲得咋样」
+    这种绕开的问法仍会走检索——宁可漏判（回到旧行为），也不扩大规则去误伤
+    「我的代码报错了」这类真该答的问题。
+    """
+    text = question.strip()
+    return any(pattern.search(text) for pattern in _PERSONAL_DATA_PATTERNS)
+
+
 def _declares_no_content(answer: str) -> bool:
     """模型是否明确判定「资料完全答不了」。
 
@@ -334,6 +392,18 @@ class TeachingQaService:
         prev_question = next(
             (item.message for item in reversed(history) if item.role == "user"), ""
         )
+
+        # 个人数据类问题在这里就结束：不检索、不调模型。
+        # 位置在归属校验之后，是为了保住契约的 404 语义——拿别人的 conversationId
+        # 问「我有哪些课程」仍然是 404，不能因为这句话不需要检索就放行落库。
+        # 落库照旧（FR-009 每次答疑两条消息），只看课件也答不了的这句话仍要留在历史里。
+        if _is_personal_data_question(text):
+            self._save(conversation, student_id, text, PERSONAL_DATA_ANSWER, [])
+            return AnswerResult(
+                conversation_id=conversation,
+                answer=PERSONAL_DATA_ANSWER,
+                sources=[],
+            )
 
         # 检索词：追问时既要用上文补出「它」指代的对象，也要让当前这句里的新概念
         # 单独占位——只拼成一条会把新概念压掉，见 `_search` 的实测记录。
