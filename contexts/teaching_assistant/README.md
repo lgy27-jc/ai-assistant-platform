@@ -105,7 +105,11 @@ dify 自定义工具 0.526，几乎打平）、前端装依赖（输给 MCP 的�
 ## 回答策略
 
 1. 检索**查所有课程集合**（`catalog.collection_bases`）：每个集合各取 `top_k`，
-   合并、按正文去重、按分数降序后截断到 `top_k`——每门课都能提供候选，不会「问别的课就只会答 Python」；
+   合并、按正文去重，然后按分数降序截断到 `top_k`——每门课都能提供候选，不会「问别的课就只会答 Python」。
+   **但截断不是纯按分数**：主课最高分比次课高 6% 以上时，主课保底 `ceil(top_k*0.6)`=3 个名额，
+   防止「答案对、依据 5 处里 4 处是别的课」。主课不明确时（如「集合怎么去重」只领先 5.5%）
+   完全走原逻辑，因为主课判错时给配额会把错的那门课放大。实测 22 题只影响 1 题，
+   定值与代价见 `infrastructure/retriever.py` 的 `PRIMARY_COURSE_MARGIN`；
 2. 检索结果为空 → **不调 LLM**，返回固定文案「暂时无法回答，建议看视频或转人工」，`sources: []`；
 3. 有命中 → 先按绝对阈值 `teaching_score_threshold`（**0.48**，768 模型重扫的结果；
    m3 时代是 0.5）过滤，再按**相对下限** `teaching_relative_score_floor`（0.84）
@@ -121,13 +125,19 @@ dify 自定义工具 0.526，几乎打平）、前端装依赖（输给 MCP 的�
 
 ## 内部试用页面（非契约）
 
-`GET /api/v1/teaching/ui` 是一个单文件 HTML（`interface/web/index.html`），
-给组内同学在浏览器里直接对话用，**不进 OpenAPI、不参与契约**，前端接完后可整个删掉。
+`GET /api/v1/teaching/ui` 是入口，**不进 OpenAPI、不参与契约**，前端接完后可整个删掉。
+它实际做两件事：返回一个几十字节的跳转页（顺手把预热排到后台），然后跳到
+`/api/v1/teaching/preview/` —— 那里由后端**同源托管**平台前端（`frontend/`，免构建的静态 SPA）。
 
 - 地址：`http://127.0.0.1:8000/api/v1/teaching/ui?sid=stu_1`
-- `sid` 是学员 ID（缺省 `stu_1`），不同学员的历史互相隔离；
+- 只需要后端一个进程：**不用**另起 `python -m http.server`，也不用 5173 端口；
+- 跳转用相对路径，不写死端口。换了 `--port` 页面自动跟到新端口，
+  前端 `config.js` 的 `site.origin` 就是真实端口，接口不会连到旧端口去；
+- `sid` 参数**已不生效**（旧链接不报错而已）：学员 ID 由前端自己的设置决定，默认 `stu_1`，
+  登录后取手机号。要换人测试得清浏览器里的 `mabangzhi:settings`，详见 `interface/web/README.md` §4；
 - 会话标题取「第一句提问」：列表接口只返回最后一条消息，所以页面会按需再拉一次详情补标题；
-- 依赖同源接口，没有引入任何 CDN，断网也能打开；
+- 静态资源（样式、脚本、字体、图标）全部同源、无 CDN，断网也能打开页面；
+  但课程库数据来自外部（`www.mbz-edu.cn`），断网时那部分会显示为空，不影响提问；
 - 地址由哪三处决定、换端口或改路由前缀要动哪里、接口清单与实测耗时，见
   [`interface/web/README.md`](interface/web/README.md)（给前端同学的接入说明）。
 
@@ -139,7 +149,41 @@ python -m pytest -q
 ```
 
 覆盖：切块规则（含代码围栏）、课程目录（集合名/章号前缀/只查有课的目录）、用例（命中/兜底/LLM 失败/参数校验）、
-仓储（聚合/分页/归属隔离/删除）、接口（四个端点的响应形状与错误码）、检索适配器（metadata 映射、跨集合合并去重截断）。
+仓储（聚合/分页/归属隔离/删除）、接口（四个端点的响应形状与错误码）、检索适配器（metadata 映射、跨集合合并去重截断、课程配额）、
+评测脚本的判分与基线对比。
+
+### 改检索前后的固定动作
+
+```bash
+# 仓库里已经有一份基线（contexts/teaching_assistant/tools/baseline.json），
+# 换模型/换语料/改阈值之后要重存：
+python -m contexts.teaching_assistant.tools.eval_retrieval \
+    --save-baseline contexts/teaching_assistant/tools/baseline.json
+
+# 改完再跑，退化会以退出码 1 结束
+python -m contexts.teaching_assistant.tools.eval_retrieval \
+    --baseline contexts/teaching_assistant/tools/baseline.json
+```
+
+40 题固定题库（A 类 30 / B 类 6 / C 类 4），输出 top1 命中率、top_k 内召回、跨课噪音、兜底数。
+**它只测检索，不测答案对错**——答案有没有编造仍然只能按 `TEST-QUESTIONS.md` 人工验收。
+题库改了要同步改 `TEST-QUESTIONS.md`（`--check-doc` 会查漏），不然两边会各说各话。
+
+三个符号的含义（不看会误读报告）：
+
+| 符号 | 含义 | 计入命中率吗 |
+|---|---|---|
+| ✅ / ⚠️ / ❌ | top1 命中 / top_k 内但排名靠后 / 完全没召回 | 计 |
+| 🧷 | 已人工复核过根因的失败（`Case.known_issue`），报告里单列 | 不计，也不计入退化 |
+| — | 歧义题或 C 类（库里没有），检索层无权判对错 | 不计 |
+
+**兜底题（`expect=fallback`）单独成组**：它们比的是「该空有没有空」，不是排名。
+放进计分分母等于塞一道永远拿不到 top1 分的死题（会把命中率系统性压低 2 个点），
+它的命中也不能算成「跨课噪音」（没有期望课程，噪音无定义）。
+
+当前已知问题 1 条：**B5「缓存怎么用」该兜底却命中 5 条**，内容是 ops 课 Redis 的安装配置
+（sysctl / 拷 redis.conf / 多线程参数），没有一条讲缓存用法。已复核为真实缺陷、非标注过时，
+修法要动切块层，暂缓；记录在 `Case.known_issue` 里，避免下次被当成新退化。
 
 ## 需求追踪
 
