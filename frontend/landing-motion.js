@@ -47,7 +47,7 @@ export function courseMotion(layout, reducedMotion) {
       reveal(node, { opacity: 0, translate: first ? "44px" : "22px" },
         first ? 540 : 320, first ? 140 + i * 120 : 115 + i * 40);
     });
-    if (!picker.hidden) reveal(picker, { opacity: 0, translate: "0 9px" }, 360, first ? 440 : 75);
+    if (!picker.hidden) reveal(picker, { opacity: 0, translate: "0 9px" }, 360, first ? 130 : 75);
   }
 
   function revealCard(item, i, direction) {

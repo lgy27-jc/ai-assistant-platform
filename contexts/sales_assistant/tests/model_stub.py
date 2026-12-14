@@ -44,6 +44,8 @@ def _decide(req):
         return {"action": "respond", "declined_contact": True}
     if message == "全部课程":
         return {"action": "list_courses"}
+    if message in {"这门课主要讲什么?", "课程内容"}:
+        return {"action": "course_detail"}
     if message.startswith("查课 "):
         return {"action": "course_detail", "course": message[3:]}
     if message.isdigit() and len(message) > 4:
@@ -103,6 +105,6 @@ def _answer(req):
             answer = f"小聪帮您查到啦。{first}"
         if item.get("support_phone"):
             answer += f"您可以拨打 {item['support_phone']} 联系人工顾问。"
-    if req["can_invite_contact"]:
-        answer += "如果想让顾问帮您推荐，也可以留下您的手机号或微信哦。"
+        if item["tool"] == "course_detail" and item.get("course"):
+            answer = item["course"].get("description") or "暂时没有查到这门课的简介。"
     return {"answer": answer, "invited_contact": req["can_invite_contact"]}

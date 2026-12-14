@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { messageMarkup } from "./chat.js";
 import { setupConsultation } from "./consultation.js";
+
+test("小聪的候选表只列课名和序号，旧接口返回的简介也不展开", () => {
+  const courses = ["模型微调", "算法引擎"].map(title => ({ title, description: "课程长简介" }));
+  const rows = courses.map(({ title, description }, i) => ({ number: i + 1, name: title, description }));
+  const reply = { message: "请选择课程。", table: { kind: "course", rows }, courses };
+  const html = messageMarkup(reply, "小聪助手", true);
+  assert.equal(html.match(/data-action="select-option"/g).length, 2);
+  assert.match(html, /1\. 模型微调/);
+  assert.match(html, /2\. 算法引擎/);
+  assert.doesNotMatch(html, /课程长简介|disabled/);
+  assert.match(messageMarkup(reply, "小聪助手", false), /disabled/);
+});
+
+test("选课和内容追问只显示本轮答复，不重复追加单课卡片", () => {
+  const courses = [{ title: "算力架构", durationMinutes: 543, description: "介绍 GPU 和 NPU。" }];
+  const selection = messageMarkup({ message: "《算力架构》共 9 小时 3 分钟。", courses }, "小聪助手");
+  assert.equal(selection.match(/算力架构/g).length, 1);
+  assert.doesNotMatch(selection, /course-suggestions|543|GPU/);
+  const details = messageMarkup({ message: courses[0].description, courses }, "小聪助手");
+  assert.equal(details.match(/GPU/g).length, 1);
+});
 
 function scene(t) {
   function element(left = 0, top = 0, width = 100, height = 100) {
