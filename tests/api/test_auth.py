@@ -8,7 +8,6 @@ import api.routes.auth as auth_routes
 from api.main import create_app
 from shared.common.exception import UnauthorizedError
 from shared.infrastructure.auth.mbz_identity import login, verify_token
-from shared.infrastructure.config import get_settings
 from shared.infrastructure.http import HttpClient
 
 BASE = "https://www.mbz-edu.cn"
