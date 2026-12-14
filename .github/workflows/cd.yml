@@ -100,20 +100,32 @@ jobs:
 
             cd "$DEPLOY_PATH/src"
 
-            # 预下载纯 CPU torch wheel 到构建上下文：Dockerfile 检测到本地 wheel 会直接用它，
-            # 避免 pip 在容器内从网络下载慢速 CDN 导致构建卡住（curl 下载更稳且可重试）。
-            mkdir -p wheels
-            TORCH_WHL="wheels/torch-2.14.1+cpu-cp310-cp310-manylinux_2_28_x86_64.whl"
-            if [ ! -f "$TORCH_WHL" ]; then
-              curl -fsSL --retry 5 --retry-delay 3 -o "$TORCH_WHL" \
-                "https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl"
-            fi
-            ls -lh wheels/
+            # 依赖镜像按 requirements.txt 内容哈希打 tag。代码改动不改变哈希 → 直接复用，
+            # 跳过耗时的依赖安装；只有 requirements.txt 变化时才重建基础镜像（慢，但偶发）。
+            REQ_HASH=$(sha256sum requirements.txt | cut -c1-12)
+            BASE_IMAGE="ai-assistant-base:${REQ_HASH}"
 
-            echo "=== build backend (cpu torch via CN mirrors) ==="
-            docker build \
-              --build-arg TORCH_WHEEL=https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl \
-              --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple \
+            if docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+              echo "=== reuse dependency image $BASE_IMAGE (no requirements change) ==="
+            else
+              echo "=== build dependency image $BASE_IMAGE (requirements changed) ==="
+              # 预下载纯 CPU torch wheel：curl 比容器内 pip 更稳，避免慢速 CDN 卡死构建。
+              mkdir -p wheels
+              TORCH_WHL="wheels/torch-2.14.1+cpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+              if [ ! -f "$TORCH_WHL" ]; then
+                curl -fsSL --retry 5 --retry-delay 3 -o "$TORCH_WHL" \
+                  "https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+              fi
+              docker build \
+                --build-arg TORCH_WHEEL=https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl \
+                --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple \
+                -t "$BASE_IMAGE" -f deploy/base.Dockerfile .
+            fi
+
+            # wheel 已固化进基础镜像，从上下文移除，避免应用镜像重复打入 188MB 文件。
+            rm -f wheels/*.whl
+            echo "=== build backend app layer (seconds) ==="
+            docker build --build-arg BASE_IMAGE="$BASE_IMAGE" \
               -t ai-assistant-backend:local -f Dockerfile .
 
             echo "=== build nginx ==="
