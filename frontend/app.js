@@ -72,7 +72,7 @@ function renderIdentity() {
   const identity = frame.querySelector(".center-identity");
   const logoutButton = frame.querySelector('[data-action="logout"]');
   const loggedIn = Boolean(settings.token || mbzUser);
-  const name = mbzUser?.name || (settings.mode === "demo" ? "演示学员" : loggedIn ? "学员" : "未登录");
+  const name = mbzUser?.name || (loggedIn ? "学员" : "未登录");
   const account = mbzUser?.phone || "";
   identity.textContent = loggedIn
     ? (account ? `${name} · ${account}` : name)

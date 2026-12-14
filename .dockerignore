@@ -22,3 +22,6 @@ frontend/dist/
 data/uploads/
 tests/
 docs/
+# 演示造数脚本不进生产镜像；生产只用真实码帮主数据（登录后同步）。
+scripts/seed_demo.py
+frontend/demo.js

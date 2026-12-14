@@ -32,6 +32,7 @@ class MbzIdentity:
 
     studentId: str
     nickname: str = ""
+    isVip: bool = False
 
 
 def _unwrap(payload: Any) -> tuple[bool, int, Mapping[str, Any] | None]:
@@ -120,4 +121,8 @@ def verify_token(
     user_id = str(info.get("id") or "").strip()
     if not user_id:
         raise UnauthorizedError("码帮主未返回有效用户身份")
-    return MbzIdentity(studentId=user_id, nickname=str(info.get("nickname") or "").strip())
+    return MbzIdentity(
+        studentId=user_id,
+        nickname=str(info.get("nickname") or "").strip(),
+        isVip=bool(info.get("isVip")),
+    )

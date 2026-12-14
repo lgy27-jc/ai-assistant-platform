@@ -1,5 +1,4 @@
 import { salesCourses } from "./sales-courses.js";
-import { courses } from "./config.js";
 import { courseCatalog, directionThemes, showcaseArtwork } from "./course-catalog.js";
 import { escape, icon } from "./ui.js";
 
@@ -229,7 +228,7 @@ export function mountCourseShowcase(root, { consultAbout, onOutlineClose }) {
         const index = directions.findIndex(entry => entry.name === course.direction);
         select(index, directions[index].items.indexOf(course));
       }
-      outlineTitle.textContent = course?.title ?? courses[courseId];
+      outlineTitle.textContent = course?.title ?? `课程 ${courseId}`;
       outline.querySelector(".outline-meta").textContent = course
         ? [course.direction, course.job, course.minutes && `${course.minutes} 分钟`].filter(Boolean).join(" · ")
         : "课程大纲";

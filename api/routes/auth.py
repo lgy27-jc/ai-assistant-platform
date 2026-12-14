@@ -12,8 +12,14 @@ from pydantic import BaseModel, Field
 
 from shared.common.exception import UnauthorizedError
 from shared.infrastructure.auth.mbz_identity import login, verify_token
+from shared.infrastructure.auth.mbz_sync import sync_after_login
 from shared.infrastructure.config import get_settings
+from shared.infrastructure.db.session import session_scope
+from shared.infrastructure.http import HttpClient
+from shared.infrastructure.observability.logging import get_logger
 from shared.infrastructure.web.response import ApiResponse, ok
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -52,6 +58,35 @@ def auth_login(payload: LoginRequest) -> dict:
     settings = get_settings()
     token = login(payload.mobile, payload.password, settings=settings)
     identity = verify_token(token, settings=settings)
+
+    # 登录成功后同步三张表（student / student_course / chapter，upsert 幂等）。
+    # 同步失败不阻断登录：登录本身已成功，数据可下次登录再补。
+    try:
+        with HttpClient(
+            settings.mbz_base_url,
+            timeout=settings.course_api_timeout,
+            retries=settings.course_api_retries,
+            trust_env=False,
+        ) as http:
+            with session_scope() as db:
+                result = sync_after_login(
+                    db,
+                    http,
+                    settings,
+                    token=token,
+                    student_id=identity.studentId,
+                    nickname=identity.nickname,
+                    is_vip=identity.isVip,
+                )
+        logger.info(
+            "mbz login synced",
+            student=result.student,
+            purchased=result.purchased,
+            chapters=result.chapters,
+        )
+    except Exception as exc:
+        logger.warning("mbz login sync failed", error_type=type(exc).__name__, error=str(exc)[:200])
+
     return ok(
         LoginData(
             token=token,

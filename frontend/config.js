@@ -3,28 +3,21 @@ export function resolveSettings(saved, site = globalThis.location) {
   const settings = {
     mode: "live",
     baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
-    studentId: "stu_1",
+    // studentId 只能来自真实登录（/auth/me 返回），不提供演示假身份。
+    studentId: "",
     token: "",
   };
-  if (settings.mode !== "live" || saved?.mode !== "live") return settings;
 
   // The local preview always uses the project's FastAPI port, even with old browser settings.
-  if (!preview && typeof saved.baseUrl === "string") {
+  if (!preview && typeof saved?.baseUrl === "string") {
     settings.baseUrl = saved.baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
   }
-  if (typeof saved.studentId === "string" && saved.studentId.trim()) settings.studentId = saved.studentId.trim();
-  if (typeof saved.token === "string" && saved.token.trim()) settings.token = saved.token.trim();
+  if (typeof saved?.studentId === "string" && saved.studentId.trim()) settings.studentId = saved.studentId.trim();
+  if (typeof saved?.token === "string" && saved.token.trim()) settings.token = saved.token.trim();
   return settings;
 }
 
 export const defaultSettings = resolveSettings();
-
-export const courses = {
-  c_python: "Python 基础",
-  c_java: "Java 后端",
-  c_frontend: "Web 前端",
-  c_db: "数据库基础",
-};
 
 // Phones previewing the app over a local HTTP address may lack randomUUID.
 export function newId() {

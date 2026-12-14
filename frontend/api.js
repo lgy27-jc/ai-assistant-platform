@@ -1,4 +1,3 @@
-import { courses } from "./config.js";
 import { salesCourses } from "./sales-courses.js";
 
 const publicTitles = new Map(salesCourses.map(({ id, title }) => [id, title]));
@@ -24,26 +23,20 @@ function normalizePurchasedCourses(data) {
     // Never coerce the platform's long course IDs to JavaScript numbers.
     const id = course.courseId;
     if (!id || result.has(id)) continue;
-    const title = course.title?.trim() || publicTitles.get(id)
-      || (Object.hasOwn(courses, id) ? courses[id] : `课程 ${id}`);
+    const title = course.title?.trim() || publicTitles.get(id) || `课程 ${id}`;
     result.set(id, { ...course, title });
   }
   return { courses: [...result.values()] };
 }
 
 export function createClient(settings) {
-  const { baseUrl, mode } = settings;
+  const { baseUrl } = settings;
   // settings 会在登录/登出后原地更新，请求时实时读取，避免闭包拿到旧身份。
   const currentStudentId = () => String(settings.studentId || "").trim();
   const currentToken = () => String(settings.token || "").trim();
   const studentQuery = () => ({ studentId: currentStudentId() });
 
   async function request(path, { method = "GET", data, query = {} } = {}) {
-    if (mode === "demo") {
-      const { demoRequest } = await import("./demo.js");
-      return demoRequest(path, { method, data, query });
-    }
-
     // Drop unset filters: Pydantic Literal params reject the literal string "undefined".
     const activeQuery = Object.fromEntries(
       Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== ""),
