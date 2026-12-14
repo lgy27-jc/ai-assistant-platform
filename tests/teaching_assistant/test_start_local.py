@@ -294,6 +294,16 @@ def test_env_blockers_rejects_unreadable_file(tmp_path):
     assert start_local.env_blockers(env)
 
 
+def test_shipped_default_env_carries_no_secret():
+    """随仓库分发的默认配置不能带真实 key：仓库多人可拉，key 会随 main 一起泄漏。
+
+    真实 key 只放本地 .env（已 gitignore）；缺 key 时 env_blockers 会拒绝启动。
+    """
+    values = start_local.read_env_file(start_local.DEFAULT_ENV)
+
+    assert values.get("DEEPSEEK_API_KEY", "") == ""
+
+
 def test_env_warnings_flags_stale_model(tmp_path):
     """已存在的 .env 不会被覆盖，所以要把"写的模型和实际用的不一样"讲出来。"""
     env = tmp_path / ".env"
