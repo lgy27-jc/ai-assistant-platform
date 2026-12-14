@@ -32,6 +32,19 @@
 统计范围断言：本人 200 的响应里不含他人的 `lastActiveAt`（同存量库里 `stu_2` 有已交卷会话时仍为 `null`），
 证明取数以 token 身份为准，而不是路径参数。
 
+### 真实联调（本机 8000，新代码进程，真实码帮主 token）
+
+用 2026-12-14 登录得到的真实 token（studentId `2130590666457264130`）只读打接口，未改任何数据：
+
+| 请求 | 实测 |
+| --- | --- |
+| 匿名 `GET /analytics/student/stu_1` | 401 `{"code":40100,"message":"缺少登录凭证"}` |
+| `Authorization: Bearer <真实token>` + 本人 id | 200，空画像（`courseCount=0`、比率 `null`） |
+| 同一 token + `studentId=stu_1` | 403 `{"code":40300,"message":"身份与登录凭证不一致"}` |
+
+每个请求反问码帮主 `getMemberInfo` 实测 **0.248 / 0.256 / 0.252 秒**（三次），即每请求固定多约 0.25 秒；
+本次按审批第 6 条不做 token 缓存。验证完已停掉该进程（8000 现已空）。
+
 ## 三、门禁（本批次实测）
 
 | 门禁 | 结果 |
@@ -52,5 +65,5 @@
 | --- | --- | --- |
 | G-01 | `ruff check .` 6 处：`contexts/self_practice/interface/dependencies.py`（I001 + 3×F401 未用 import）、`shared/infrastructure/auth/mbz_sync.py`（UP035）、`tests/shared/test_auth_dependencies.py`（I001） | 组长 / 志豪（本批次未改他人文件） |
 | G-02 | 助教会话 4 个端点仍未接入身份，跨学员可读可删 | 承丞 |
-| G-03 | 运行中的本地实例（8000）是接入前的进程，未重启验证；真实 token 三态只由 TestClient 覆盖 | 本轮不重启（用户要求保持登录会话） |
+| G-03 | 真实联调只覆盖学情读接口；练习/助教侧与浏览器页面未重跑（本次未改前端） | 后续批次 |
 | G-04 | 本次不做 token 缓存（审批第 6 条），每请求仍反问一次码帮主 | 后续评估 |
