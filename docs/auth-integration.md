@@ -37,8 +37,20 @@
 
 ### 3. 智能助教 / 售前 / 学情（承丞、家俊、仕麒）
 
-按同样方式把 `studentId` 从 token 解析得到；会话归属校验、历史查询都以解析值为准。
-助教与售前当前是演示数据语境，可延后接入，但不要再把客户端自报值当真实身份。
+身份依赖已统一在 `shared/infrastructure/auth/dependencies.py`（`get_identity` /
+`resolve_student_id`），各领域**直接 re-export 同一函数对象**，不要复制或包装：
+
+```python
+from shared.infrastructure.auth.dependencies import get_identity, resolve_student_id
+```
+
+- **学情（仕麒）**：`GET /analytics/student/{studentId}` 已批准接入，用法同练习接口；
+- **助教（承丞）**：会话列表/消息/删除/提问 4 个接口复用同一依赖，按解析出的 studentId 校验归属；
+- **售前（家俊）**：游客咨询场景，暂不接身份；
+- 不要再让任何接口把客户端自报的 `studentId` 当真实身份。
+
+`tests/shared/test_auth_dependencies.py` 锁定 re-export 一致性——若有人包装 wrapper，
+`dependency_overrides[get_identity]` 会静默失效，该测试会失败。
 
 ## 三、为什么不用"只解析 token payload"
 

@@ -5,29 +5,27 @@
 
 ## 一、当前全仓状态（实测，2026-12-14 更新）
 
-命令：`pytest tests -q`（项目根，conda 环境）
+命令：`pytest -q`（项目根，conda 环境）
 
 | 指标 | 数值 |
 |---|---|
-| 用例总数 | 570 |
-| 失败 | 12 failed |
-| 错误 | 15 errors |
+| 用例总数 | 636 |
+| 失败 / 错误 | **0 failed / 0 error**（1 skipped） |
 
-分布（按目录）：
-
-| 目录 | failed | errors | 合计 | 归属 |
-|---|---|---|---|---|
-| `tests/learning_analytics/integration/` | 12 | 15 | 27 | 仕麒 |
-| `tests/acceptance/` | 0 | 0 | 0 | 组长（已修） |
-| `tests/self_practice/` | 0 | 0 | 0 | 志豪（已修） |
-| **合计** | **12** | **15** | **27** | |
+各领域均已修复：`tests/learning_analytics/integration`（仕麒）、`tests/acceptance`（组长）、
+`tests/self_practice`（志豪）全部通过；新增 `tests/shared/test_auth_dependencies.py`
+锁定身份依赖 re-export 一致性。
 
 > 历史口径演进（避免误判）：
-> - 「47 failed」：只覆盖 `tests/self_practice` 42 + `tests/acceptance` 5，已过期。
-> - 「17 failed + 15 errors」：self_practice 修复后，尚含 acceptance 5，已过期。
-> - 当前「12 failed + 15 errors」：组长补齐验收侧 5 项后，仅剩仕麒领域 27 项。
+> - 「47 failed」：self_practice 42 + acceptance 5，已过期。
+> - 「17 failed + 15 errors」：self_practice 修复后，已过期。
+> - 「12 failed + 15 errors」：acceptance 修复后，已过期。
+> - 当前：0 failed / 0 error（各领域修复与仕麒 28 项回归合入后）。
+>
+> 已知偶发：`contexts/sales_assistant/tests/test_sync_catalog.py::test_failed_lookup_filters_demos_and_previous_sync_batches`
+> 全量跑时偶发失败、单独跑通过（时间/状态依赖），非本次改动引入，待家俊领域排查。
 
-根因：v1.5 已购准入（`d77bed8`）合入后，这些用例的 `POST /practice/generate` 未带已购
+根因（历史）：v1.5 已购准入（`d77bed8`）合入后，旧用例的 `POST /practice/generate` 未带已购
 凭据，返回 `40300 该课程未购买，无法出题`，而断言期望 200。属测试数据/调用方式未跟上
 新契约，不是准入逻辑本身的问题。
 
@@ -51,8 +49,10 @@
 
 ## 三、门禁达标条件
 
-全仓 `pytest tests -q` 达到 **0 failed / 0 error** 方可合并。当前缺口 27 项：
-- 仕麒负责 27 项（`tests/learning_analytics/integration`：12 failed + 15 errors）
+全仓 `pytest -q` 达到 **0 failed / 0 error** 方可合并。**当前已达标**（636 项，0 failed / 0 error / 1 skipped）。
+
+后续改动需保持：新增身份依赖时跑 `tests/shared/test_auth_dependencies.py` 确认 re-export
+仍是同一函数对象；学情/助教接入鉴权后复跑本目录与 acceptance。
 - 验收侧、self_practice 均已修复清零（组长/志豪）
 
 ## 四、复现注意

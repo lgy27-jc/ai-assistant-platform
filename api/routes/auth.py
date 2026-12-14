@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field
 
-from shared.common.exception import UnauthorizedError
+from shared.infrastructure.auth.dependencies import bearer_token
 from shared.infrastructure.auth.mbz_identity import login, verify_token
 from shared.infrastructure.auth.mbz_sync import sync_after_login
 from shared.infrastructure.config import get_settings
@@ -38,19 +38,6 @@ class LoginData(BaseModel):
 class IdentityData(BaseModel):
     studentId: str
     nickname: str = ""
-
-
-def _bearer(authorization: str | None, token_header: str | None) -> str:
-    value = (token_header or "").strip()
-    if not value and authorization:
-        parts = authorization.split(None, 1)
-        if len(parts) == 2 and parts[0].lower() == "bearer":
-            value = parts[1].strip()
-        elif len(parts) == 1:
-            value = parts[0].strip()
-    if not value:
-        raise UnauthorizedError("缺少登录凭证")
-    return value
 
 
 @router.post("/auth/login", response_model=ApiResponse[LoginData], summary="码帮主学院登录")
@@ -102,7 +89,7 @@ def auth_me(
     token: str | None = Header(default=None, alias="token"),
 ) -> dict:
     settings = get_settings()
-    credential = _bearer(authorization, token)
+    credential = bearer_token(authorization, token)
     identity = verify_token(credential, settings=settings)
     return ok(
         IdentityData(studentId=identity.studentId, nickname=identity.nickname).model_dump()

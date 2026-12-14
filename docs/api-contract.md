@@ -186,6 +186,10 @@ GET  /api/v1/auth/me        Authorization: Bearer <token>（或 token 请求头�
 
 ## 3. 学情分析（learning_analytics · 仕麒）
 
+身份约定：学情接口与练习接口共用同一套 token 校验（`Authorization: Bearer <token>`）。
+匿名或无 token → `401/40100`；token 身份与路径 `studentId` 不一致 → `403/40300`；
+一致 → 200。`studentId` 最终以 token 为准（码帮主 user id），客户端自报值只做一致性校验。
+
 ### GET /api/v1/analytics/student/{studentId}
 
 ```json
