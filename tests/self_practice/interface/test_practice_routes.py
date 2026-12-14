@@ -6,7 +6,9 @@ import pytest
 from sqlalchemy import select
 
 from composition.dependencies import grading_adapter_dep, question_adapter_dep
+from contexts.self_practice.interface.dependencies import get_identity
 from shared.common.util.date_util import utcnow
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from shared.infrastructure.db.models.business import PracticeAnswer, PracticeSession
 from shared.infrastructure.db.models.sync_cache import (
     Course,
@@ -62,6 +64,13 @@ def _override(client, generator: FakeQuestionGen, grading: FakeGrading) -> None:
     client.app.dependency_overrides[grading_adapter_dep] = lambda: grading
 
 
+@pytest.fixture(autouse=True)
+def _fake_identity(client):
+    """路由测试默认以 stu_1 登录；鉴权用例可在测试内覆盖/移除。"""
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="stu_1")
+    yield
+
+
 def test_available_videos_route(client, db_session):
     _seed(db_session)
     _override(client, FakeQuestionGen(), FakeGrading())
@@ -70,6 +79,56 @@ def test_available_videos_route(client, db_session):
     assert body["code"] == 0
     # 默认全部视频视为已看完，不再按 student_video_progress 过滤。
     assert [video["videoId"] for video in body["data"]["videos"]] == ["v1", "v2"]
+
+
+def test_requires_login(client):
+    """没有 token 时不能靠客户端 studentId 放行。"""
+    client.app.dependency_overrides.pop(get_identity, None)
+
+    response = client.get("/api/v1/practice/courses", params={"studentId": "stu_1"})
+
+    assert response.status_code == 401
+    assert response.json()["code"] == 40100
+
+
+def test_claimed_student_id_must_match_token(client, db_session):
+    _seed(db_session)
+    _override(client, FakeQuestionGen(), FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "studentId": "other",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+
+
+def test_token_identity_governs_purchase(client, db_session):
+    """已购准入以 token 身份为准，而不是请求体里的 studentId。"""
+    _seed(db_session)
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(
+        studentId="other"
+    )
+    generator = FakeQuestionGen()
+    _override(client, generator, FakeGrading())
+
+    response = client.post(
+        "/api/v1/practice/generate",
+        json={
+            "courseId": "c_1",
+            "courseDocument": "# 内容",
+            "videos": [{"videoId": "v1"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == 40300
+    assert generator.calls == []
 
 
 def test_generate_rejects_unpurchased_course(client, db_session):

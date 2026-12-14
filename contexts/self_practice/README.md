@@ -33,6 +33,18 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 
 统一响应 `{code,message,data,traceId}`，字段与 `docs/api-contract.md` §4 对齐。
 
+### 鉴权
+
+所有 `/api/v1/practice/*` 接口都要求码帮主 token：
+
+- 请求头 `Authorization: Bearer <token>`，兼容 `token` 请求头；
+- 服务端用 `verify_token()` 反问码帮主 `getMemberInfo`，得到可信 `studentId`；
+- 请求体/Query 里的 `studentId` 可选；传了且与 token 身份不一致 → 403/40300；
+- 缺失/失效 token → 401/40100。
+
+前端尚未接入 token 前，页面请求会被 401 拒绝；测试通过 override `get_identity`
+提供假身份（见 `tests/self_practice/interface/`）。
+
 ## 关键业务规则
 
 0. **只有已购课程可以出题/考试**：`POST /generate` 与 `POST /chapter-exam` 在配额与
@@ -66,6 +78,8 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
 9. **自主练习章节归属**：仅当请求的全部视频都能在本地缓存或外部已购目录核验、
    章节 ID 非空白且一致时，才记录会话章节。否则保留题目自身的来源，
    无来源题只计入学情总体成绩。
+10. **身份以 token 为准**：`get_identity` 从请求头校验 token 并解析 `studentId`；
+    出题/考试准入、已购查询、会话归属和读侧查询都使用该值，不再信任客户端自报值。
 
 ## 与外部课程接口的关系
 

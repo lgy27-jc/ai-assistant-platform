@@ -17,8 +17,10 @@ from fastapi import APIRouter, Depends, Query
 from contexts.self_practice.application.service import PracticeService
 from contexts.self_practice.interface.dependencies import (
     get_grading_service,
+    get_identity,
     get_practice_service,
     get_read_service,
+    resolve_student_id,
 )
 from contexts.self_practice.interface.schemas import (
     ChapterExamRequest,
@@ -26,6 +28,7 @@ from contexts.self_practice.interface.schemas import (
     GradeRequest,
 )
 from contracts.practice import VideoRef, VideoSummary
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from shared.infrastructure.web import ok
 
 router = APIRouter()
@@ -33,19 +36,21 @@ router = APIRouter()
 
 @router.get("/courses")
 def courses(
+    identity: MbzIdentity = Depends(get_identity),
     studentId: str | None = Query(default=None),
     service: PracticeService = Depends(get_read_service),
 ) -> dict[str, Any]:
     """已购课程列表（FR-010 / FR-036 第一步）。
 
     数据来自既有课程系统（`getUsersCourseList`），credential 由后端配置；
-    `studentId` 仅用于日志留痕与前端调用习惯，不参与鉴权。
+    实际身份取自 token，`studentId` 仅用于兼容旧调用且必须与 token 一致。
     """
-    return ok(service.list_courses(studentId)).model_dump()
+    return ok(service.list_courses(resolve_student_id(identity, studentId))).model_dump()
 
 
 @router.get("/available-videos")
 def available_videos(
+    identity: MbzIdentity = Depends(get_identity),
     studentId: str | None = Query(default=None),
     courseId: str | None = Query(default=None),
     scope: Literal["completed", "course"] = Query(
@@ -58,29 +63,36 @@ def available_videos(
     service: PracticeService = Depends(get_read_service),
 ) -> dict[str, Any]:
     return ok(
-        service.available_videos(studentId, courseId, scope=scope)
+        service.available_videos(
+            resolve_student_id(identity, studentId), courseId, scope=scope
+        )
     ).model_dump()
 
 
 @router.get("/history")
 def history(
-    studentId: str = Query(..., min_length=1),
+    identity: MbzIdentity = Depends(get_identity),
+    studentId: str | None = Query(default=None),
     sessionType: Literal["practice", "chapter_exam"] | None = Query(default=None),
     service: PracticeService = Depends(get_read_service),
 ) -> dict[str, Any]:
     return ok(
-        service.history(student_id=studentId, session_type=sessionType)
+        service.history(
+            student_id=resolve_student_id(identity, studentId),
+            session_type=sessionType,
+        )
     ).model_dump()
 
 
 @router.post("/generate")
 def generate(
     payload: GeneratePracticeRequest,
+    identity: MbzIdentity = Depends(get_identity),
     service: PracticeService = Depends(get_practice_service),
 ) -> dict[str, Any]:
     return ok(
         service.generate_practice(
-            student_id=payload.studentId,
+            student_id=resolve_student_id(identity, payload.studentId),
             course_id=payload.courseId,
             course_document=payload.courseDocument,
             videos=[VideoRef(videoId=video.videoId) for video in payload.videos],
@@ -91,12 +103,13 @@ def generate(
 @router.post("/grade")
 def grade(
     payload: GradeRequest,
+    identity: MbzIdentity = Depends(get_identity),
     service: PracticeService = Depends(get_grading_service),
 ) -> dict[str, Any]:
     return ok(
         service.grade(
             practice_id=payload.practiceId,
-            student_id=payload.studentId,
+            student_id=resolve_student_id(identity, payload.studentId),
             answers=[(answer.questionId, answer.answer) for answer in payload.answers],
         )
     ).model_dump()
@@ -105,11 +118,12 @@ def grade(
 @router.post("/chapter-exam")
 def chapter_exam(
     payload: ChapterExamRequest,
+    identity: MbzIdentity = Depends(get_identity),
     service: PracticeService = Depends(get_practice_service),
 ) -> dict[str, Any]:
     return ok(
         service.generate_chapter_exam(
-            student_id=payload.studentId,
+            student_id=resolve_student_id(identity, payload.studentId),
             chapter_id=payload.chapterId,
             course_id=payload.courseId,
             course_title=payload.courseTitle,
@@ -128,9 +142,13 @@ def chapter_exam(
 @router.get("/{practiceId}")
 def detail(
     practiceId: str,
-    studentId: str = Query(..., min_length=1),
+    identity: MbzIdentity = Depends(get_identity),
+    studentId: str | None = Query(default=None),
     service: PracticeService = Depends(get_read_service),
 ) -> dict[str, Any]:
     return ok(
-        service.get_detail(practice_id=practiceId, student_id=studentId)
+        service.get_detail(
+            practice_id=practiceId,
+            student_id=resolve_student_id(identity, studentId),
+        )
     ).model_dump()

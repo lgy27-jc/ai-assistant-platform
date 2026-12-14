@@ -12,6 +12,8 @@ from collections import Counter
 import pytest
 
 from composition.dependencies import grading_adapter_dep
+from contexts.self_practice.interface.dependencies import get_identity
+from shared.infrastructure.auth.mbz_identity import MbzIdentity
 from tests.exam_paper_generation.infrastructure.test_adapter import (
     CONTENT,
     _chapter_responder,
@@ -19,6 +21,12 @@ from tests.exam_paper_generation.infrastructure.test_adapter import (
 )
 from tests.self_practice.application.test_practice_service import FakeGrading
 from tests.self_practice.interface.test_practice_routes import _seed
+
+
+@pytest.fixture(autouse=True)
+def _fake_identity(client):
+    client.app.dependency_overrides[get_identity] = lambda: MbzIdentity(studentId="stu_1")
+    yield
 
 
 def test_generate_endpoint_wires_real_question_adapter(client, db_session, fake_llm):
