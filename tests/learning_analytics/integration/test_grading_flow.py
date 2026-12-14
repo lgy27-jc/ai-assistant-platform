@@ -180,6 +180,106 @@ def test_model_error_log_matches_request_trace(client, paper, fake_llm, caplog):
         assert event["exception"] == "ConnectionError"
 
 
+@pytest.fixture
+def pilot_paper(monkeypatch, request):
+    monkeypatch.setenv("GRADING_RUBRIC_PILOT", "true")
+    reset_caches()
+    return request.getfixturevalue("paper")
+
+
+def test_pilot_scores_and_stores_verdicts_with_the_frozen_rubric(client, pilot_paper, fake_llm, db_session):
+    paper = pilot_paper
+    essay_id = paper["answers"][1]["questionId"]
+    snapshot = db_session.get(PracticeQuestion, essay_id)
+    assert snapshot.content["gradingRubric"]["items"] == [{"id": "p1", "criterion": "要点", "weight": 1}]
+    paper["answers"][1]["answer"] = "要点"
+    paper["answers"][3]["answer"] = "条件"
+    fake_llm.set_responses([
+        '{"verdicts":[{"id":"p1","satisfied":true,"evidence":"要点"}],"diagnosticScore":0}',
+        '{"verdicts":[{"id":"p1","satisfied":false}],"diagnosticScore":100}',
+    ])
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert response.status_code == 200
+    results = response.json()["data"]["results"]
+    assert [item["score"] for item in results] == [40, 40, 5, 0]
+    assert "rubricResult" not in response.text
+    detail = client.get(f"{PRACTICE}/{paper['practiceId']}?studentId=flow")
+    assert detail.json()["data"]["items"][1]["score"] == 40
+    assert "gradingRubric" not in detail.text and "rubricResult" not in detail.text
+    row = db_session.scalar(select(PracticeAnswer).where(PracticeAnswer.questionId == essay_id))
+    assert row.rubricResult["diagnosticMismatch"] is True
+    assert row.rubricResult["attempts"][0]["modelRequested"] == "fake"
+    assert row.rubricResult["items"] == [{"id": "p1", "weight": 1, "satisfied": True, "quote": "要点"}]
+
+
+def test_all_four_types_score_full_credit_from_the_same_saved_paper(client, pilot_paper, fake_llm, db_session):
+    for item in pilot_paper["answers"]:
+        snapshot = db_session.get(PracticeQuestion, item["questionId"])
+        reference = snapshot.referenceAnswer
+        item["answer"] = (
+            "。".join(reference)
+            if snapshot.questionType in {"essay", "scenario"} and isinstance(reference, list)
+            else reference
+        )
+    fake_llm.set_responses([
+        '{"verdicts":[{"id":"p1","satisfied":true,"evidence":"要点"}]}',
+        '{"verdicts":[{"id":"p1","satisfied":true,"evidence":"条件"}]}',
+    ])
+    response = client.post(f"{PRACTICE}/grade", json=pilot_paper)
+    assert response.status_code == 200
+    result = response.json()["data"]
+    assert (result["totalScore"], result["correctCount"]) == (100, 4)
+    assert [item["score"] for item in result["results"]] == [40, 40, 10, 10]
+
+
+def test_pilot_retries_missing_ids_and_invented_evidence_without_deducting_points(
+    client, pilot_paper, fake_llm, db_session,
+):
+    paper = pilot_paper
+    essay_id = paper["answers"][1]["questionId"]
+    paper["answers"][1]["answer"] = "数值为 2。"
+    paper["answers"].pop()
+    fake_llm.set_responses([
+        '{"verdicts":[]}',
+        '{"verdicts":[{"id":"p1","satisfied":true,"evidence":"-2"}]}',
+    ])
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert response.status_code == 200
+    result = response.json()["data"]["results"][1]
+    assert result["score"] is None and result["needsManualReview"]
+    row = db_session.scalar(select(PracticeAnswer).where(PracticeAnswer.questionId == essay_id))
+    assert row.rubricResult["outcome"] == "incomplete"
+    assert [attempt["status"] for attempt in row.rubricResult["attempts"]] == ["invalid", "invalid"]
+    assert len(fake_llm.calls) == 2
+
+
+def test_blank_answer_cannot_hide_a_corrupt_reference(client, paper, db_session, fake_llm):
+    essay_id = paper["answers"].pop(1)["questionId"]
+    db_session.get(PracticeQuestion, essay_id).referenceAnswer = [{"错误": "结构"}]
+    db_session.commit()
+    response = client.post(f"{PRACTICE}/grade", json=paper)
+    assert (response.status_code, response.json()["code"]) == (500, 50000)
+    assert not db_session.scalars(select(PracticeAnswer)).all()
+    assert not fake_llm.calls
+    assert db_session.get(PracticeSession, paper["practiceId"]).status == "in_progress"
+
+
+def test_invalid_generated_reference_is_rejected_before_any_session_is_written(client, db_session):
+    class BadPaper(FixedPaper):
+        def generate_by_video(self, **kwargs):
+            questions = super().generate_by_video(**kwargs)
+            questions[1].referenceAnswer = ["要点", {"错误": "结构"}]
+            return questions
+
+    client.app.dependency_overrides[question_adapter_dep] = BadPaper
+    response = client.post(f"{PRACTICE}/generate", json={
+        "studentId": "flow", "videos": [{"videoId": "v"}], "courseDocument": "固定测试输入",
+    })
+    assert (response.status_code, response.json()["code"]) == (503, 50001)
+    assert not db_session.scalars(select(PracticeSession)).all()
+    assert not db_session.scalars(select(PracticeQuestion)).all()
+
+
 class SnapshotConvertedToManual(AssertionError):
     """K01 only: the practice service silently persisted an invalid snapshot."""
 

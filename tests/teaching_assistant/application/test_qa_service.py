@@ -124,6 +124,24 @@ def test_hit_generates_answer_with_sources():
     assert "只能依据" in llm.calls[0]["system"]
 
 
+def test_prompt_forbids_treating_examples_as_facts():
+    """课件里的示例/模拟数据不得当成事实。
+
+    踩过的坑：问「期末考试什么时候」，模型拿 `04-LangGraph.md` 里 demo 的固定返回
+    「教务系统：本课程考试时间为 11 月 15 日」当了真实答案。语料本身没错——那是教学
+    示例，错在 prompt 没区分「举例」和「事实」。这条测试锁住该约束不被顺手删掉。
+    """
+    llm = FakeLLMAdapter(["资料里只有示例数据，不是真实答案。"])
+    _service(StubRetriever([_hit()]), StubRepository(), llm).ask(
+        student_id="stu_1", question="我们期末考试什么时候？"
+    )
+
+    prompt = llm.calls[0]["prompt"]
+    assert "不是事实" in prompt
+    # 光说「别把示例当事实」不够，必须点名日期/分数这类最容易误导的取值
+    assert "日期" in prompt
+
+
 def test_saves_user_then_assistant_messages():
     llm = FakeLLMAdapter(["多态的说明。"])
     repository = StubRepository()
@@ -231,11 +249,50 @@ def test_llm_failure_raises_503_and_saves_nothing():
         raise RuntimeError("upstream timeout")
 
     repository = StubRepository()
-    service = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=boom))
+    llm = FakeLLMAdapter(responder=boom)
+    service = _service(StubRetriever([_hit()]), repository, llm)
 
     with pytest.raises(LLMUnavailableError):
         service.ask(student_id="stu_1", question="什么是多态？")
     assert repository.appended == []
+    # 需求 §11.1 要求「重试一次」：失败路径也应该是两次调用，而不是一次就放弃
+    assert len(llm.calls) == 2
+
+
+def test_llm_failure_is_retried_once_then_succeeds():
+    """第一次超时、第二次成功：用户拿到正常回答，且不因重试多写消息。"""
+    attempts: list[int] = []
+
+    def flaky(prompt: str, **kwargs: str) -> str:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("upstream timeout")
+        return "多态指同一接口在不同类型上有不同实现。"
+
+    repository = StubRepository()
+    result = _service(StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=flaky)).ask(
+        student_id="stu_1", question="什么是多态？"
+    )
+
+    assert len(attempts) == 2
+    assert result.answer.startswith("多态")
+    assert len(repository.appended) == 2  # 用户 + 助手各一条
+
+
+def test_empty_completion_also_triggers_retry():
+    """空正文同样算失败：模型偶发空响应时重试，而不是直接 503。"""
+    answers = iter(["", "多态指同一接口在不同类型上有不同实现。"])
+
+    def empty_then_ok(prompt: str, **kwargs: str) -> str:
+        return next(answers)
+
+    repository = StubRepository()
+    result = _service(
+        StubRetriever([_hit()]), repository, FakeLLMAdapter(responder=empty_then_ok)
+    ).ask(student_id="stu_1", question="什么是多态？")
+
+    assert result.answer.startswith("多态")
+    assert len(repository.appended) == 2
 
 
 def test_blank_question_is_rejected():

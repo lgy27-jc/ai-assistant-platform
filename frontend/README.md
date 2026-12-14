@@ -2,13 +2,18 @@
 
 前端使用浏览器原生模块，无需安装 npm 依赖。在仓库根目录用已安装项目依赖的 Python 环境启动后端，另开终端启动前端。
 
-```bash
-uvicorn api.main:app --host 127.0.0.1 --port 8000
-```
-
-```bash
-python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
-```
+## 页面
+| 文件 | 说明 |
+|---|---|
+| index.html | 个人中心：基本信息、学习状态、最新动态、侧栏导航 |
+| login.html | 码帮主学院账号登录；写入本地学习数据 |
+| courses.html | 本地课程快照：课程图片/封面来自本地 media |
+| account.html | 码帮主学院已购课程 / 账号登录（A 方案账户页） |
+| practice.html | 自主练习：选视频、生成题目、作答、判分 |
+| practice.html?mode=chapter | 章节考试 |
+| teaching.html | 智能助教：真实课件检索 + DeepSeek |
+| analytics.html | 学情分析 |
+| consultant.html | consultant-agent 售前顾问 |
 
 访问 [码聪学](http://127.0.0.1:5173)。首页和课程页可通过右下角的「小聪助手」咨询，个人中心提供我的课程、智能助教、两种练习和学情分析。
 

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.handlers import register_exception_handlers
 from api.routes import include_domain_routers
 from api.routes.health import router as health_router
+from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.db.session import create_all
 from shared.infrastructure.observability import (
@@ -65,6 +66,51 @@ def check_llm_configuration(settings: Settings) -> None:
         logger.error(f"不支持的 LLM_PROVIDER={provider!r}：只能是 deepseek 或 fake（测试）")
 
 
+def has_mbz_purchased_credentials(settings: Settings | None = None) -> bool:
+    """是否已配置真实已购凭据（token 或账号密码）。"""
+    settings = settings or get_settings()
+    return bool(
+        (settings.mbz_token or "").strip()
+        or (
+            (settings.mbz_member_mobile or "").strip()
+            and (settings.mbz_member_password or "").strip()
+        )
+    )
+
+
+def install_course_catalog(app: FastAPI, settings: Settings) -> bool:
+    """组长侧装配：按凭据情况注入正确的课程目录，不修改组员代码。
+
+    - 有凭据：注入 ``PurchasedMbzCourseCatalog``，走真实登录 + 课程级响应 +
+      课程详情，修复组员客户端"把课程当视频"的旧假设；一次登录缓存 token。
+    - 无凭据：注入 ``PublicMbzCourseCatalog``，免登录拿真实课件内容。
+    - 开关关闭：保持组员原客户端（测试默认关闭，避免触网）。
+    """
+    if not settings.mbz_public_catalog_enabled:
+        return False
+
+    if has_mbz_purchased_credentials(settings):
+        from composition.purchased_catalog import PurchasedMbzCourseCatalog
+
+        catalog = PurchasedMbzCourseCatalog(settings)
+        mode = "purchased"
+    else:
+        from composition.course_catalog import PublicMbzCourseCatalog
+
+        catalog = PublicMbzCourseCatalog(
+            settings, cache_ttl=settings.mbz_public_catalog_cache_minutes * 60
+        )
+        mode = "public"
+
+    app.dependency_overrides[get_course_client] = lambda: catalog
+    logger.info(
+        "MBZ course catalog injected",
+        mode=mode,
+        base_url=settings.course_api_base_url or settings.mbz_base_url,
+    )
+    return True
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(logging.DEBUG if settings.debug else logging.INFO)
@@ -92,6 +138,7 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+    install_course_catalog(app, settings)
 
     app.include_router(health_router)
     app.include_router(health_router, prefix="/api/v1")

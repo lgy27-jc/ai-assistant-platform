@@ -25,13 +25,15 @@ _loaded_lock = threading.Lock()
 def get_client(uri: str) -> Any:
     """按 URI 复用 MilvusClient（本地 Lite 与服务共用同一 API）。
 
-    Windows 注意：pymilvus 在 import 时会读取环境变量 `MILVUS_URI` 并尝试按
-    `http(s)://host` 解析；而本项目用同名变量存本地 Lite 路径（如 `C:\\data\\milvus.db`），
-    会直接抛 ConnectionConfigException。因此导入期间临时摘掉该变量，导入后再还原。
+    Windows 注意：pymilvus 在 import 时通过 python-dotenv 读取 `.env` 的 `MILVUS_URI`，
+    并按 `http(s)://host` 解析；本项目用同名变量存本地 Lite 路径（如 `./milvus.db`），
+    会直接抛 ConnectionConfigException。导入期间把它临时替换成合法的 HTTP URI，
+    导入后再还原；真正的本地路径仍由下面的 `MilvusClient(uri=uri)` 显式传入。
     """
     import os
 
-    saved_uri = os.environ.pop("MILVUS_URI", None)
+    saved_uri = os.environ.get("MILVUS_URI")
+    os.environ["MILVUS_URI"] = "http://127.0.0.1:19530"
     try:
         from pymilvus import MilvusClient
     except ImportError as exc:  # pragma: no cover
@@ -39,7 +41,9 @@ def get_client(uri: str) -> Any:
             "向量库需要 pymilvus；开发态还需安装 milvus-lite（见 requirements.txt）"
         ) from exc
     finally:
-        if saved_uri is not None:
+        if saved_uri is None:
+            os.environ.pop("MILVUS_URI", None)
+        else:
             os.environ["MILVUS_URI"] = saved_uri
     return MilvusClient(uri=uri)
 

@@ -77,6 +77,11 @@ python -m contexts.teaching_assistant.infrastructure.ingest
 
 > Windows 项目路径含中文时，Milvus Lite/faiss 建索引会失败；请把 `.env` 的
 > `MILVUS_URI` 指向纯 ASCII 路径，例如 `C:\Users\Windows\mbz-data\milvus.db`。
+>
+> **`MILVUS_URI` 指向的目录是助教向量库，不是缓存**：清理 `*.db` / `__pycache__` 时
+> 绝对不要删除它。删掉后助教检索不到任何课件，会固定回答「无法回答」。
+> 误删后执行 `python -m contexts.teaching_assistant.infrastructure.ingest` 重建
+> （CPU 上约需 10–20 分钟，BGE-M3 首次运行还要下载约 2GB 模型）。
 
 ---
 
@@ -203,13 +208,28 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 
 **不要**自己 import `exam_paper_generation` / `exam_grading`。
 
-### 5.12 外部课程与销售配置
+### 5.12 外部课程与销售配置（2026-12-12 实测更新）
 
-- 自主练习的 `GET /practice/courses` 依赖 MBZ 账号/token：
-  `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD`，或 `MBZ_TOKEN`；
-- 未配置时返回 502，本地缓存只兜底视频，不兜底已购课程；
-- 销售本地演示建议 `SALES_FAQ_MODE=markdown`；生产用 DenseFaq 时保持为空；
-- 完整变量见 [.env.example](.env.example)。
+- **已购模式（配置了 MBZ 凭据时自动启用）**：组长在 `api/main.py` 注入
+  `composition/purchased_catalog.py`。实测码帮主学院真实响应：
+  `POST /educenter/member/login` 返回 `data.token`；
+  `POST /eduservice/coursefront/getUsersCourseList/1/8` 返回 `data.items`，
+  每项是**课程级**对象（id/title/duration/lessonNum），不是视频行；
+  视频必须再调 `GET /eduservice/coursefront/getFrontCourseInfo/{courseId}`
+  取 `data.videoList`（含 `duration` 秒、`summary`、`courseDocument`）。
+  组员原 `MbzCourseClient` 按旧假设解析 `videoList`，会返回 0 门课且视频无正文；
+  组长侧适配器修正此问题，**未改组员代码**。
+  token 与课程快照各缓存 30 分钟；一次登录覆盖整个进程，避免多次登录触发风控。
+- **公共目录（无凭据）**：注入 `composition/course_catalog.py`，免登录拿真实课件内容，
+  但不代表"已购"，仅适合演示/联调。
+- 开关：`MBZ_PUBLIC_CATALOG_ENABLED=false` 关闭装配（测试默认关闭）；
+  `MBZ_TOKEN` / `MBZ_MEMBER_MOBILE` + `MBZ_MEMBER_PASSWORD` 任一存在即走已购模式；
+  `MBZ_TOKEN_TTL_MINUTES` 控制 token 缓存（默认 30 分钟）。
+- 销售本地演示建议 `SALES_FAQ_MODE=markdown`；完整变量见 [.env.example](.env.example)。
+- 真实数据冒烟：`MBZ_LIVE_SMOKE=1 pytest tests/composition/test_live_mbz_smoke.py -q`；
+  快速检查：`python -m scripts.check_llm`（真实 DeepSeek）、`python -m scripts.check_mbz`（课程目录）。
+- 2026-12-12 实测结论：账号可正常登录；`/practice/generate` 用真实已购课件 +
+  真实 DeepSeek 生成 14 题（indefinite / essay / scenario），链路可用。
 
 ---
 
