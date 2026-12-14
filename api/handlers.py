@@ -12,7 +12,7 @@ from shared.common.exception.base import AppException
 from shared.common.exception.codes import ErrorCode
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.observability.logging import get_logger
-from shared.infrastructure.observability.tracing import trace_id
+from shared.infrastructure.observability.tracing import TRACE_HEADER, trace_id
 from shared.infrastructure.web.response import ApiResponse
 
 logger = get_logger(__name__)
@@ -30,12 +30,19 @@ _HTTP_STATUS_TO_CODE = {
 }
 
 
-def _response(status_code: int, code: int, message: str, data: Any = None) -> JSONResponse:
+def _response(
+    status_code: int,
+    code: int,
+    message: str,
+    data: Any = None,
+    *,
+    trace_id_override: str | None = None,
+) -> JSONResponse:
     payload = ApiResponse(
         code=int(code),
         message=message,
         data=data,
-        traceId=trace_id.get(),
+        traceId=trace_id_override if trace_id_override is not None else trace_id.get(),
     ).model_dump()
     # 必须经过 jsonable_encoder：data 里可能含 datetime / Decimal / BaseModel
     return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
@@ -82,5 +89,16 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         # 隐藏内部实现细节，仅记录结构化日志供排查。
-        logger.exception("unhandled exception", path=request.url.path, error=str(exc))
-        return _response(500, ErrorCode.INTERNAL, "系统繁忙，请稍后再试")
+        # 未捕获异常冒泡到 ServerErrorMiddleware（在 TraceIdMiddleware 外层）时，
+        # ContextVar 已 reset，trace 从 scope["state"] 取（TraceIdMiddleware 写入）。
+        logger.exception(
+            "unhandled exception", path=request.url.path, error=str(exc), trace_id=trace_id.get()
+        )
+        response_trace = getattr(request.state, "trace_id", "") or trace_id.get()
+        response = _response(
+            500, ErrorCode.INTERNAL, "系统繁忙，请稍后再试", trace_id_override=response_trace
+        )
+        if response_trace:
+            # 异常绕过 TraceIdMiddleware 的 send_with_trace，这里补回响应头。
+            response.headers[TRACE_HEADER] = response_trace
+        return response

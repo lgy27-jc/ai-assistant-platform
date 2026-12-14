@@ -30,6 +30,10 @@ class TraceIdMiddleware:
 
         request_trace = Headers(scope=scope).get(self.header_name) or uuid.uuid4().hex
         token = trace_id.set(request_trace)
+        # 写入 scope["state"]：未捕获异常冒泡到外层 ServerErrorMiddleware 时，
+        # contextvar 已 reset，但 request.state 仍可取到 trace，保证 500 响应也能关联。
+        state = scope.setdefault("state", {})
+        state["trace_id"] = request_trace
 
         async def send_with_trace(message: Message) -> None:
             if message["type"] == "http.response.start":
