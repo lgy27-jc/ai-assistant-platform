@@ -29,19 +29,25 @@ def _decide(req):
         return {"action": "out_of_scope"}
     if "2 天能看完吗" in message or "多久能学完" in message or "每天能学" in message:
         plan = {"action": "duration", "duration_mode": "study_days"}
-        if "Python 基础" in message:
-            plan["course"] = "Python 基础"
+        if "JavaSE 第一部分" in message:
+            plan["course"] = "JavaSE 第一部分"
         if "30 分钟" in message:
             plan["daily_minutes"] = 30
         return plan
     if "多少分钟" in message:
-        return {"action": "duration", "duration_mode": "course_time", "course": "Python 基础"}
+        return {"action": "duration", "duration_mode": "course_time", "course": "JavaSE 第一部分"}
     if "包就业" in message:
         return {"action": "employment"}
     if "简历" in message or "模拟面试" in message:
         return {"action": "faq", "query": "就业指导 简历修改 模拟面试"}
     if "不留" in message:
         return {"action": "respond", "declined_contact": True}
+    if message == "全部课程":
+        return {"action": "list_courses"}
+    if message.startswith("查课 "):
+        return {"action": "course_detail", "course": message[3:]}
+    if message.isdigit() and len(message) > 4:
+        return {"action": "course_detail", "course": message}
     if req["selected_option"] or message.isdigit() or "实战课程" in message:
         choice = {"action": "choose"}
         if message.isdigit():
@@ -49,10 +55,12 @@ def _decide(req):
         elif not req["selected_option"]:
             choice["query"] = message
         return choice
+    if message == "Java基础":
+        return {"action": "catalog", "job": message}
     if "后端工程师" in message:
         return {"action": "catalog", "job": "be_python"}
     if message == "后端开发":
-        return {"action": "catalog", "direction": "backend"}
+        return {"action": "catalog", "direction": message}
     if message in {"想学编程", "你好"}:
         return {"action": "catalog"}
     if "试听" in message or "怎么申请" in message:

@@ -5,21 +5,19 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.rules import redact_contacts
-from contexts.sales_assistant.infrastructure.catalog import CourseCatalog
+from contexts.sales_assistant.infrastructure.catalog import CourseCatalog, local_tree
 from contexts.sales_assistant.infrastructure.faq import MarkdownFaq, load_faq
 from shared.infrastructure.config import Settings
+from shared.infrastructure.db.base import utcnow
 from shared.infrastructure.db.models import Course
 from shared.infrastructure.http import HttpClient
-from shared.infrastructure.testing import build_test_engine
 
 
 @pytest.mark.parametrize("timeout", [True, False])
-def test_course_empty_or_retry_and_fallback(monkeypatch, timeout, synthetic_course_tree):
+def test_course_empty_or_retry_and_fallback(monkeypatch, db_session, timeout):
     monkeypatch.setattr("shared.infrastructure.http.client.time.sleep", lambda _: None)
-    engine = build_test_engine("sqlite://")
     settings = Settings(course_api_base_url="http://courses.test", course_api_timeout=0.01)
     calls = []
 
@@ -29,25 +27,27 @@ def test_course_empty_or_retry_and_fallback(monkeypatch, timeout, synthetic_cour
             raise httpx.ReadTimeout("test timeout", request=request)
         return httpx.Response(200, json={"code": 0, "data": {"courses": []}})
 
-    with Session(engine) as db:
-        db.add(Course(courseId="c_python", title="Python 基础"))
-        db.commit()
-        catalog = CourseCatalog(
-            db,
-            settings,
-            client=lambda: HttpClient(
-                settings.course_api_base_url, transport=httpx.MockTransport(respond), retries=1
-            ),
-        )
-        direction, job = synthetic_course_tree.job("be_python")
-        job = job.model_copy(update={"courseIds": ("remote-course-id",)})
-        result = catalog.courses(direction, job)
-        assert calls == [
-            ("/getFrontCourseList", {"directionId": "backend", "jobId": "be_python"})
-        ] * (2 if timeout else 1)
-        assert result.degraded == timeout
-        assert [course.courseId for course in result.items] == (["c_python"] if timeout else [])
-    engine.dispose()
+    db_session.add(
+        Course(courseId="1473766052560158722", title="JavaSE 第一部分", syncedAt=utcnow())
+    )
+    db_session.commit()
+    catalog = CourseCatalog(
+        db_session,
+        settings,
+        client=lambda: HttpClient(
+            settings.course_api_base_url, transport=httpx.MockTransport(respond), retries=1
+        ),
+    )
+    direction, job = local_tree().job("1934275036285415426")
+    job = job.model_copy(update={"courseIds": ("remote-course-id",)})
+    result = catalog.courses(direction, job)
+    assert calls == [("/getFrontCourseList", {"directionId": direction.id, "jobId": job.id})] * (
+        2 if timeout else 1
+    )
+    assert result.degraded == timeout
+    assert [course.courseId for course in result.items] == (
+        ["1473766052560158722"] if timeout else []
+    )
 
 
 @pytest.mark.parametrize(

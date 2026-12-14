@@ -48,8 +48,14 @@ class FiveCourseCatalog:
     def courses(self, direction, job, *, use_local=False):
         return CatalogCourses(items=self.items)
 
-    def lookup(self, name_or_id):
-        return tuple(c for c in self.items if name_or_id in {c.courseId, c.title})
+    def lookup(self, query, *, by_id=False):
+        return CatalogCourses(
+            items=tuple(
+                c
+                for c in self.items
+                if query == c.courseId or not by_id and (not query or query in c.title)
+            )
+        )
 
 
 class EmptyFaq:
@@ -229,3 +235,141 @@ def test_concurrent_resubmits_share_one_receipt(demo_db):
     assert len({result.leadId for result in results}) == 1
     assert len(demo_db.scalars(select(LeadTouch)).all()) == 2
     assert len(demo_db.scalars(select(Lead)).all()) == 1
+
+
+class DirectCatalog(FiveCourseCatalog):
+    """模拟分类服务不可用时，公开课程查询仍可使用。"""
+
+    items = (
+        CourseInfo(courseId="1534780243352064002", title="C++ 实战", durationMinutes=60),
+        CourseInfo(courseId="1507211985778499586", title="每章作业详解", durationMinutes=90),
+        CourseInfo(courseId="1585545070953107457", title="每章作业详解", durationMinutes=120),
+    )
+
+    def load_tree(self):
+        pytest.fail("明确查课和历史课程选择不能调用分类服务")
+
+    def courses(self, direction, job, *, use_local=False):
+        pytest.fail("不应根据旧岗位过滤课程")
+
+
+def test_direct_query_replaces_old_job_and_keeps_refusal_in_lead(demo_db):
+    app = service(demo_db)
+    app.chat(turn("Python 后端工程师"))
+    app.chat(turn("暂时不留"))
+    app.catalog = DirectCatalog()
+    result = app.chat(turn("查课 C++"))
+    assert [item.courseId for item in result.courses] == ["1534780243352064002"]
+    assert result.job is result.direction is None
+    assert "手机号" not in result.answer
+    assert "2 天" in app.chat(turn("每天能学 30 分钟")).answer
+    assert app.repository.load("w1", "visitor").focus.declinedContact
+    assert app.chat(turn("13800008899")).leadCaptured
+    touch = demo_db.scalars(select(LeadTouch)).one()
+    assert touch.job_id is touch.direction_id is None
+    assert touch.course_id == result.courses[0].courseId
+
+
+@pytest.mark.parametrize("method", ["click", "number"])
+def test_duplicate_titles_resolve_by_snapshot_id_even_when_reordered(demo_db, method):
+    app = service(demo_db)
+    catalog = DirectCatalog()
+    app.catalog = catalog
+    result = app.chat(turn("查课 每章作业详解"))
+    table = result.table
+    assert table.kind == "course" and table.jobId is None
+    assert [row.itemId for row in table.rows] == ["1507211985778499586", "1585545070953107457"]
+    catalog.items = tuple(reversed(catalog.items))
+    selection = Selection(tableId=table.tableId, itemId=table.rows[1].itemId)
+    chosen = app.chat(turn("2") if method == "number" else turn("其他名称", selection=selection))
+    assert [item.courseId for item in chosen.courses] == ["1585545070953107457"]
+    assert "4 天" in app.chat(turn("每天能学 30 分钟")).answer
+    assert app.chat(turn("1534780243352064002")).courses[0].title == "C++ 实战"
+    catalog.items = catalog.items[1:]
+    stale = app.chat(turn("C++ 实战", selection=selection))
+    assert stale.courses == () and "重新选择" in stale.answer
+    assert app.repository.load("w1", "visitor").focus.courseId == "1534780243352064002"
+
+
+def test_faq_outage_keeps_original_redacted_question_across_turns(demo_db):
+    from shared.common.exception import ExternalServiceError
+
+    class FailedFaq:
+        def search(self, query):
+            raise ExternalServiceError()
+
+    repo = SalesRepository(demo_db)
+    model = FakeLLMAdapter(
+        [
+            '{"action":"faq","query":"退款政策"}',
+            '{"action":"respond"}',
+            '{"answer":"可以无条件退款。"}',
+        ]
+    )
+    app = SalesService(repo, FiveCourseCatalog(), FailedFaq(), model)
+    result = app.chat(turn("请问退款时能否换手机号13800008811？"))
+    assert "暂时无法核实" in result.answer and result.handoffAvailable
+    assert not result.faqSources and not result.leadCaptured
+    service(demo_db).chat(turn("帮我写一封请假信"))
+    assert service(demo_db).chat(turn("转人工")).handoffRecorded
+    assert repo.load("w1", "visitor").focus.unresolved == ("请问退款时能否换手机号[手机号已隐藏]?",)
+
+
+def test_faq_miss_does_not_hand_off_an_unrelated_follow_up(demo_db):
+    app = service(demo_db)
+    assert "暂时没查到" in app.chat(turn("全额退款政策是什么？")).answer
+    app.chat(turn("可以帮我写请假信吗"))
+    assert app.chat(turn("转人工")).handoffRecorded
+    assert app.repository.load("w1", "visitor").focus.unresolved == ("全额退款政策是什么?",)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "示例号码 13800008811，请登记我的 13800008822",
+        "13800008811 或者 13800008822",
+        "请登记朋友的手机号13800008811",
+        "不用登记，手机号是13800008811",
+        "微信 abcdefgh，微信 xiaob_22",
+    ],
+)
+def test_ambiguous_contacts_cannot_be_registered_even_if_model_requests_it(demo_db, message):
+    model = FakeLLMAdapter(
+        [
+            '{"action":"capture_lead"}',
+            '{"action":"respond"}',
+            '{"answer":"请确认您本人的联系方式。"}',
+        ]
+    )
+    app = SalesService(SalesRepository(demo_db), FiveCourseCatalog(), EmptyFaq(), model)
+    result = app.chat(turn(message))
+    assert not result.leadCaptured and demo_db.scalars(select(Lead)).all() == []
+    assert all("138000088" not in call["prompt"] for call in model.calls)
+
+
+@pytest.mark.parametrize("lead", [True, False])
+@pytest.mark.parametrize("phase", ["decision", "answer"])
+def test_timeout_preserves_only_verified_actions_and_replay(demo_db, lead, phase):
+    import json
+
+    def respond(prompt, **kwargs):
+        request = json.loads(prompt)
+        if not request["observations"]:
+            return '{"action":"capture_lead"}' if lead else '{"action":"catalog","job":"be_python"}'
+        if request["phase"] == phase:
+            raise TimeoutError()
+        return '{"action":"respond"}'
+
+    app = SalesService(
+        SalesRepository(demo_db), FiveCourseCatalog(), EmptyFaq(), FakeLLMAdapter(responder=respond)
+    )
+    message = turn("13800008811" if lead else "Python 后端工程师", key="timeout")
+    result = app.chat(message)
+    assert app.chat(message) == result
+    assert result.leadCaptured == lead
+    if lead:
+        assert "已经帮您登记好啦" in result.answer
+        assert len(demo_db.scalars(select(LeadTouch)).all()) == 1
+    else:
+        assert len(result.table.rows) == len(result.courses) == 5
+        assert "下表" in result.answer
