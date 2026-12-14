@@ -1,4 +1,5 @@
 import { empty, escape, formatDate, formatPercent, icon, notice, retry, workspace } from "./ui.js";
+import { mountMasteryTrend } from "./analytics-trend.js";
 
 function overview(profile) {
   const rate = (value) => Number.isFinite(value) ? formatPercent(value) : "—";
@@ -17,19 +18,6 @@ function overview(profile) {
     </div>`).join("")}
   </dl>
   <p class="subtle analytics-rule">待评题目暂不计入学情统计；正确率与主观题得分率只按已判作答计算。</p>`;
-}
-
-function trendMarkup(trend, courseNames) {
-  return trend.length ? `<ul class="trend-list">
-    ${trend.map(({ chapterTitle, chapterId, periodDate, accuracy }) => {
-      const name = courseNames.get(chapterId) || chapterTitle || chapterId || "未分章";
-      return `<li>
-        <div><strong>${escape(name)}</strong><small>${escape(periodDate)}</small></div>
-        ${Number.isFinite(accuracy) ? `<meter aria-label="${escape(name)}正确率" min="0" max="1" value="${Math.min(1, Math.max(0, accuracy))}"></meter>` : ""}
-        <span>${formatPercent(accuracy)}</span>
-      </li>`;
-    }).join("")}
-  </ul>` : empty("暂无章节正确率。");
 }
 
 function weakMarkup(items, courseNames) {
@@ -56,7 +44,7 @@ function details({ profile, masteryTrend = [], weakPoints = [] }, courseNames) {
   return `<div class="analytics-layout">
     <section class="analytics-panel" aria-labelledby="trend-heading">
       <h2 id="trend-heading">${icon("analytics")} 掌握趋势</h2>
-      ${trendMarkup(masteryTrend ?? [], courseNames)}
+      <div data-mastery-trend></div>
     </section>
     <section class="analytics-panel" aria-labelledby="weak-heading">
       <h2 id="weak-heading">${icon("book")} 建议复习</h2>
@@ -94,7 +82,10 @@ export function mountAnalytics(container, api) {
           // 课程目录拉取失败时只保留 courseId 映射，不影响学情主体展示。
         }
       }));
-      if (content.isConnected) content.innerHTML = overview(data.profile) + details(data, courseNames);
+      if (!content.isConnected) return;
+      content.innerHTML = overview(data.profile) + details(data, courseNames);
+      const trend = content.querySelector("[data-mastery-trend]");
+      if (trend) mountMasteryTrend(trend, data.masteryTrend ?? []);
     } catch (failure) {
       if (content.isConnected) content.innerHTML = notice(failure.message, "error") + retry("reload");
     }
