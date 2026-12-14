@@ -188,7 +188,18 @@ class ToolSession:
     def _list_courses(self, direction: Direction, job: Job, *, degraded: bool) -> dict:
         self._select_category(direction, job)
         listing = self.catalog.courses(direction, job, use_local=degraded)
-        return self._present(listing, degraded=degraded)
+        if listing.items:
+            return self._present(listing, degraded=degraded)
+
+        # 有效分类下没有可展示的课程，清除本轮之前的候选和邀约。
+        self.intent = "course_intro"
+        self.table = None
+        self.courses = ()
+        self.course_not_found = False
+        self.can_invite_contact = False
+        self.catalog_degraded = listing.degraded or degraded
+        status = "category_unavailable" if self.catalog_degraded else "empty_category"
+        return {"status": status, "degraded": self.catalog_degraded, "courses": []}
 
     def list_courses(self, _plan: Plan) -> dict:
         self._select_category()

@@ -89,6 +89,135 @@ def stream_events(response):
     ]
 
 
+def _click(client, table, name, **kwargs):
+    row = next(row for row in table["rows"] if row["name"] == name)
+    selection = {"tableId": table["tableId"], "itemId": row["itemId"]}
+    return send(client, name, selection=selection, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("direction", "job", "expected"),
+    [
+        ("前端开发", "jquery", ["VueJS深度讲解"]),
+        ("数据库开发", "数据库与JDBC", ["JDBC技术精讲(最新版本)", "MYSQL技术"]),
+        ("人工智能", "大模型公共知识", []),
+    ],
+)
+@pytest.mark.parametrize("sse", [False, True])
+def test_category_click_uses_snapshot_for_both_answer_and_cards(
+    runtime, direction, job, expected, sse
+):
+    client, engine = runtime
+    with Session(engine) as db:
+        synced_at = utcnow()
+        db.add_all(
+            Course(courseId=key, title=title, syncedAt=synced_at, durationMinutes=90)
+            for key, title in [
+                ("1486870786752380930", "VueJS深度讲解"),
+                ("1473767670588416001", "JDBC技术精讲(最新版本)"),
+                ("1928275357156421633", "MYSQL技术"),
+            ]
+        )
+        db.commit()
+    directions = body(send(client, "你好"))["table"]
+    jobs = body(_click(client, directions, direction))["table"]
+
+    model = client.app.dependency_overrides[lazy_llm_dep]().get()
+    model.calls.clear()
+    response = _click(client, jobs, job, key="category", sse=sse)
+    if sse:
+        events = stream_events(response)
+        assert events[-1][0] == "done"
+        result = events[-1][1]["data"]
+        assert (
+            "".join(data["text"] for event, data in events if event == "delta") == result["answer"]
+        )
+    else:
+        result = body(response)
+    assert body(_click(client, jobs, job, key="category")) == result
+    assert model.calls == []
+    assert [course["title"] for course in result["courses"]] == expected
+    assert result["job"] == job and not result["leadCaptured"]
+    if expected:
+        assert f"{len(expected)} 门" in result["answer"]
+        assert all(title in result["answer"] for title in expected)
+        if len(expected) == 1:
+            assert result["table"] is None and "90 分钟" in result["answer"]
+        else:
+            assert [row["name"] for row in result["table"]["rows"]] == expected
+    else:
+        assert result["table"] is None and not result["handoffAvailable"]
+        assert "暂无上架课程" in result["answer"]
+        assert not any(word in result["answer"] for word in ("手机", "微信", "联系方式", "同步"))
+        with Session(engine) as db:
+            assert db.scalar(select(func.count()).select_from(Lead)) == 0
+
+
+def test_known_course_missing_from_cache_is_not_an_empty_category(runtime):
+    client, _ = runtime
+    directions = body(send(client, "你好"))["table"]
+    jobs = body(_click(client, directions, "前端开发"))["table"]
+    result = body(_click(client, jobs, "jquery"))
+    assert result["courses"] == [] and result["handoffAvailable"]
+    assert "课程信息稍后同步" in result["answer"] and "暂无上架课程" not in result["answer"]
+    assert "手机号" not in result["answer"] and "微信" not in result["answer"]
+
+
+def test_empty_category_stops_before_another_tool_or_contact_invitation(runtime):
+    client, _ = runtime
+    model = FakeLLMAdapter(
+        [
+            '{"action":"catalog","job":"大模型公共知识"}',
+            '{"action":"course_detail","course":"JavaSE 第一部分"}',
+            '{"action":"respond"}',
+            '{"answer":"请留下手机号。","invited_contact":true}',
+        ]
+    )
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+    result = body(send(client, "大模型公共知识有哪些课？"))
+    assert len(model.calls) == 1
+    assert result["courses"] == [] and result["table"] is None
+    assert "暂无上架课程" in result["answer"] and "手机号" not in result["answer"]
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_filtered_category_without_subject_course_ids(runtime, monkeypatch, outage):
+    client, _ = runtime
+    settings = Settings(
+        environment="dev", database_url="sqlite://", course_api_base_url="http://courses.test"
+    )
+    client.app.dependency_overrides[settings_dep] = lambda: settings
+
+    def respond(request):
+        if request.url.path == "/getAllSubject":
+            jobs = [{"id": "first", "name": "新分类"}, {"id": "second", "name": "待上架"}]
+            return httpx.Response(
+                200, json={"directions": [{"id": "web", "name": "开发", "jobs": jobs}]}
+            )
+        assert request.url.path == "/getFrontCourseList"
+        assert request.url.params["directionId"] == "web"
+        if request.url.params["jobId"] == "first":
+            return httpx.Response(200, json={"courses": [{"courseId": "new", "title": "新课程"}]})
+        return httpx.Response(503) if outage else httpx.Response(200, json={"courses": []})
+
+    monkeypatch.setattr(
+        CourseCatalog,
+        "_client",
+        lambda self: HttpClient(
+            settings.course_api_base_url, transport=httpx.MockTransport(respond), retries=0
+        ),
+    )
+    directions = body(send(client, "你好"))["table"]
+    jobs = body(_click(client, directions, "开发"))["table"]
+    first = body(_click(client, jobs, "新分类"))
+    assert first["courses"][0]["courseId"] == "new" and "新课程" in first["answer"]
+    second = body(_click(client, jobs, "待上架"))
+    assert second["courses"] == [] and second["table"] is None
+    assert ("暂无上架课程" in second["answer"]) is not outage
+    assert ("课程信息稍后同步" in second["answer"]) is outage
+    assert "手机号" not in second["answer"] and "微信" not in second["answer"]
+
+
 def test_dev_startup_creates_sales_tables_for_first_greeting(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("DATABASE_URL", "sqlite://")

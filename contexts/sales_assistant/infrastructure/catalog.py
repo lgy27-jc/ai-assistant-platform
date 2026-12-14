@@ -191,7 +191,17 @@ class CourseCatalog:
         placement = local_tree().job(job.id)
         if placement is None or placement[0].id != direction.id:
             return CatalogCourses(degraded=True)
-        return self._local(ids=placement[1].courseIds, degraded=degraded)
+        # 在线分类树只提供分类 ID。只有本地完整快照才用 courseIds 判定空分类。
+        local_job = placement[1]
+        if not local_job.courseIds:
+            return CatalogCourses(
+                degraded=degraded or "courseIds" not in local_job.model_fields_set
+            )
+        listing = self._local(ids=local_job.courseIds, degraded=degraded)
+        if not listing.items:
+            # 快照有课但同步批次里找不到，不能当作官网已确认的零门课。
+            return CatalogCourses(degraded=True)
+        return listing
 
     def _available(self, items: tuple[CourseInfo, ...]) -> tuple[CourseInfo, ...]:
         # 详情接口已明确移除的课程不能被先前缓存的列表和 SQLite 快照恢复。

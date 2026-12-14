@@ -64,7 +64,7 @@ class SalesService:
             final_plan, observations = self._act(tools, dialog)
             if tools.handoff_recorded and not tools.support_provided:
                 observations.append(tools.call(Plan(action="human")))
-            response = self.agent.respond(
+            response = self._course_answer(tools, observations) or self.agent.respond(
                 {
                     **dialog,
                     "final_action": final_plan.action,
@@ -104,6 +104,40 @@ class SalesService:
             "sales chat completed", intent=committed.intent, lead_captured=committed.leadCaptured
         )
         return committed
+
+    @staticmethod
+    def _course_answer(tools: ToolSession, observations: list[dict]) -> Answer | None:
+        """用同一组已核实的课程生成文字和卡片，课时估算等问题继续由模型答复。"""
+        if not observations or tools.pending_contact:
+            return None
+        last = observations[-1]
+        if last["status"] == "category_unavailable":
+            return Answer(answer="暂时无法核实课程，请稍后重试或联系人工顾问。")
+        if last["status"] == "empty_category":
+            return Answer(answer="该分类暂无上架课程，您可以看看其他分类。")
+
+        courses = tools.courses
+        if not courses or last.get("tool") not in {
+            "catalog",
+            "choose",
+            "list_courses",
+            "course_detail",
+        }:
+            return None
+        answer = f"为您找到 {len(courses)} 门课程"
+        # 长列表在表格中展示，给课时、操作提示和邀约预留字数。
+        titles = "、".join(f"《{course.title}》" for course in courses)
+        if len(titles) <= 400:
+            answer += titles if len(courses) == 1 else f"，分别是{titles}"
+        if len(courses) == 1 and courses[0].durationMinutes:
+            answer += f"，共 {courses[0].durationMinutes} 分钟"
+        answer += "。"
+        if tools.table:
+            answer += "请从下表选择您想了解的课程。"
+        invite = tools.can_invite_contact and not tools.catalog_degraded
+        if invite:
+            answer += "如果想让顾问帮您推荐，也可以留下您的手机号或微信哦。"
+        return Answer(answer=answer, invited_contact=invite)
 
     def _reply_text(self, tools: ToolSession, response: Answer) -> tuple[str, bool]:
         answer = response.answer
@@ -194,6 +228,8 @@ class SalesService:
                 return Plan(action="respond"), observations
             seen.add(key)
             observations.append(tools.call(plan))
+            if observations[-1]["status"] in {"empty_category", "category_unavailable"}:
+                return Plan(action="respond"), observations
         observations.append({"status": "tool_step_limit"})
         return Plan(action="respond"), observations
 
