@@ -19,7 +19,7 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 - 企业级基线：**默认调用真实 DeepSeek**，删除 `auto → Fake` 回落；没 key 时启动日志报错、LLM 接口 503。
 - `FakeLLMAdapter` 只用于 pytest（`tests/conftest.py` 通过 `llm_dep` 注入），不进入开发/生产链路。
-- 开发期只用 SQLite；Docker/Alembic/MySQL 配置**保留在仓库**，上线阶段直接用（见 §9）。
+- 开发与部署**统一使用 SQLite + Milvus Lite**，不部署 MySQL（见 §9）。
 
 健康检查：`GET /health` 返回环境、版本、DB 状态、`llmProvider`、`llmConfigured`。
 
@@ -35,7 +35,7 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 | 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
 | 契约 | API v1.5.1、端口 v1.5、错误码、联调、领域清单 |
 | 跨上下文装配 | `composition/`（注入 LLM，测试可 override） |
-| 部署骨架 | Dockerfile / docker-compose / Nginx / Alembic（保留，开发期不启动） |
+| 部署骨架 | Dockerfile / docker-compose（SQLite 单库，无 MySQL）/ Nginx / Alembic / GitHub Actions CI/CD |
 
 ---
 
@@ -45,9 +45,9 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 |---|---|
 | Python | **3.10**（conda env `assistant`：`C:\Users\Windows\.conda\envs\assistant\python.exe`） |
 | Web | FastAPI 0.162.5 / Starlette 1.7.0 / Uvicorn |
-| 数据 | SQLAlchemy 2.0.59；开发 SQLite |
+| 数据 | SQLAlchemy 2.0.59；开发与部署统一 SQLite（无 MySQL 服务） |
 | LLM | `openai` SDK 2.x 直连 DeepSeek（**不依赖 langchain**） |
-| 向量 | Milvus Lite 3.2.2 + sentence-transformers 6.3 / BGE-M3 |
+| 向量 | Milvus Lite 3.2.2 + sentence-transformers 6.3；开发 BGE-M3，2G 服务器用 `bge-small-zh-v1.5` |
 | 质量 | pytest 8.4 / pytest-cov 7.1 / import-linter 2.15 / ruff 0.17 |
 
 **一键检查（必须已 `conda activate assistant`）：**
@@ -275,19 +275,62 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 
 ---
 
-## 9. 部署与迁移（配置保留，开发期不用）
+## 9. 部署与 CI/CD（SQLite，无 MySQL）
 
-开发期只用 SQLite；上线阶段直接用仓库里的现成配置，不需要重做：
+### 9.1 目标机器（2 核 2G）
+
+- 只需安装 Docker 24+ 与 Docker Compose V2，开放 80 端口（SSH 仅给自己）。
+- 后端与 Nginx 两个容器；SQLite 与 Milvus Lite 数据落在命名卷 `backend_data` 的 `/data`。
+- 后端容器只开 **1 个 uvicorn worker**，启动前跑 `alembic upgrade head`。
+- 前端是原生静态站点，已打进 Nginx 镜像，服务器不需要 Node，也不需要 clone 前端源码。
+- **Embedding 策略**：开发机可用 BGE-M3（约 2.3GB）；2G 服务器用 `BAAI/bge-small-zh-v1.5`
+  （约 100MB），通过 `EMBEDDING_MODEL` 切换；不同维度的向量集合名自动隔离，不会混库。
+  首次部署需要在服务器上重建向量库：
+  ```bash
+  docker compose exec backend python -m contexts.teaching_assistant.infrastructure.ingest
+  ```
+
+### 9.2 GitHub 仓库准备
+
+Settings → Secrets and variables → Actions，添加 Repository secrets：
+
+| Secret | 说明 |
+|---|---|
+| `SERVER_HOST` | 服务器公网 IP |
+| `SERVER_USER` | SSH 用户名 |
+| `SERVER_SSH_KEY` | SSH 私钥（建议专用部署用户） |
+| `SERVER_PORT` | SSH 端口，默认 22 可不填 |
+| `DEPLOY_PATH` | 服务器部署目录，如 `/opt/ai-assistant` |
+| `DEEPSEEK_API_KEY` | 真实 DeepSeek Key（写入服务器 compose 环境变量） |
+| `MBZ_TOKEN` | 可选：已购课程 token；不填则走公共目录 |
+
+`GITHUB_TOKEN` 由 Actions 自动提供，用于推送 GHCR 镜像；Settings → Packages 需允许
+`GITHUB_TOKEN` 读写 packages。仓库需为 Private 时，服务器 `docker login ghcr.io`
+使用 workflow 内注入的 token 完成。
+
+CI：`.github/workflows/ci.yml` 对所有 push/PR 跑 pytest、lint-imports、ruff、前端 Node 测试。
+CD：`.github/workflows/cd.yml` 在 push `main` 后构建 backend/nginx 镜像推到 GHCR，
+再 SSH 到服务器写 `compose.yaml`、`docker compose pull/up`，最后访问 `/api/v1/health` 验收。
+
+### 9.3 服务器一次性准备
 
 ```bash
-docker compose up -d --build          # backend + MySQL 8 + Nginx（frontend/ 静态挂载）
+sudo apt update && sudo apt install -y docker.io docker-compose-plugin curl
+sudo systemctl enable --now docker
+sudo mkdir -p /opt/ai-assistant && sudo chown -R $USER:$USER /opt/ai-assistant
 ```
 
-- `backend` 启动前执行 `alembic upgrade head`（Dockerfile 里已写）；
-- 切库只改 `DATABASE_URL` 为 `mysql+pymysql://...?charset=utf8mb4`；
-- 本地想先验证迁移：`python -m alembic upgrade head`（SQLite 也可跑）；
-- 迁移脚本在 `alembic/versions/`，后续改模型用 `alembic revision --autogenerate`；
-- 开发阶段**不需要**启动 Docker/MySQL。
+之后只需在 GitHub 点 push/re-run，CD 会完成部署。本地等价验证：
+
+```bash
+docker compose config       # 校验配置
+docker compose up -d --build
+curl http://127.0.0.1/api/v1/health
+```
+
+- `alembic upgrade head` 已写入 Dockerfile CMD（幂等，SQLite 迁移脚本在 `alembic/versions/`）；
+- 修改模型后用 `alembic revision --autogenerate` 生成迁移；
+- 开发阶段**不需要**启动 Docker。
 
 ---
 
@@ -319,6 +362,9 @@ docker compose up -d --build          # backend + MySQL 8 + Nginx（frontend/ �
 | 42900 | 练习 2 次 / 考试 1 次已用完（中国时区 00:00 边界） |
 
 ---
+
+> 当前部署口径以 §9 为准：SQLite 单库、无 MySQL、2G 服务器用小 Embedding 模型、GitHub Actions 自动部署。
+> 下表为历史阶段记录。
 
 ## 12. 历史变更（v1.4；v1.5 公共层见 docs/api-contract.md）
 
