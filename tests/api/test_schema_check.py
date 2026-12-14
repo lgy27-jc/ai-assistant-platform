@@ -47,8 +47,8 @@ def test_missing_items_detected_for_old_db(tmp_path):
 
 def test_create_all_does_not_add_column_to_existing_table(tmp_path):
     """回归根因：create_all 只建缺表，不给已有表补列。"""
-    from shared.infrastructure.db.base import Base
     import shared.infrastructure.db.models  # noqa: F401
+    from shared.infrastructure.db.base import Base
 
     path = _old_db(tmp_path)
     engine = create_engine(f"sqlite:///{path}")
@@ -61,8 +61,8 @@ def test_create_all_does_not_add_column_to_existing_table(tmp_path):
 
 def test_complete_db_has_no_missing_items(tmp_path):
     """全新建库结构应完整。"""
-    from shared.infrastructure.db.base import Base
     import shared.infrastructure.db.models  # noqa: F401
+    from shared.infrastructure.db.base import Base
 
     engine = create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
     Base.metadata.create_all(engine)
