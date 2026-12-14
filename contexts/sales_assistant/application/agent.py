@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, TypeVar
@@ -21,6 +22,7 @@ Action = Literal[
     "catalog",
     "choose",
     "course_detail",
+    "list_courses",
     "duration",
     "faq",
     "capture_lead",
@@ -31,7 +33,12 @@ Action = Literal[
     "respond",
 ]
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
+ModelSource = LLMPort | Callable[[], LLMPort]
 FINAL_ACTIONS = {"clarify", "out_of_scope", "respond"}
+
+
+class ModelCallFailed(LLMUnavailableError):
+    """模型调用中断，可用已经过校验的工具结果继续。"""
 
 
 class AgentPolicy(BaseModel):
@@ -77,6 +84,9 @@ class Plan(BaseModel):
         return self
 
 
+_PLAN_SCHEMA = json.dumps(Plan.model_json_schema(), ensure_ascii=False)
+
+
 class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -85,7 +95,7 @@ class Answer(BaseModel):
 
 
 class ConsultingAgent:
-    def __init__(self, llm: LLMPort, policy: AgentPolicy):
+    def __init__(self, llm: ModelSource, policy: AgentPolicy):
         self.llm = llm
         self.policy = policy
 
@@ -99,8 +109,7 @@ class ConsultingAgent:
         ]
 
     def decide(self, payload: dict) -> Plan:
-        schema = json.dumps(Plan.model_json_schema(), ensure_ascii=False)
-        return self._call("decision", payload, Plan, [*self.policy.planner, schema])
+        return self._call("decision", payload, Plan, [*self.policy.planner, _PLAN_SCHEMA])
 
     def respond(self, payload: dict) -> Answer:
         return self._call("answer", payload, Answer, self.policy.responder)
@@ -110,13 +119,14 @@ class ConsultingAgent:
     ) -> ResponseModel:
         prompt = json.dumps({"phase": phase, **payload}, ensure_ascii=False)
         try:
-            result = chat_json(self.llm, prompt, schema=schema, system="\n".join(instructions))
+            llm = self.llm() if callable(self.llm) else self.llm
+            result = chat_json(llm, prompt, schema=schema, system="\n".join(instructions))
         except Exception as exc:
             outcomes.record("deepseek", False)
             logger.warning(
                 "sales agent model unavailable", phase=phase, error_type=type(exc).__name__
             )
-            raise LLMUnavailableError() from None
+            raise ModelCallFailed() from None
         outcomes.record("deepseek", result is not None)
         if result is None:
             raise LLMUnavailableError()

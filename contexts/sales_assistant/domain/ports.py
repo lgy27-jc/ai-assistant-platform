@@ -9,7 +9,6 @@ from contexts.sales_assistant.domain.models import (
     ChoiceTable,
     Contact,
     Conversation,
-    CourseInfo,
     CourseTree,
     Direction,
     FaqEntry,
@@ -28,7 +27,9 @@ class Catalog(Protocol):
         self, direction: Direction, job: Job, *, use_local: bool = False
     ) -> CatalogCourses: ...
 
-    def lookup(self, name_or_id: str) -> tuple[CourseInfo, ...]: ...
+    def lookup(self, query: str | None, *, by_id: bool = False) -> CatalogCourses:
+        """不带分类限制查询公开课。None 列出全部，快照选择只允许精确 ID。"""
+        ...
 
 
 class FaqSearch(Protocol):

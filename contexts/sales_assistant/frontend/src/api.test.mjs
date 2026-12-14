@@ -91,3 +91,36 @@ test('按前后端共用的样例隐藏访客联系方式', () => {
   const cases = JSON.parse(readFileSync(new URL('../../tests/contact-redaction.json', import.meta.url), 'utf8'))
   for (const { input, expected } of cases) assert.equal(redactContacts(input), expected)
 })
+
+test('按错误码选择参数提示，正文没有追踪 ID 时使用响应头', async (context) => {
+  context.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 40000, message: '字段不合法', data: null,
+  }, { status: 400, headers: { 'X-Trace-Id': 'trace-header' } }))
+  await assert.rejects(sendChat({}, 'json', new AbortController().signal, () => {}),
+    error => error instanceof ChatError && error.traceId === 'trace-header'
+      && error.message.includes('没收到完整的问题'))
+})
+
+test('SSE 读取或解析失败保留最新追踪 ID', async () => {
+  const meta = frame('meta', { traceId: 'trace-meta' })
+  let sent = false
+  const broken = new ReadableStream({
+    pull(controller) {
+      if (sent) return controller.error(new Error('network failed'))
+      sent = true
+      controller.enqueue(new TextEncoder().encode(meta))
+    },
+  }, { highWaterMark: 0 })
+  for (const body of [stream(meta + 'event: delta\ndata: {\n\n'), broken]) {
+    await assert.rejects(readEventStream(body, () => {}, 'trace-header'),
+      error => error instanceof ChatError && error.traceId === 'trace-meta')
+  }
+})
+
+test('JSON 解析异常保留响应头中的追踪 ID', async (context) => {
+  context.mock.method(globalThis, 'fetch', async () => new Response('not-json', {
+    headers: { 'X-Trace-Id': 'trace-invalid' },
+  }))
+  await assert.rejects(sendChat({}, 'json', new AbortController().signal, () => {}),
+    error => error instanceof ChatError && error.traceId === 'trace-invalid')
+})

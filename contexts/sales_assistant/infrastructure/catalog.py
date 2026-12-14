@@ -1,4 +1,4 @@
-"""课程目录适配器，复用共享 HttpClient 与只读课程缓存。"""
+"""浏览真实分类或直接查公开课程，外部请求失败时只读已同步的课程。"""
 
 from collections.abc import Callable
 from functools import lru_cache
@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.models import (
@@ -16,6 +16,12 @@ from contexts.sales_assistant.domain.models import (
     CourseTree,
     Direction,
     Job,
+)
+from contexts.sales_assistant.domain.rules import name_key
+from contexts.sales_assistant.infrastructure.sync_catalog import (
+    MBZ_BASE_URL,
+    MbzCourse,
+    fetch_courses,
 )
 from contexts.sales_assistant.telemetry import outcomes
 from shared.common.exception import ExternalServiceError
@@ -28,6 +34,18 @@ DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 _COURSE_LIST = TypeAdapter(tuple[CourseInfo, ...])
 
 
+class _Subject(BaseModel):
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+
+
+class _Parent(_Subject):
+    children: list[_Subject] = Field(default_factory=list)
+
+
+_SUBJECTS = TypeAdapter(list[_Parent])
+
+
 @lru_cache(maxsize=1)
 def local_tree() -> CourseTree:
     return CourseTree.model_validate_json(
@@ -35,14 +53,19 @@ def local_tree() -> CourseTree:
     )
 
 
-def _course_info(row: Course) -> CourseInfo:
-    return CourseInfo(
-        courseId=row.courseId,
-        title=row.title,
-        durationMinutes=row.durationMinutes,
-        description=row.description,
-        coverUrl=row.coverUrl,
-    )
+def _matches(
+    items: tuple[CourseInfo, ...], query: str | None, by_id: bool
+) -> tuple[CourseInfo, ...]:
+    if query is None:
+        return items
+    exact_id = tuple(item for item in items if item.courseId == query)
+    if exact_id or by_id:
+        return exact_id
+    key = name_key(query)
+    if not key:
+        return ()
+    exact = tuple(item for item in items if key == name_key(item.title))
+    return exact or tuple(item for item in items if key in name_key(item.title))
 
 
 class CourseCatalog:
@@ -58,9 +81,14 @@ class CourseCatalog:
         self.settings = settings
         self.memory = memory
         self.client = client or self._client
-        url = settings.course_api_base_url
-        # 码帮主由同步命令更新本地缓存，聊天无需等待上游分页查询。
-        self.remote_url = "" if urlsplit(url).hostname in {"mbz-edu.cn", "www.mbz-edu.cn"} else url
+        url = settings.course_api_base_url.strip().rstrip("/")
+        # 显式配置的旧版课程代理仍使用原 GET 协议。
+        self.mbz = not url or urlsplit(url).hostname in {"mbz-edu.cn", "www.mbz-edu.cn"}
+        self.remote_url = url or settings.mbz_base_url or MBZ_BASE_URL
+        if self.mbz and not settings.mbz_public_catalog_enabled:
+            self.remote_url = ""
+        self.ttl = settings.mbz_public_catalog_cache_minutes * 60
+        self.public_key = f"sales:public:{self.remote_url}"
 
     def _client(self) -> HttpClient:
         return HttpClient(
@@ -70,89 +98,174 @@ class CourseCatalog:
         )
 
     def _get(self, path: str, **kwargs: Any) -> Any:
-        # 保留方案，未接入真实课程接口联调。字段与鉴权由课程平台和组长确认。
         with self.client() as client:
             payload = client.get_json(path, **kwargs)
+        if self.mbz:
+            if (
+                not isinstance(payload, dict)
+                or payload.get("success") is not True
+                or payload.get("code") != 20000
+                or not isinstance(payload.get("data"), dict)
+            ):
+                raise ExternalServiceError()
+            return payload["data"]
         if isinstance(payload, dict) and "data" in payload:
             if payload.get("code", 0) != 0:
                 raise ExternalServiceError()
             return payload["data"]
         return payload
 
+    def _remote_tree(self) -> CourseTree:
+        if not self.mbz:
+            data = self._get("/getAllSubject")
+            return CourseTree.model_validate(
+                {"directions": data} if isinstance(data, list) else data
+            )
+        data = self._get("/eduservice/subject/getAllSubject")
+        parents = _SUBJECTS.validate_python(data.get("list"))
+        return CourseTree(
+            directions=tuple(
+                Direction(
+                    id=parent.id,
+                    name=parent.title,
+                    jobs=tuple(Job(id=child.id, name=child.title) for child in parent.children),
+                )
+                for parent in parents
+            )
+        )
+
     def load_tree(self) -> tuple[CourseTree, bool]:
         if not self.remote_url:
             return local_tree(), False
-        key = f"sales:catalog:{self.remote_url}"
-        cached = self.memory.get(key) if self.memory else None
+        key = f"sales:subjects:v5:{self.remote_url}"
+        cached = self.memory.get(key) if self.memory and self.ttl > 0 else None
         if cached:
-            return CourseTree.model_validate_json(cached), False
+            try:
+                return CourseTree.model_validate_json(cached), False
+            except ValidationError:
+                pass
         try:
-            payload = self._get("/getAllSubject")
-            tree = CourseTree.model_validate(
-                {"directions": payload} if isinstance(payload, list) else payload
-            )
+            tree = self._remote_tree()
         except (ExternalServiceError, ValidationError):
             outcomes.record("course_categories", False)
             return local_tree(), True
         outcomes.record("course_categories", True)
-        if self.memory:
-            self.memory.set(key, tree.model_dump_json(), ttl=300)
+        if self.memory and self.ttl > 0:
+            self.memory.set(key, tree.model_dump_json(), ttl=self.ttl)
         return tree, False
 
-    def _local_courses(self, direction: Direction, job: Job, *, degraded: bool) -> CatalogCourses:
-        synced = tuple(
-            _course_info(row)
-            for row in self.db.scalars(
-                select(Course)
-                .where(
-                    Course.direction == direction.name,
-                    Course.job == job.name,
-                    Course.syncedAt.is_not(None),
-                )
-                .order_by(Course.sortOrder, Course.courseId)
-            )
-        )
-        if synced:
-            return CatalogCourses(items=synced, degraded=degraded)
+    def _local(self, *, ids: tuple[str, ...] | None = None, degraded: bool) -> CatalogCourses:
+        # 同步命令在一次完整分页成功后给所有行写入同一时间。保留旧记录供其他领域引用。
+        latest = self.db.scalar(select(func.max(Course.syncedAt)))
+        if latest is None:
+            return CatalogCourses(degraded=True)
+        statement = select(Course).where(Course.syncedAt == latest)
+        if ids is not None:
+            statement = statement.where(Course.courseId.in_(ids))
+        rows = self.db.scalars(statement.order_by(Course.sortOrder, Course.courseId))
+        found = {row.courseId: CourseInfo.model_validate(row, from_attributes=True) for row in rows}
+        items = tuple(found[key] for key in (ids if ids is not None else found) if key in found)
+        return CatalogCourses(items=self._available(items), degraded=degraded)
 
-        ids = job.courseIds
-        if degraded:
-            local_direction = local_tree().direction(direction.id)
-            local_jobs = local_direction.jobs if local_direction else ()
-            local_job = next((entry for entry in local_jobs if entry.id == job.id), None)
-            ids = local_job.courseIds if local_job else ()
-        if not ids:
-            return CatalogCourses(degraded=degraded)
-        found = {
-            row.courseId: row
-            for row in self.db.scalars(select(Course).where(Course.courseId.in_(ids)))
-        }
-        return CatalogCourses(
-            items=tuple(_course_info(found[item]) for item in ids if item in found),
-            degraded=degraded,
-        )
+    def _remote_list(self, category: tuple[str, str] | None = None) -> tuple[CourseInfo, ...]:
+        if self.mbz:
+            with self.client() as client:
+                return tuple(course.info() for course in fetch_courses(client, category=category))
+        params = {"directionId": category[0], "jobId": category[1]} if category else {}
+        payload = self._get("/getFrontCourseList", params=params)
+        rows = payload.get("courses") if isinstance(payload, dict) else payload
+        return tuple({item.courseId: item for item in _COURSE_LIST.validate_python(rows)}.values())
 
     def courses(self, direction: Direction, job: Job, *, use_local: bool = False) -> CatalogCourses:
-        if use_local or not self.remote_url:
-            return self._local_courses(direction, job, degraded=use_local)
-        try:
-            payload = self._get(
-                "/getFrontCourseList", params={"directionId": direction.id, "jobId": job.id}
-            )
-            rows = payload.get("courses") if isinstance(payload, dict) else payload
-            items = _COURSE_LIST.validate_python(rows)
-        except (ExternalServiceError, ValidationError):
-            outcomes.record("course_list", False)
-            return self._local_courses(direction, job, degraded=True)
-        outcomes.record("course_list", True)
-        return CatalogCourses(items=tuple({item.courseId: item for item in items}.values()))
+        degraded = use_local
+        if self.remote_url and not use_local:
+            try:
+                items = self._remote_list((direction.id, job.id))
+            except (ExternalServiceError, ValidationError):
+                outcomes.record("course_list", False)
+                degraded = True
+            else:
+                outcomes.record("course_list", True)
+                return CatalogCourses(items=self._available(items))
+        # 仅离线浏览分类时使用同一父子分类的快照，不按岗位名称猜课程。
+        placement = local_tree().job(job.id)
+        if placement is None or placement[0].id != direction.id:
+            return CatalogCourses(degraded=True)
+        return self._local(ids=placement[1].courseIds, degraded=degraded)
 
-    def lookup(self, name_or_id: str) -> tuple[CourseInfo, ...]:
-        """按模型给出的单个课程名或 ID 查询已同步的正式字段。"""
-        value = name_or_id.strip().lower()
-        rows = self.db.scalars(
-            select(Course)
-            .where(or_(func.lower(Course.courseId) == value, func.lower(Course.title) == value))
-            .order_by(Course.sortOrder, Course.courseId)
+    def _available(self, items: tuple[CourseInfo, ...]) -> tuple[CourseInfo, ...]:
+        # 详情接口已明确移除的课程不能被先前缓存的列表和 SQLite 快照恢复。
+        if not self.memory or self.ttl <= 0:
+            return items
+        return tuple(
+            item for item in items if not self.memory.get(f"{self.public_key}:gone:{item.courseId}")
         )
-        return tuple(_course_info(row) for row in rows)
+
+    def _cached_list(self) -> tuple[CourseInfo, ...] | None:
+        cached = self.memory.get(self.public_key) if self.memory and self.ttl > 0 else None
+        if cached:
+            try:
+                return self._available(_COURSE_LIST.validate_json(cached))
+            except ValidationError:
+                pass
+        return None
+
+    def _public_list(self) -> tuple[CourseInfo, ...]:
+        cached = self._cached_list()
+        if cached is not None:
+            return cached
+        items = self._remote_list()
+        if self.memory and self.ttl > 0:
+            self.memory.set(self.public_key, _COURSE_LIST.dump_json(items).decode(), ttl=self.ttl)
+        return self._available(items)
+
+    def _detail(self, course_id: str) -> tuple[CourseInfo, ...]:
+        # 码帮主公开课 ID 是数字字符串，不把自由文本拼进请求路径。
+        if not course_id.isascii() or not course_id.isdecimal() or len(course_id) > 64:
+            return ()
+        try:
+            data = self._get(f"/eduservice/coursefront/getFrontCourseInfo/{course_id}")
+        except ExternalServiceError as exc:
+            if isinstance(exc.details, dict) and exc.details.get("status") == 404:
+                return ()
+            raise
+        if "courseWebVo" not in data:
+            raise ExternalServiceError()
+        raw = data["courseWebVo"]
+        if raw is None:
+            return ()
+        course = MbzCourse.model_validate(raw)
+        if course.id != course_id:
+            raise ExternalServiceError()
+        return (course.info(),)
+
+    def lookup(self, query: str | None, *, by_id: bool = False) -> CatalogCourses:
+        """ID、标题和无筛选浏览不依赖分类树。正常空结果不能被本地旧记录覆盖。"""
+        query = query.strip() if query is not None else None
+        if query == "" or (by_id and query is None):
+            return CatalogCourses()
+        by_id = by_id or bool(query and query.isdecimal() and len(query) > 4)
+        if self.remote_url:
+            try:
+                if self.mbz and by_id and query:
+                    items = self._detail(query)
+                    if self.memory and self.ttl > 0:
+                        gone = f"{self.public_key}:gone:{query}"
+                        if items:
+                            self.memory.delete(gone)
+                        else:
+                            self.memory.set(gone, "1", ttl=self.ttl)
+                else:
+                    items = _matches(self._public_list(), query, by_id)
+            except (ExternalServiceError, ValidationError):
+                outcomes.record("course_lookup", False)
+                cached = self._cached_list()
+                if cached is not None:
+                    return CatalogCourses(items=_matches(cached, query, by_id), degraded=True)
+            else:
+                outcomes.record("course_lookup", True)
+                return CatalogCourses(items=items)
+        local = self._local(
+            ids=(query,) if by_id and query else None, degraded=bool(self.remote_url)
+        )
+        return CatalogCourses(items=_matches(local.items, query, by_id), degraded=local.degraded)

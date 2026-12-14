@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import { ChatError, sendChat } from './api'
-import type { ChatRequest, ChatResult, Mode, Selection } from './api'
+import type { ChatRequest, ChatResult, Course, Mode, Selection } from './api'
+import CourseSummary from './CourseSummary.vue'
 import { redactContacts } from './contact'
 
 interface ChatItem {
@@ -9,6 +10,7 @@ interface ChatItem {
   role: 'visitor' | 'assistant'
   text: string
   result?: ChatResult
+  coursesById?: Map<string, Course>
 }
 
 const questions = ['想学编程', '可以试听吗？', '报名流程是什么？', '有就业指导吗？']
@@ -48,7 +50,10 @@ async function requestReply(request: ChatRequest) {
       void scrollToLatest()
     })
     if (controller.value !== current) return
-    messages.value.push({ id: `${request.clientMessageId}-assistant`, role: 'assistant', text: result.answer, result })
+    messages.value.push({
+      id: `${request.clientMessageId}-assistant`, role: 'assistant', text: result.answer, result,
+      coursesById: new Map(result.courses.map(course => [course.courseId, course])),
+    })
     activeDirection.value = [result.direction, result.job].filter(Boolean).join(' / ')
     pending.value = undefined
   } catch (error) {
@@ -153,6 +158,8 @@ function onEnter(event: KeyboardEvent) {
           <article v-for="item in messages" :key="item.id" class="message" :class="item.role">
             <div class="message-meta">{{ item.role === 'visitor' ? '您' : '小聪' }}</div>
             <div class="bubble">{{ item.text }}</div>
+            <CourseSummary v-if="item.result?.courses.length === 1 && !item.result.table"
+                           :course="item.result.courses[0]" />
             <div v-if="item.result?.table" class="table-wrap">
               <table>
                 <caption class="sr-only">课程咨询可选项目</caption>
@@ -160,10 +167,14 @@ function onEnter(event: KeyboardEvent) {
                 <tbody>
                   <tr v-for="row in item.result.table.rows" :key="row.itemId">
                     <td>{{ row.number }}</td>
-                    <th scope="row">{{ row.name }}<small v-if="row.description">{{ row.description }}</small></th>
+                    <th scope="row">
+                      <CourseSummary v-if="item.coursesById?.has(row.itemId)"
+                                     :course="item.coursesById.get(row.itemId)!" />
+                      <template v-else>{{ row.name }}<small v-if="row.description">{{ row.description }}</small></template>
+                    </th>
                     <td>
                       <button class="choice" type="button" :disabled="Boolean(pending)"
-                              :aria-label="`选择${row.name}`"
+                              :aria-label="`选择第${row.number}项，${row.name}`"
                               @click="send(row.name, { tableId: item.result!.table!.tableId, itemId: row.itemId })">
                         选择<span aria-hidden="true"> →</span>
                       </button>

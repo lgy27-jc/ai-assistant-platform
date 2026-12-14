@@ -22,6 +22,10 @@ _REGISTRATION_CONFIRMATION = re.compile(
     r"|(?:已经?|刚刚|帮您|为您|替您)完成了?(?:联系方式的?)?(?:登记|记录|保存|录入)"
 )
 _REGISTRATION_CONDITION = re.compile(r"^(?:如果|若|假如|假设|请确认|我想确认|是否|您可以确认)")
+_UNSUITABLE_CONTACT = re.compile(
+    r"示例|举例|例如|比如|引用|第三方|别人|他人|不是我的|(?:他|她|朋友|同事|老师|家人|同学|客服|顾问)的?"
+    r"(?:手机|电话|联系|号码|微信)|(?:不想|不要|不用|不必|无需|别|拒绝|不)(?:再)?(?:帮我)?(?:留|登记|记录|联系|保存|提交)"
+)
 
 
 def clean_text(text: str) -> str:
@@ -42,6 +46,18 @@ def contact_from(value: str) -> Contact | None:
         phone=re.sub(r"\D", "", phone[1]) if phone else None,
         wechat=wechat[1].lower() if wechat else None,
     )
+
+
+def registration_contact(value: str) -> Contact | None:
+    """只接受无歧义的联系方式。脱敏和回复检查仍覆盖全部候选。"""
+    text = clean_text(value)
+    if _UNSUITABLE_CONTACT.search(text):
+        return None
+    phones = {re.sub(r"\D", "", match[1]) for match in _PHONE.finditer(text)}
+    wechats = {match[1].lower() for match in _WECHAT.finditer(text)}
+    if not (phones or wechats) or len(phones) > 1 or len(wechats) > 1:
+        return None
+    return Contact(phone=next(iter(phones), None), wechat=next(iter(wechats), None))
 
 
 def redact_contacts(value: str) -> str:

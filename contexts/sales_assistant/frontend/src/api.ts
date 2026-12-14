@@ -27,12 +27,20 @@ export interface ChoiceTable {
   rows: TableRow[]
 }
 
+export interface Course {
+  courseId: string
+  title: string
+  description: string | null
+  coverUrl: string | null
+  durationMinutes: number | null
+}
+
 export interface ChatResult {
   conversationId: string
   intent: string
   direction: string | null
   job: string | null
-  courses: { courseId: string; title: string; description: string | null }[]
+  courses: Course[]
   answer: string
   leadCaptured: boolean
   leadId: string | null
@@ -62,24 +70,26 @@ interface Envelope {
 const incompleteReply = '抱歉，小聪刚才没能说完。您可以点「重试」，我再为您回复。'
 const serverRetry = '抱歉，小聪暂时无法回复，请稍后再试。'
 
-const sharedErrorCopy = new Map([
-  ['请求参数错误', '抱歉，小聪没收到完整的问题。您可以重新输入后再发送。'],
-  ['智能服务暂时不可用，请稍后重试', serverRetry],
-  ['智能服务中断，请稍后重试', incompleteReply],
-  ['系统繁忙，请稍后再试', serverRetry],
-])
-
-function errorCopy(message: string | undefined, fallback: string): string {
-  return message ? sharedErrorCopy.get(message) ?? message : fallback
+function errorCopy(code: number, message: string | undefined, fallback: string): string {
+  if (code >= 50000) return serverRetry
+  if (code === 40000) return '抱歉，小聪没收到完整的问题。您可以重新输入后再发送。'
+  return message || fallback
 }
 
-function readEnvelope(body: Envelope, ok: boolean): ChatResult {
-  if (body.code >= 50000) throw new ChatError(serverRetry, body.traceId)
+function readEnvelope(body: Envelope, ok: boolean, trace: string): ChatResult {
   if (!ok || body.code !== 0 || !body.data) {
-    const message = errorCopy(body.message, '抱歉，小聪暂时没能回复这条消息。您可以点「重试」，我再看看。')
-    throw new ChatError(message, body.traceId)
+    const message = errorCopy(body.code, body.message, '抱歉，小聪暂时没能回复这条消息。您可以点「重试」，我再看看。')
+    throw new ChatError(message, body.traceId || trace)
   }
   return body.data
+}
+
+function readError(error: unknown, trace: string): ChatError {
+  if (error instanceof ChatError) return error
+  if (error instanceof Error && error.name === 'AbortError') {
+    return new ChatError('好的，先停在这里。想继续时，点「重试」就好。', trace)
+  }
+  return new ChatError(incompleteReply, trace)
 }
 
 export async function readEventStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
@@ -104,8 +114,7 @@ export async function readEventStream(body: ReadableStream<Uint8Array>, onDelta:
         if (event === 'meta') trace = data.traceId || trace
         if (event === 'delta' && typeof data.text === 'string') onDelta(data.text)
         if (event === 'error') {
-          if (data.code >= 50000) throw new ChatError(serverRetry, data.traceId || trace)
-          const message = errorCopy(data.message, '抱歉，刚才的聊天中断了。您可以点「重试」，小聪接着帮您。')
+          const message = errorCopy(data.code, data.message, '抱歉，刚才的聊天中断了。您可以点「重试」，小聪接着帮您。')
           throw new ChatError(message, data.traceId || trace)
         }
         // 本地联调扩展，SSE done.data 正式接口字段由组长确认。
@@ -114,6 +123,8 @@ export async function readEventStream(body: ReadableStream<Uint8Array>, onDelta:
       if (done) break
     }
     throw new ChatError(incompleteReply, trace)
+  } catch (error) {
+    throw readError(error, trace)
   } finally {
     await reader.cancel().catch(() => undefined)
     reader.releaseLock()
@@ -139,5 +150,9 @@ export async function sendChat(request: ChatRequest, mode: Mode, signal: AbortSi
   if (response.ok && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
     return readEventStream(response.body, onDelta, trace)
   }
-  return readEnvelope(await response.json() as Envelope, response.ok)
+  try {
+    return readEnvelope(await response.json() as Envelope, response.ok, trace)
+  } catch (error) {
+    throw readError(error, trace)
+  }
 }

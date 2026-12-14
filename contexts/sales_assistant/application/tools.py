@@ -49,6 +49,8 @@ class ToolSession:
     can_invite_contact: bool = False
     catalog_degraded: bool = False
     course_not_found: bool = False
+    selection_expired: bool = False
+    faq_unavailable: bool = False
     _tree: tuple[CourseTree, bool] | None = None
 
     def call(self, plan: Plan) -> dict:
@@ -56,6 +58,7 @@ class ToolSession:
             "catalog": self.list_catalog,
             "choose": self.choose,
             "course_detail": self.course_detail,
+            "list_courses": self.list_courses,
             "duration": self.duration,
             "faq": self.search_faq,
             "capture_lead": self.prepare_lead,
@@ -70,21 +73,48 @@ class ToolSession:
             self.catalog_degraded |= self._tree[1]
         return self._tree
 
-    def _courses(self, direction: Direction, job: Job, *, tree_degraded: bool) -> CatalogCourses:
-        listing = self.catalog.courses(direction, job, use_local=tree_degraded)
-        self.catalog_degraded |= listing.degraded
-        return listing
+    def _select_category(self, direction: Direction | None = None, job: Job | None = None) -> None:
+        self.focus = self.focus.model_copy(
+            update={
+                "directionId": direction.id if direction else None,
+                "direction": direction.name if direction else None,
+                "jobId": job.id if job else None,
+                "job": job.name if job else None,
+                "courseId": None,
+                "courseTitle": None,
+                "lastTableId": None,
+            }
+        )
 
     def _no_course_match(self) -> None:
-        focus_update: dict[str, str | None] = {"courseId": None, "courseTitle": None}
-        if self.table and self.focus.lastTableId == self.table.tableId:
-            focus_update["lastTableId"] = self.option_table.tableId if self.option_table else None
-        self.focus = self.focus.model_copy(update=focus_update)
         self.courses = ()
         self.table = None
         self.course_not_found = True
         self.handoff_available = True
-        self.can_invite_contact = not self.focus.declinedContact and self.pending_contact is None
+        self.can_invite_contact = (
+            not self.catalog_degraded
+            and not self.focus.declinedContact
+            and not self.pending_contact
+        )
+
+    def decline_contact(self) -> None:
+        self.focus = self.focus.model_copy(update={"declinedContact": True})
+        self.can_invite_contact = False
+        self.contact = None
+        self.pending_contact = None
+
+    def remember_question(self) -> None:
+        question = redact_contacts(self.turn.message)
+        if question not in self.focus.unresolved:
+            self.focus = self.focus.model_copy(
+                update={"unresolved": (*self.focus.unresolved[-4:], question)}
+            )
+
+    def finish(self, *, invited_contact: bool) -> None:
+        if invited_contact:
+            self.focus = self.focus.model_copy(update={"invitedJobId": self.focus.jobId})
+        if self.handoff_recorded and not self.focus.unresolved:
+            self.remember_question()
 
     def _publish_table(self, table: ChoiceTable | None, *, degraded: bool) -> dict:
         self.table = table
@@ -104,6 +134,9 @@ class ToolSession:
 
     def list_catalog(self, plan: Plan) -> dict:
         tree, degraded = self._load_tree()
+        self.catalog_degraded = degraded
+        self._select_category()
+        self.intent = "direction_guide"
         parent = plan.direction
         job = plan.job
         if job:
@@ -141,17 +174,7 @@ class ToolSession:
         )
 
     def _list_jobs(self, direction: Direction, *, degraded: bool) -> dict:
-        self.focus = self.focus.model_copy(
-            update={
-                "directionId": direction.id,
-                "direction": direction.name,
-                "jobId": None,
-                "job": None,
-                "courseId": None,
-                "courseTitle": None,
-                "lastTableId": None,
-            }
-        )
+        self._select_category(direction)
         self.intent = "direction_guide"
         self.can_invite_contact = False
         self.courses = ()
@@ -163,95 +186,92 @@ class ToolSession:
         )
 
     def _list_courses(self, direction: Direction, job: Job, *, degraded: bool) -> dict:
-        listing = self._courses(direction, job, tree_degraded=degraded)
-        self.focus = self.focus.model_copy(
-            update={
-                "directionId": direction.id,
-                "direction": direction.name,
-                "jobId": job.id,
-                "job": job.name,
-                "courseId": None,
-                "courseTitle": None,
-                "lastTableId": None,
-            }
-        )
+        self._select_category(direction, job)
+        listing = self.catalog.courses(direction, job, use_local=degraded)
+        return self._present(listing, degraded=degraded)
+
+    def list_courses(self, _plan: Plan) -> dict:
+        self._select_category()
+        return self._present(self.catalog.lookup(None))
+
+    def _present(
+        self, listing: CatalogCourses, *, degraded: bool = False, search: bool = False
+    ) -> dict:
+        self.catalog_degraded = listing.degraded or degraded
         self.intent = "course_intro"
         if not listing.items:
             self._no_course_match()
-            return {"status": "courses_not_found", "degraded": self.catalog_degraded, "courses": []}
-
+            return {
+                "status": "course_not_found" if search else "courses_not_found",
+                "degraded": self.catalog_degraded,
+                "courses": [],
+            }
         self.course_not_found = False
         self.courses = listing.items
         self.can_invite_contact = self._should_invite()
-        if len(listing.items) == 1:
-            self._focus_course(listing.items[0])
-        table = (
-            choice_table(
-                "course",
-                ((c.courseId, c.title, c.description) for c in listing.items),
-                direction_id=direction.id,
-                job_id=job.id,
-            )
-            if len(listing.items) > 1
-            else None
-        )
-        self.table = table
-        if table:
-            self.focus = self.focus.model_copy(update={"lastTableId": table.tableId})
         self.handoff_available |= self.catalog_degraded
+        if len(listing.items) == 1:
+            course = listing.items[0]
+            self.table = None
+            self.focus = self.focus.model_copy(
+                update={"courseId": course.courseId, "courseTitle": course.title}
+            )
+            return {
+                "status": "found",
+                "course": course.model_dump(mode="json"),
+                "degraded": self.catalog_degraded,
+            }
+        self.table = choice_table(
+            "course",
+            ((c.courseId, c.title, c.description) for c in listing.items),
+            direction_id=self.focus.directionId,
+            job_id=self.focus.jobId,
+        )
+        if self.table:
+            self.focus = self.focus.model_copy(update={"lastTableId": self.table.tableId})
         return {
-            "status": "found",
+            "status": "ambiguous_course" if search else "found",
             "degraded": self.catalog_degraded,
-            "courses": [course.model_dump(mode="json") for course in listing.items],
-            "table": table.model_dump(mode="json") if table else None,
+            "table": self.table.model_dump(mode="json") if self.table else None,
         }
 
     def choose(self, plan: Plan) -> dict:
         table = self.option_table if self.turn.selection else self.table or self.option_table
         if table is None:
-            return {"status": "selection_expired" if self.turn.selection else "no_option_table"}
+            self.selection_expired = self.turn.selection is not None
+            return {"status": "selection_expired" if self.selection_expired else "no_option_table"}
         selection_id = self.turn.selection.itemId if self.turn.selection else plan.item_id
         matches = choice_rows(table, item_id=selection_id, number=plan.number, name=plan.query)
         if len(matches) != 1:
+            self.selection_expired = self.turn.selection is not None
             return {
                 "status": "ambiguous_option" if matches else "invalid_option",
                 "options": [row.model_dump(mode="json") for row in matches or table.rows],
             }
         row = matches[0]
-        tree, degraded = self._load_tree()
-        if table.kind == "direction":
-            direction = tree.direction(row.itemId)
-            if direction:
-                return self._list_jobs(direction, degraded=degraded)
-        elif table.kind == "job":
-            placement = tree.job(row.itemId)
-            if placement and placement[0].id == table.directionId:
-                return self._list_courses(*placement, degraded=degraded)
-        elif table.kind == "course":
-            placement = tree.job(table.jobId)
-            if placement and placement[0].id == table.directionId:
-                listing = self._courses(*placement, tree_degraded=degraded)
-                match = next(
-                    (course for course in listing.items if course.courseId == row.itemId), None
-                )
-                if match:
-                    direction, job = placement
-                    self.focus = self.focus.model_copy(
-                        update={
-                            "directionId": direction.id,
-                            "direction": direction.name,
-                            "jobId": job.id,
-                            "job": job.name,
-                            "lastTableId": table.tableId,
-                        }
-                    )
-                    return self._show_course(match)
+        if table.kind == "course":
+            listing = self.catalog.lookup(row.itemId, by_id=True)
+            self.catalog_degraded = listing.degraded
+            if len(listing.items) == 1 and listing.items[0].courseId == row.itemId:
+                if (table.directionId, table.jobId) != (self.focus.directionId, self.focus.jobId):
+                    self._select_category()
+                self.focus = self.focus.model_copy(update={"lastTableId": table.tableId})
+                return self._present(listing)
+            if not listing.degraded and self.focus.courseId == row.itemId:
+                self._select_category()
+        else:
+            tree, degraded = self._load_tree()
+            if table.kind == "direction":
+                direction = tree.direction(row.itemId)
+                if direction:
+                    return self._list_jobs(direction, degraded=degraded)
+            elif table.kind == "job":
+                placement = tree.job(row.itemId)
+                if placement and placement[0].id == table.directionId:
+                    return self._list_courses(*placement, degraded=degraded)
+        self.selection_expired = True
+        self.handoff_available |= self.catalog_degraded
         return {"status": "selection_expired", "degraded": self.catalog_degraded}
-
-    def _focus_course(self, course: CourseInfo) -> None:
-        self.focus = self.focus.model_copy(
-            update={"courseId": course.courseId, "courseTitle": course.title}
-        )
 
     def _should_invite(self) -> bool:
         return bool(
@@ -261,53 +281,17 @@ class ToolSession:
             and not self.pending_contact
         )
 
-    def _show_course(self, course: CourseInfo) -> dict:
-        self.intent = "course_intro"
-        self.course_not_found = False
-        self.courses = (course,)
-        self.table = None
-        self._focus_course(course)
-        self.can_invite_contact = self._should_invite()
-        self.handoff_available |= self.catalog_degraded
-        return {
-            "status": "found",
-            "course": course.model_dump(mode="json"),
-            "degraded": self.catalog_degraded,
-        }
-
-    def _find_courses(self, request: str | None) -> tuple[CourseInfo, ...]:
-        key = request or self.focus.courseId or self.focus.courseTitle
-        if not key:
-            return ()
-        current = tuple(c for c in self.courses if _matches(key, c.courseId, c.title))
-        if current:
-            return current
-        if self.focus.jobId:
-            tree, degraded = self._load_tree()
-            placement = tree.job(self.focus.jobId)
-            if placement:
-                listing = self._courses(*placement, tree_degraded=degraded)
-                scoped = tuple(c for c in listing.items if _matches(key, c.courseId, c.title))
-                if scoped or listing.degraded:
-                    return scoped
-            elif degraded:
-                return ()
-        return self.catalog.lookup(key)
-
     def course_detail(self, plan: Plan) -> dict:
         request = plan.course or plan.query
-        if not (request or self.focus.courseId or self.focus.courseTitle):
+        key = request or self.focus.courseId or self.focus.courseTitle
+        if not key:
             return {"status": "course_required"}
-        courses = self._find_courses(request)
-        if len(courses) != 1:
-            if not courses:
-                self._no_course_match()
-            return {
-                "status": "ambiguous_course" if courses else "course_not_found",
-                "degraded": self.catalog_degraded,
-                "candidates": [item.title for item in courses],
-            }
-        return self._show_course(courses[0])
+        by_id = key == self.focus.courseId
+        listing = self.catalog.lookup(key, by_id=by_id)
+        # 新课、重名和查无结果都不能继承之前的方向、邀约和留资归属。
+        if len(listing.items) != 1 or listing.items[0].courseId != self.focus.courseId:
+            self._select_category()
+        return self._present(listing, search=True)
 
     def duration(self, plan: Plan) -> dict:
         found = self.course_detail(plan)
@@ -339,13 +323,22 @@ class ToolSession:
         try:
             entries = self.faq.search(query)
         except ExternalServiceError:
+            self.faq_unavailable = True
+            self.faq_sources = ()
             self.handoff_available = True
+            self.remember_question()
             return {"status": "faq_unavailable"}
+        self.faq_unavailable = False
         self.faq_sources = tuple(
             f"{entry.title} · {entry.question} ({entry.version})" for entry in entries
         )
         if not entries:
             self.handoff_available = True
+            self.remember_question()
+        elif self.focus.unresolved:
+            question = redact_contacts(self.turn.message)
+            remaining = tuple(item for item in self.focus.unresolved if item != question)
+            self.focus = self.focus.model_copy(update={"unresolved": remaining})
         return {
             "status": "found" if entries else "no_evidence",
             "entries": [
@@ -362,7 +355,6 @@ class ToolSession:
         if self.contact is None:
             return {"status": "contact_required"}
         self.pending_contact = self.contact
-        self.intent = "lead_capture"
         self.can_invite_contact = False
         return {"status": "ready_to_commit", "publish_after_commit": True}
 
