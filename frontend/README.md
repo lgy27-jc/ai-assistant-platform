@@ -1,30 +1,47 @@
 # 码聪学前端
 
-前端使用浏览器原生模块，无需安装 npm 依赖。在仓库根目录用已安装项目依赖的 Python 环境启动后端，另开终端启动前端。
+前端使用浏览器原生模块，无需安装 npm 依赖。在仓库根目录用已安装项目依赖的 Python 环境同时启动前端和后端。
+
+```bash
+python -m scripts.preview_frontend
+```
+
+打开 [码聪学](http://127.0.0.1:5173)。按 Ctrl+C 同时结束两个服务。本地预览默认使用当前工作树根目录的 `ai_assistant.db`，切换工作树后请核对数据源。
+
+登录和头像由学院接口提供。个人中心的课程、练习和学情依赖本地后端。若登录成功后这些页面同时提示无法连接，可访问 [后端健康检查](http://127.0.0.1:8000/health)。若只有前端在运行，在同一工作树单独启动下面的后端即可，随后在页面点击「重试」。
+
+### 分开启动
+
+需要分开调试时，在两个终端分别运行以下命令，无需同时运行上面的联合启动命令。
 
 ```bash
 uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
 ```bash
-python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
+python3 -m scripts.preview_frontend --frontend-only
 ```
 
 访问 [码聪学](http://127.0.0.1:5173)。首页和课程页可通过右下角的「小聪助手」咨询，个人中心提供我的课程、智能助教、两种练习和学情分析。
 
+本地预览禁止缓存页面、脚本和样式，图片和字体仍可缓存。以前用 `http.server` 打开的标签页，切换预览服务后请重新载入一次。入口页的导入映射让浏览器在升级时跳过旧版模块缓存，包含间接依赖。
+
 ## 联调
 
 - [config.js](config.js) 默认使用 `live` 模式。静态服务端口为 `5173` 时请求同一主机的 `8000` 端口，其他端口通过当前站点的 `/api/v1` 路径请求，适配仓库的 Nginx 代理。跨域开发时，后端的 `CORS_ORIGINS` 需允许前端来源。
-- 登录走服务端 `POST /api/v1/auth/login`，返回的 `token` 和码帮主 `studentId` 写入 `mabangzhi:settings`；之后需要身份的请求自动带 `Authorization: Bearer <token>`。401/40100 会清除登录态并回到「用户信息」重新登录。默认 `stu_1` 只用于演示数据；live 模式以登录返回的 `studentId` 为准。
-- 在 `live` 模式下，`5173` 预览只从 `mabangzhi:settings` 读取 `studentId`/`token`，忽略旧的后端地址。其他端口仍可通过该设置覆盖 `baseUrl`，地址不带 `/api/v1`。清除登录态并刷新可恢复默认值。
-- 「我的课程」和两种练习都从 `GET /api/v1/practice/courses` 读取已购列表。后端用 token 解析出的 `studentId` 查询本地 `student_course`；没有同步已购记录会返回 403。外部课程系统凭据只用于补标题/内容，不再决定当前学生能看到哪些课程。
+- 在 `live` 模式下，首页和课程展示允许直接访问。个人中心通过后端 `POST /api/v1/auth/login` 登录，刷新后用 `GET /api/v1/auth/me` 校验会话。个人中心请求携带 Bearer 令牌，并使用后端返回的学员 ID。头像和学习时长由学院接口提供。本地预览忽略缓存的旧接口地址，其他端口可通过 `mabangzhi:settings` 的 `baseUrl` 配置后端地址。
+- 「我的课程」和两种练习通过 `GET /api/v1/practice/courses` 读取登录学员的已购列表。后端登录后同步购买记录，读取时使用本地 `student_course`。未交卷查询和续答也按令牌验证身份。
 - 小聪助手使用 `POST /api/v1/sales/chat` 的 JSON 响应，支持方向、岗位和课程选择，重试同一消息时复用 `clientMessageId`。当前后端仅在 `ENVIRONMENT=dev` 且使用 SQLite 时开放该接口。本地可设 `SALES_FAQ_MODE=markdown`。模型、检索和课程数据准备见[后端说明](../README.md)。
 - 需要离线演示时，在 [config.js](config.js) 将 `mode` 显式改为 `"demo"` 并刷新。演示模式使用本地样例和浏览器存储，联调出错时不会自动切换。
-- 在仓库根目录运行 `node --test frontend/api.test.mjs` 检查接口参数和异常处理；再运行 `node frontend/result-summary.test.mjs` 检查结果概览的「待评 / 已判 / 零分」口径。使用 Node.js 22.13 或更新版本，无需启动后端。
+- 在仓库根目录运行 `node --test frontend/*.test.mjs` 检查接口参数、登录、错误处理、连续选课、时长边界和批改结果。使用 Node.js 22.13 或更新版本，无需启动后端。
 
 ## 首页与课程展示
 
-[首页](http://127.0.0.1:5173/#home) 和 [课程展示](http://127.0.0.1:5173/#courses) 共用一个滚动页面。插画下方第一行展示一级方向，第二行展示该方向的所有课程和当前选中状态。点击方向即可切换，返回时保留该方向上次选中的课程。支持点击课名、左右箭头、方向键、横向滚动课程栏或在封面上滑动切换课程。左右切换时课名平滑滚动，选中下划线随之移动。开启系统「减少动态效果」后直接切换。「课程大纲」展示现有课程信息，暂无章节时会说明。「咨询这门课」将课程名填入小聪的输入框。
+[首页](http://127.0.0.1:5173/#home) 和 [全部课程](http://127.0.0.1:5173/#courses) 共用一个滚动页面。[切屏逻辑](landing-paging.js) 以导航栏下方可见高度的一半为分界。滚轮和触控板按同一次手势的净位移计算，超过半屏就顺势滑向目标页，惯性滚动不会重启动画。手势结束前回拉到半屏以内，或滑动未超过半屏时停下，都会回到原页。触摸屏按松手位置判断。点击导航可直接切换。内容超过一屏时仍可在页内滚动。系统开启「减少动态效果」时保留距离判断，跳过过渡动画。
+
+桌面端在右侧选择课程方向，了解学习内容和应用场景。左下方按二级分类筛选，上方每页展示六门课程。手机上先选方向和分类，窄屏每页显示四门。切换方向时分别保留分类和页码。点击封面或课名打开详情，查看课程介绍、已公布的课时数和时长。支持通过 `#courses/<课程 ID>` 直接打开，点击关闭按钮、弹窗外部或按 Esc 返回列表。
+
+[入场与分类过渡](landing-motion.js) 根据两屏的可见范围触发，当前屏完全离开后才允许重新入场。切换课程方向、二级分类或页码时立即更新可操作的内容，旧内容只保留短暂的淡出效果。同排相邻的课程滑到新位置，跨行的课程淡出后再入场。开启「减少动态效果」时直接显示结果。
 
 ### 更新公开课程目录
 
@@ -40,28 +57,33 @@ node frontend/export-courses.mjs
 node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db
 ```
 
-导出脚本不向浏览器暴露数据库文件。只有同时具备 `direction` 和 `job` 的课程会进入课程展示分组；其他课程仍保留在快照中用于标题补全。
+导出脚本不向浏览器暴露数据库文件。二级分类缺失时，课程仍出现在所属方向的「全部」中。无法匹配一级方向的课程归入「其他课程」。未提供时长的课程显示「时长暂未公布」。
 
 [landing.css](landing.css) 管理两屏排版、遮罩和动效，[styles.css](styles.css) 管理导航、表单和咨询窗口。系统选择减少动态效果时跳过飞行、入场动画和视差。在首页或课程展示页打开或刷新时，小聪助手会欢迎用户，用户开始滚动或操作页面后欢迎语收起，仍可点击小聪对话。
 
 ## 个人中心
 
-[个人中心](http://127.0.0.1:5173/#center) 的布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。个人中心所有页面均隐藏小聪助手和欢迎提示。返回首页或课程展示页后，可重新打开助手继续对话。
+[个人中心](http://127.0.0.1:5173/#center) 默认打开[学情分析](http://127.0.0.1:5173/#center/analytics)。布局和主题集中在 [center.css](center.css)。桌面端使用左侧导航，手机和平板将导航放在底部。长内容在窗口内滚动，输入框和主要操作按钮留在可见区域。个人中心所有页面均隐藏小聪助手和欢迎提示。返回首页或课程展示页后，可重新打开助手继续对话。
 
-- 「用户信息」显示当前头像、学员身份和学员 ID。打开时读取学情分析中的学习课程数、已学视频数和最近学习时间。桌面端从侧栏下方打开，手机和平板可点击右上角的用户图标。
-- [我的课程](http://127.0.0.1:5173/#center/courses) 展示已购课程。演示学员 `stu_1` 有 Python 基础和 Web 前端两门课。登录后请求 `GET /api/v1/practice/courses`，打开目录时通过 `available-videos` 的 `scope=course` 获取课时。已购授权按 token 解析出的登录学生查询本地 `student_course`；未同步已购记录的学员会得到 403。
+- [用户信息](http://127.0.0.1:5173/#center/profile) 使用学院 `getMemberInfo` 返回的头像、昵称、脱敏手机号、学员 ID 和注册日期。缺少头像时使用默认图标。弹窗打开时分别查询 `getUcenterInfo` 的今日、本周、本月学习时长和学情分析的课程数、总课时、正确率及最近练习时间。两部分可以单独重试。总课时来自课程目录，不代表看完的视频数。退出登录后回到首页。
+- 小聪助手的开场白使用带头像的对话气泡。小聪助手和智能助教都支持 Enter 发送、Shift + Enter 换行。中文输入法选词时按 Enter 不会发送。咨询窗口可点右上角的展开按钮放大，再点一次还原。超长回复从开头显示。
+- 两位助手遇到断网、超时或服务端故障时，保留原问题并在对话中回复「小聪正在维修中，请稍后重试」。点击「重新发送」会重试原问题，保留输入框中未发送的新内容。
+- [我的课程](http://127.0.0.1:5173/#center/courses) 展示已购课程，右上角的「购买课程」通往全部课程页。演示学员 `stu_1` 有 Python 基础和 Web 前端两门课。联调时请求 `GET /api/v1/practice/courses?studentId=…`，打开目录时通过 `available-videos` 的 `scope=course` 获取课时。
 - [智能助教](http://127.0.0.1:5173/#center/teaching) 在宽屏显示会话列表。窄屏可点「会话历史」切换，按 Esc 或点「返回对话」回到输入框。
-- [自主练习](http://127.0.0.1:5173/#center/practice) 可选择总时长为 45–120 分钟的已学视频出题。视频超过 8 节时可按标题或摘要搜索，筛选不会清空勾选。过长的标题和摘要可通过行末箭头展开。
-- [章节练习](http://127.0.0.1:5173/#center/chapter) 按课程和章节出题，沿用 `chapter-exam` 接口。两种练习分别保留进度，作答历史按 `practice` 和 `chapter_exam` 分开查询。刷新页面会清空未提交的答案，已提交的记录可逐题回顾。
-- [学情分析](http://127.0.0.1:5173/#center/analytics) 用「—」标示暂无成绩。完成练习后显示章节正确率和复习建议。
+- [自主练习](http://127.0.0.1:5173/#center/practice) 先在已购课程列表中搜索或选择课程，进入视频列表后按原顺序连续选取总时长为 45–120 分钟的视频。可从两端扩展或取消选择，也可直接清空。选课不足 45 分钟时显示还差的时长。视频超过 8 节时可按标题或摘要搜索，筛选不会清空勾选。过长的标题和摘要可通过行末箭头展开。
+- [章节练习](http://127.0.0.1:5173/#center/chapter) 在列表中选章节后查看视频介绍，通过 `chapter-exam` 提交整章摘要。单章模块显示课程名称，含多章的课程点开后在列表中展开各章。两种练习返回列表时保留搜索词和滚动位置，作答历史按 `practice` 和 `chapter_exam` 分开查询。
+- 两种练习在生成后即由服务端保存原题。进入「开始练习」或「作答历史」可点「继续作答」取回未交卷的试题，不重复出题或扣次数。作答和切题时按学员、练习类型与试卷编号自动在当前浏览器保存答案和题号。「保存并退出」、刷新、重新登录及提交失败均保留进度，交卷成功后只清除该卷草稿。换浏览器或清除站点数据后只能恢复原题。浏览器拒绝保存时页面会提示。
+- [学情分析](http://127.0.0.1:5173/#center/analytics) 使用学情接口的总体正确率和主观题得分率。章节正确率按有作答的日期绘制，每组最多 8 个作答日，默认选中有趋势数据的优先复习章节。复习建议使用接口返回的累计正确率，未列出薄弱章节时可比较各章最近一个作答日的表现。
+- 「题型得分率」按需读取作答历史和所选练习的批改详情，按各题型的实得分之和除以对应满分之和，从低到高排列，保留失分题号、反馈和解析。待评题不计分。暂无作答或尚无有效评分时提供两种练习入口，学习时长可在「用户信息」中查看。
 
 ## 视觉资源
 
-演示用图片和字体都在 [assets](assets/) 下。联调时「我的课程」优先使用接口返回的课程封面。
+演示用图片和字体都在 [assets](assets/) 下。「全部课程」的四个方向使用 [B 版矢量图标](assets/directions/)。「全部课程」列表与详情、「我的课程」、「自主练习」和「章节练习」按课程 ID 共用[课程主题封面](course-cover.js)，左侧标题、渐变底色和点阵由页面排版，右侧直接叠放带投影的 [A 版透明物件](assets/course-objects/)。素材以课程 ID 命名，更新课程顺序不会改变配图。新增课程可在封面映射中登记短标题和配色，添加对应的透明 WebP。尚未配图的课程可使用学院的 HTTPS 封面或本地备用插画。公开目录以外的已购课程可使用接口封面，展开的章节沿用所属课程的封面。
 
 - 标题使用 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 的 900 字重子集 [noto-sc-heavy.woff2](assets/noto-sc-heavy.woff2)，附 [SIL OFL 许可证](assets/NotoSansSC-OFL.txt)。新标题中未收录的字符由系统字体补齐。
-- [纸飞机](assets/brand.svg) 与个人中心的 [助教](assets/teaching.svg)、[自主练习](assets/practice.svg)、[章节练习](assets/chapter.svg)、[学情](assets/analytics.svg) 图标均为手写 SVG。
-- 插画由内置 ImageGen 生成，打包成 WebP。首页使用 [横版](assets/learning-hero.webp) 和 [竖屏裁切版](assets/learning-hero-mobile.webp)。课程封面保留透明通道，分类头像从对应封面裁切。变更资源时同步更新 [课程目录](course-catalog.js)。
+- [纸飞机](assets/brand.svg) 与个人中心的[我的课程](assets/my-courses.svg)、[智能助教](assets/teaching.svg)、[自主练习](assets/practice.svg)、[章节练习](assets/chapter.svg)、[学情分析](assets/analytics.svg)、[用户信息](assets/profile.svg) 图标均为手写 SVG。
+- 首页「从草图到代码」使用[书桌底图](assets/desk.webp)和[同步绘图](hero-art.js)。[首页交互](home-hero.js)控制鼠标视差与播放进度。点击电脑屏幕可暂停、继续或重播 12 秒动画，离开首页会暂停。开启「减少动态效果」时直接显示完成图。更换底图时需要重新标定电脑屏幕的四角。
+- [海边校园插画](assets/learning-hero.webp)仍用于个人中心横幅。课程封面保留透明通道，分类头像从对应封面裁切。变更资源时同步更新 [课程目录](course-catalog.js)。
 
 | 课程 | 封面 | 头像 |
 | --- | --- | --- |
@@ -83,9 +105,9 @@ node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db
 </details>
 
 <details>
-<summary>首页与课程插画的生成提示词</summary>
+<summary>海边校园与课程插画的生成提示词</summary>
 
-**首页**
+**海边校园**
 
 > Create a single very wide panoramic 2.15:1 original hand-drawn Japanese anime summer campaign key visual, edge to edge illustration, no lettering. Scenic and exhilarating, like an exquisitely art-directed coming-of-age animated cinema poster. A breeze above a bright coastal campus in a seaside hill city, seen from a high rooftop. COMPOSITION IS CRITICAL: the LEFT 45% must be uninterrupted vivid medium-deep ultramarine blue open sky with almost no detail, for a white website heading to be overlaid later. Rich blue sky all the way down at left to 68% height, then sliver of sparkling cerulean sea, cobalt headlands and distant white rooftops along the very bottom. On the RIGHT half only, one very prominent, expressive young adult female programmer seen waist-up in a low angle close shot. Her face centered at x=70%, y=37%, looking back toward the viewer over her shoulder with an eager open smile, short midnight navy bob swept dramatically to the right by wind, two small yellow hair pins, golden brown eyes. A nice silhouette against a huge pearly-white sunlit summer cumulus cloud bank on the right. She wears a loose white hooded windbreaker with bold royal blue panels, gold zip pulls and orange lining, navy headphones around her neck, blue straps. Under one arm she hugs a closed dark navy slim laptop to her chest, with a tiny white </> decal and a single orange shooting star sticker. Crop at waist, believable relaxed anatomy, no gesture. On the far right wind whips a long yellow ribbon flying off frame, thin metal rooftop railing in foreground and the coastal town far below; two small hand-drawn white gulls and one diagonal contrail high up. No robot. Highly distinctive traditional 2D cel illustration, strong silhouette, crisp tapered dark indigo ink drawing, big decisive graphic shadow shapes, restrained palette, a few broken dry brush textures in the painted background, believable atmospheric perspective, warm natural sunlight, evocative artbook print. Keep natural asymmetry and character. Avoid 3D, CG, plastic airbrush, shiny skin, lens flare, particles, clutter, overly intricate costume, text, typography, lettering, watermark, logos, frame, UI or montage. A single stunning unified painting in wide landscape format.
 
@@ -113,6 +135,6 @@ node frontend/export-courses.mjs contexts/sales_assistant/sales-demo.db
 
 ## 咨询机器人
 
-使用内置 ImageGen 生成 [透明 WebP 挂件](assets/course-robot.webp)，CSS 提供待机和点击动效。生成提示词如下。
+「小聪」是 [index.html](index.html) 中的分层 SVG。纸飞机、围巾、表情、手臂和推进器分别由 [styles.css](styles.css) 控制。首次进入页面时，[consultation-flight.js](consultation-flight.js) 负责整段飞行。停靠后小聪会悬浮、眨眼，鼠标悬停或键盘聚焦时会挥手，打开对话时会点头。系统开启「减少动态效果」后保留静态表情切换。
 
-> Create a FRONT-ON FULL-BODY STANDING robot sprite for a draggable course chat widget. Use the attached reference for character identity and design only, change the original seated stance to standing upright on two legs. Both feet flat and pointing forward, toes visible, legs straight down under the torso, distinct lower legs between hips and feet, arms hanging relaxed at either side. Full head and both feet visible. Direct front view, both eyes aligned horizontally and both ear caps equally visible, no head tilt or 3/4 turn. Preserve the character's ivory round helmet, deep navy glass visor with two ice-cyan pill eyes and a tiny cyan smile, circular cyan ear accents, compact ivory body and blue-lavender cel shading. Keep the compact cute proportions, with a large head and clearly silhouetted legs. Polished anime cel-shaded art, clear at 90 pixels. Centered and upright on a square canvas with a very thin transparent margin around the subject. Truly transparent alpha behind subject, no scenery, chair, pedestal, floor, shadow plane, text, logos, or interface.
+[chat.js](chat.js) 在咨询窗口标题和消息中复用 `#xc-helmet`。等待回复时，`aria-busy` 让挂件和标题头像显示三个提示点，历史消息的头像保持静止。[consultation.js](consultation.js) 在对话框与挂件重叠时暂时隐藏挂件，移开或关闭对话框后恢复显示。

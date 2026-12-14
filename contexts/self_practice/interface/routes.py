@@ -69,6 +69,36 @@ def available_videos(
     ).model_dump()
 
 
+@router.get("/unfinished")
+def unfinished(
+    identity: MbzIdentity = Depends(get_identity),
+    studentId: str | None = Query(default=None),
+    sessionType: Literal["practice", "chapter_exam"] = Query(...),
+    service: PracticeService = Depends(get_read_service),
+) -> dict[str, Any]:
+    return ok(
+        service.unfinished(
+            student_id=resolve_student_id(identity, studentId),
+            session_type=sessionType,
+        )
+    ).model_dump()
+
+
+@router.get("/{practiceId}/resume")
+def resume(
+    practiceId: str,
+    identity: MbzIdentity = Depends(get_identity),
+    studentId: str | None = Query(default=None),
+    service: PracticeService = Depends(get_read_service),
+) -> dict[str, Any]:
+    return ok(
+        service.resume(
+            practice_id=practiceId,
+            student_id=resolve_student_id(identity, studentId),
+        )
+    ).model_dump()
+
+
 @router.get("/history")
 def history(
     identity: MbzIdentity = Depends(get_identity),

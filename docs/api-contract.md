@@ -460,6 +460,33 @@ practiceId 不存在返回 40400。
 
 ---
 
+### 4.7 未交卷列表 GET /api/v1/practice/unfinished?sessionType=practice
+
+请求携带登录令牌。可选 `studentId` 必须与令牌身份一致。`sessionType` 必填，取值为 `practice` 或 `chapter_exam`。响应的 `data.sessions` 按生成时间倒序，已交卷的记录仍通过 §4.5 查询。
+
+```json
+{
+  "sessions": [
+    {
+      "practiceId": "pr_example",
+      "sessionType": "practice",
+      "courseTitle": "Python 基础",
+      "startedAt": "2026-12-14T10:00:00+08:00",
+      "questionCount": 4,
+      "canResume": true
+    }
+  ]
+}
+```
+
+### 4.8 继续作答 GET /api/v1/practice/{practiceId}/resume
+
+返回原 `practiceId`、`sessionType`、`courseTitle` 和与出题响应相同的 `questions`。不创建会话，不占用出题次数，不返回参考答案、评分细则或解析。未提交的输入和题号由浏览器保存。
+
+请求携带登录令牌。可选 `studentId` 必须与令牌身份一致。令牌身份与会话不匹配时返回 403，记录不存在时返回 404。提交锁有效期间 `canResume` 为 `false`。提交中或已交卷时请求续答返回 400。身份校验边界见 [身份与资源授权 ADR](identity-authorization-adr.md)。
+
+---
+
 ## 5. 后台管理（admin_console · 预留）
 
 本期不交付，`/api/v1/admin/*` 前缀已预留。若启用需先补 `admin_user` 表、JWT、分页与上传配置。

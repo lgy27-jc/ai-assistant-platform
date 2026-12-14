@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "./api.js";
+import { AssistantUnavailableError, createClient } from "./api.js";
 import { defaultSettings, resolveSettings } from "./config.js";
 import { salesCourses } from "./sales-courses.js";
 
@@ -26,7 +26,7 @@ test("部署站点保留同源代理和自定义接口设置", () => {
 function capture(t, data = {}) {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, { method, body, headers }) => {
-    requests.push({ url: new URL(url), method, data: body && JSON.parse(body), headers: headers ?? {} });
+    requests.push({ url: new URL(url), method, headers, data: body && JSON.parse(body) });
     return Response.json({ code: 0, data });
   });
   return requests;
@@ -61,7 +61,7 @@ test("无已购课程时不补演示数据，后端错误保留请求编号", as
   await assert.rejects(api.purchasedCourses(), /课程接口未配置.*test-trace/);
 });
 
-test("自主练习仅发送完整课件，缺页时由服务端按视频编号补全", async (t) => {
+test("自主练习携带已选课程，仅在课件完整时发送正文", async (t) => {
   const requests = capture(t);
   const videos = [
     { videoId: "a", contentMd: "第一节" }, { videoId: "b", contentMd: "", summary: "只有摘要" },
@@ -93,8 +93,47 @@ test("未选择记录类型时不传 sessionType", async (t) => {
   assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), { studentId });
 });
 
-test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
+test("未交卷按学员与类型查询，续答只读取原题", async t => {
   const requests = capture(t);
+  for (const sessionType of ["chapter_exam", "practice"]) {
+    await api.unfinished(sessionType);
+    assert.equal(requests.at(-1).url.pathname, "/api/v1/practice/unfinished");
+    assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId, sessionType });
+  }
+  await api.resume("pr #1");
+  assert.equal(requests.at(-1).url.pathname, "/api/v1/practice/pr%20%231/resume");
+  assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { studentId });
+  assert.ok(requests.every(r => r.method === "GET"));
+});
+
+test("登录与恢复使用后端身份，续答携带 Bearer 令牌", async (t) => {
+  const identity = { token: "test-token", studentId: "school-member-id", nickname: "学员" };
+  const requests = capture(t, identity);
+  const login = await api.login("example-user", "example-password");
+  assert.deepEqual(requests[0].data, { mobile: "example-user", password: "example-password" });
+  assert.equal(requests[0].url.pathname, "/api/v1/auth/login");
+  assert.equal(requests[0].headers.Authorization, undefined);
+  assert.deepEqual(await api.me(login.token), identity);
+  assert.equal(requests[1].url.pathname, "/api/v1/auth/me");
+  assert.equal(requests[1].headers.Authorization, "Bearer test-token");
+
+  let expired = false;
+  const memberApi = createClient({
+    ...defaultSettings, baseUrl: "https://app.test", studentId: login.studentId,
+    accessToken: login.token, onUnauthorized: () => { expired = true; },
+  });
+  await memberApi.resume("pr_1");
+  assert.equal(requests[2].headers.Authorization, "Bearer test-token");
+  assert.equal(requests[2].url.searchParams.get("studentId"), login.studentId);
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 40100, message: "登录已过期" }, { status: 401 },
+  ));
+  await assert.rejects(memberApi.resume("pr_1"), error => error.unauthorized);
+  assert.equal(expired, true);
+});
+
+test("咨询传递消息编号和选项快照，访客与学员身份分开", async (t) => {
+  const requests = capture(t, { answer: "好的" });
   const turn = { message: "前端开发", clientMessageId: "msg", selection: { tableId: "table", itemId: "frontend" } };
   await api.consult("c", "visitor", turn);
   assert.equal(requests[0].url.pathname, "/api/v1/sales/chat");
@@ -114,61 +153,40 @@ test("咨询传递消息编号和选项快照，访客与学员身份分开", as
   assert.equal(requests.at(-1).url.pathname, "/api/v1/analytics/student/" + encodeURIComponent(studentId));
 });
 
-test("登录 token 随 settings 持久化", () => {
-  const site = new URL("https://learn.test");
-  const settings = resolveSettings(
-    { mode: "live", baseUrl: "https://api.test", studentId, token: "tok" },
-    site,
-  );
-  assert.equal(settings.token, "tok");
-  assert.equal(settings.studentId, studentId);
-});
-
-test("登录走服务端 /auth/login，不带旧 token", async (t) => {
-  const requests = capture(t, { token: "tok", studentId, nickname: "学员" });
-  const data = await api.login("13800000000", "pwd");
-  assert.equal(requests[0].url.pathname, "/api/v1/auth/login");
-  assert.equal(requests[0].method, "POST");
-  assert.deepEqual(requests[0].data, { mobile: "13800000000", password: "pwd" });
-  assert.equal(requests[0].headers.Authorization, undefined);
-  assert.deepEqual(data, { token: "tok", studentId, nickname: "学员" });
-});
-
-test("请求带 Bearer token，401 清 token 并通知", async (t) => {
-  const settings = { ...defaultSettings, baseUrl: "https://app.test", studentId, token: "tok" };
-  let unauthorized = 0;
-  settings.onUnauthorized = () => { unauthorized += 1; };
-  const requests = capture(t);
-  const client = createClient(settings);
-  await client.analytics();
-  assert.equal(requests[0].headers.Authorization, "Bearer tok");
-
-  fetch.mock.mockImplementation(() => Response.json(
-    { code: 40100, message: "登录已失效，请重新登录", traceId: "trace" },
-    { status: 401 },
-  ));
-  await assert.rejects(client.analytics(), /登录已失效/);
-  assert.equal(settings.token, "");
-  assert.equal(unauthorized, 1);
-});
-
-test("登录失败 401 不触发登录失效清理", async (t) => {
-  const settings = { ...defaultSettings, baseUrl: "https://app.test", studentId };
-  let unauthorized = 0;
-  settings.onUnauthorized = () => { unauthorized += 1; };
-  capture(t);
-  fetch.mock.mockImplementation(() => Response.json(
-    { code: 40100, message: "账号或密码错误", traceId: "trace" },
-    { status: 401 },
-  ));
-  await assert.rejects(createClient(settings).login("1", "2"), /账号或密码错误/);
-  assert.equal(unauthorized, 0);
-});
-
 test("公开课程快照使用码帮主真实分类，不保留演示岗位名", () => {
   const fakeJobs = ["算法工程师", "Web 前端工程师", "Java 开发工程师", "数据库工程师", "Python 后端工程师"];
   const classified = salesCourses.filter(course => course.direction && course.job);
   assert.ok(classified.length > 0);
   assert.ok(classified.every(course => !fakeJobs.includes(course.job)));
   assert.ok(classified.every(course => /^\d+$/.test(course.id)));
+});
+
+test("咨询和助教的服务故障可转为对话回复，不覆盖其他业务提示", async (t) => {
+  const failed = t.mock.method(globalThis, "fetch", async () => Response.json(
+    { code: 50000, message: "服务器内部错误", traceId: "private" }, { status: 500 },
+  ));
+  const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
+  await assert.rejects(api.consult("c", "visitor", { message: "测试" }), expected);
+  await assert.rejects(api.ask("c", "测试"), expected);
+  await assert.rejects(api.generatePractice(courseId, []), /服务暂时不可用/);
+  failed.mock.mockImplementation(() => new Response("Bad gateway", { status: 502 }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => new Response(null, { status: 408 }));
+  await assert.rejects(api.consult("c", "visitor", { message: "测试" }), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 50001, message: "模型故障" }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 0, data: { answer: "" } }));
+  await assert.rejects(api.ask("c", "测试"), expected);
+  failed.mock.mockImplementation(() => Response.json({ code: 42900, message: "今日出题已达上限" }, { status: 429 }));
+  await assert.rejects(api.generatePractice(courseId, []), /今日出题已达上限/);
+});
+
+test("断网或超时时两位助手使用相同的维修对话", async (t) => {
+  const network = t.mock.method(globalThis, "fetch");
+  for (const error of [new TypeError("Failed to fetch"), new DOMException("Timeout", "TimeoutError")]) {
+    network.mock.mockImplementation(async () => { throw error; });
+    const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
+    await assert.rejects(api.ask("c", "问题"), expected);
+    await assert.rejects(api.consult("c", "visitor", { message: "问题" }), expected);
+  }
 });

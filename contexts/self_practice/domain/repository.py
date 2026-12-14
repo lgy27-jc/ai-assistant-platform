@@ -124,6 +124,10 @@ class PracticeRepositoryPort(Protocol):
 
     def get_session(self, practice_id: str) -> PracticeSessionState | None: ...
 
+    def list_unfinished(
+        self, student_id: str, session_type: str
+    ) -> Sequence[PracticeSessionState]: ...
+
     def list_history(
         self,
         student_id: str,

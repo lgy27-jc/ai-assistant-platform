@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setupConsultation } from "./consultation.js";
+
+function scene(t) {
+  function element(left = 0, top = 0, width = 100, height = 100) {
+    const classes = new Set();
+    return Object.assign(new EventTarget(), {
+      hidden: true,
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+      querySelector: () => new EventTarget(),
+      getBoundingClientRect: () => ({ left, top, width, height, right: left + width, bottom: top + height }),
+      style: { setProperty() {} }, dataset: {},
+    });
+  }
+  const motion = Object.assign(new EventTarget(), { matches: false });
+  const visualViewport = Object.assign(new EventTarget(), { width: 1200, height: 800 });
+  const win = Object.assign(new EventTarget(), { visualViewport, matchMedia: () => motion });
+  const launcher = element(1076, 645, 106, 137);
+  const sprite = Object.assign(element(), {
+    offsetParent: launcher, offsetLeft: 3, offsetTop: 3, offsetWidth: 100, offsetHeight: 100,
+  });
+  const welcome = element();
+  const flights = [];
+  launcher.querySelector = () => sprite;
+  sprite.animate = frames => {
+    const animation = { frames, cancel() { this.cancelled = true; } };
+    animation.effect = { setKeyframes(next) { animation.frames = next; } };
+    flights.push(animation);
+    return animation;
+  };
+  const nodes = { "#consult-launcher": launcher, "#consult-welcome": welcome, "#consultation": element() };
+  const globals = {
+    window: win, document: Object.assign(new EventTarget(), { querySelector: key => nodes[key] }),
+    location: { hash: "#home" }, requestAnimationFrame: callback => callback(),
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    globalThis[key] = value;
+    t.after(() => { delete globalThis[key]; });
+  }
+  const assistant = setupConsultation();
+  assistant.setVisible(true);
+  return { assistant, launcher, welcome, flights, visualViewport, motion };
+}
+
+test("首页飞行期间视口刷新、滚动和尺寸变化不提前结束动画", t => {
+  const { assistant, launcher, flights, visualViewport, welcome } = scene(t);
+  assistant.introduce("home");
+  visualViewport.dispatchEvent(new Event("resize"));
+  visualViewport.dispatchEvent(new Event("scroll"));
+  const firstFrame = flights[0].frames[0].transform;
+  visualViewport.height -= 5;
+  window.dispatchEvent(new Event("resize"));
+  assert.equal(flights.length, 1);
+  assert.ok(launcher.classList.contains("is-flying"));
+  assert.ok(welcome.hidden);
+  assert.ok(!flights[0].cancelled);
+  assert.notEqual(flights[0].frames[0].transform, firstFrame);
+  flights[0].onfinish();
+  assert.ok(!launcher.classList.contains("is-flying"));
+  assert.ok(!welcome.hidden);
+});
+
+test("从课程页首次进入首页时飞入，随后不再重播", t => {
+  const { assistant, flights } = scene(t);
+  assistant.introduce("courses");
+  flights[0].onfinish();
+  assistant.introduce("home");
+  assert.equal(flights.length, 2);
+  flights[1].onfinish();
+  assistant.introduce("home");
+  assert.equal(flights.length, 2);
+});
+
+test("开启减少动态效果时直接显示欢迎语", t => {
+  const { assistant, motion, flights, welcome } = scene(t);
+  motion.matches = true;
+  assistant.introduce("home");
+  assert.equal(flights.length, 0);
+  assert.ok(!welcome.hidden);
+});

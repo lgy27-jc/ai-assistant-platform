@@ -1,4 +1,5 @@
-import { newId, readLocal, writeLocal } from "./config.js";
+import { AssistantUnavailableError } from "./api.js";
+import { newId } from "./config.js";
 import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
 
 const chatContent = {
@@ -11,11 +12,14 @@ const chatContent = {
   },
   sales: {
     title: "小聪助手",
+    greeting: "你好！告诉我你的编程基础和想学的方向。",
     label: "你的学习目标",
     placeholder: "例如，我想从零开始做一个网站。",
     prompts: ["零基础应该学什么？", "我想学前端开发", "有哪些 Java基础 课程？"],
   },
 };
+
+const xiaocongAvatar = `<svg class="xc-avatar" width="40" height="30" viewBox="0 -6 192 144" aria-hidden="true"><use href="#xc-helmet"/></svg>`;
 
 function salesOptions(table, active) {
   if (!table?.rows?.length) return "";
@@ -29,79 +33,12 @@ function salesOptions(table, active) {
   </ul>`;
 }
 
-// 模型输出的答案带 Markdown（粗体、行内码、列表），只做转义会让 `**`、`- `、反引号原样
-// 出现在学生眼前。这里只认四种最常见、且不改变排版的写法，不做完整 Markdown 解析：
-// 先整体 `escape` 再做替换，所以模型输出里的 `<script>` 早已变成实体，不存在注入。
-// 用户自己的提问不走这里（贴代码时被转成列表会更难读），仍按纯文本保留换行。
-function inlineMarkup(text) {
-  return text
-    .split(/(`[^`]+`)/)
-    .map((part, index) => {
-      if (index % 2) return `<code>${part.slice(1, -1)}</code>`;
-      return part.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    })
-    .join("");
-}
-
-function messageMarkdown(message) {
-  const lines = escape(message).split("\n");
-  const blocks = [];
-  let list = null;
-  let code = null;
-  const flushList = () => {
-    if (!list) return;
-    blocks.push(`<${list.tag}>${list.items.map((item) => `<li>${inlineMarkup(item)}</li>`).join("")}</${list.tag}>`);
-    list = null;
-  };
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    if (line.trimStart().startsWith("```")) {
-      flushList();
-      if (code) {
-        blocks.push(`<pre><code>${code.join("\n")}</code></pre>`);
-        code = null;
-      } else {
-        code = [];
-      }
-      continue;
-    }
-    if (code) {
-      code.push(line);
-      continue;
-    }
-    const unordered = line.match(/^\s*[-*]\s+(.+)$/);
-    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
-    if (unordered || ordered) {
-      const tag = unordered ? "ul" : "ol";
-      if (list?.tag !== tag) {
-        flushList();
-        list = { tag, items: [] };
-      }
-      list.items.push((unordered || ordered)[1]);
-      continue;
-    }
-    flushList();
-    if (line.trim()) blocks.push(`<p>${inlineMarkup(line)}</p>`);
-  }
-  flushList();
-  if (code) blocks.push(`<pre><code>${code.join("\n")}</code></pre>`);
-  return blocks.join("");
-}
-
-// 会话标题只放得下一行，全文塞进 DOM 会让屏幕阅读器把整段答案读一遍。
-function clip(text, max = 40) {
-  const value = String(text ?? "").replace(/\s+/g, " ").trim();
-  return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
-function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded }, assistantName, active) {
+function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded, retryable }, assistantAuthor, active) {
   const isUser = role === "user";
   return `<li class="message ${isUser ? "message-user" : ""}">
-    <span class="message-author">${isUser ? "你" : assistantName}</span>
+    <span class="message-author">${isUser ? "你" : assistantAuthor}</span>
     <div class="message-body">
-      ${isUser
-        ? `<p class="preserve-lines">${escape(message)}</p>`
-        : `<div class="message-text">${messageMarkdown(message)}</div>`}
+      <p class="preserve-lines">${escape(message)}</p>
       ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
@@ -116,21 +53,18 @@ function messageMarkup({ role, message, sources, courses, table, faqSources, lea
       ${leadCaptured ? '<p class="sources">联系方式已登记</p>' : ""}
       ${handoffRecorded ? '<p class="sources">已记录人工咨询需求</p>' : ""}
     </div>
+    ${active && retryable ? '<button class="message-retry" type="button" data-action="retry-message">重新发送</button>' : ""}
   </li>`;
 }
 
 export function createChatView(kind, api, userId) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
+  const assistantAuthor = teaching
+    ? '<span class="assistant-avatar" aria-hidden="true"></span>码聪学'
+    : `${xiaocongAvatar}${content.title}`;
   let root;
-  // 刷新会把内存里的 id 清掉，学生只能从历史里翻回来。teaching 存一份到 localStorage，
-  // 刷新后接着上一轮；sales 是访客咨询，本来就不该跨刷新保留。
-  const conversationKey = teaching ? "teaching:conversation" : null;
-  const storedConversation = conversationKey ? readLocal(conversationKey, null) : null;
-  let conversationId = storedConversation || newId();
-  const remember = () => {
-    if (conversationKey) writeLocal(conversationKey, conversationId);
-  };
+  let conversationId = newId();
   let messages = [];
   let draft = "";
   let error = "";
@@ -143,7 +77,6 @@ export function createChatView(kind, api, userId) {
   let historyRows = [];
   let historyTotal = 0;
   let historyStatus = "loading";
-  let historyError = "";
   let historyRequest = 0;
   let confirming = false;
   let warmReady = false;
@@ -187,17 +120,19 @@ export function createChatView(kind, api, userId) {
     if (!root?.isConnected) return;
     const log = root.querySelector(".chat-log");
     const busy = awaitingReply || loadingMessages || confirming;
+    if (!teaching) root.setAttribute("aria-busy", String(awaitingReply));
 
     root.querySelector(".message-region").innerHTML = `
       ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
-      ${messages.length ? `<ol class="message-list">${messages.map((message, index) => messageMarkup(message, teaching ? "码聪学" : content.title, !busy && index === messages.length - 1)).join("")}</ol>` : ""}
+      ${messages.length ? `<ol class="message-list">${messages.map((message, index) => messageMarkup(message, assistantAuthor, !busy && index === messages.length - 1)).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages && !error
         ? `<div class="chat-welcome">
-          ${teaching ? `<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>` : '<p class="consult-greeting">你好！告诉我你的编程基础和想学的方向。</p>'}
+          ${teaching ? '<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>'
+            : `<ol class="message-list">${messageMarkup({ role: "assistant", message: content.greeting }, assistantAuthor)}</ol>`}
           <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}${teaching ? icon("arrow") : ""}</button>`).join("")}</div>
         </div>` : ""}
       ${loadingMessages ? notice("正在加载会话…") : ""}
-      ${awaitingReply ? notice("正在准备回答…") : ""}
+      ${awaitingReply ? '<p class="chat-thinking" role="status">正在思考</p>' : ""}
       ${warmupHint()}
     `;
     root.querySelector(".chat-error").innerHTML = error ? notice(error, "error") : "";
@@ -207,7 +142,12 @@ export function createChatView(kind, api, userId) {
     form.querySelector("textarea").readOnly = busy || warming;
     form.querySelector("textarea").value = draft;
     root.querySelector('[data-action="new"]').disabled = busy;
-    if (scrollBottom) log.scrollTop = messages.length ? log.scrollHeight : 0;
+    if (scrollBottom) {
+      const reply = log.querySelector(".message:last-child:not(.message-user)");
+      // Keep short replies in context and start long replies at the author's name.
+      if (reply) log.scrollTop += reply.getBoundingClientRect().top - log.getBoundingClientRect().top - 8;
+      else log.scrollTop = messages.length ? log.scrollHeight : 0;
+    }
   }
 
   function showHistory() {
@@ -215,12 +155,12 @@ export function createChatView(kind, api, userId) {
     root.querySelector(".history-body").innerHTML = `
       <h2>${icon("history")}会话历史</h2>
       ${historyStatus === "loading" ? notice("正在加载会话…") : ""}
-      ${historyStatus === "error" ? notice(historyError, "error") + retry("reload-history") : ""}
+      ${historyStatus === "error" ? empty("暂时无法加载会话历史。") + retry("reload-history") : ""}
       ${historyStatus === "ready" ? `
         ${historyRows.length ? `<ul class="conversation-list">
           ${historyRows.map((item) => `<li>
-            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" title="${escape(item.lastMessage || "")}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
-              <strong>${escape(clip(item.lastMessage) || "未命名会话")}</strong>
+            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
+              <strong>${escape(item.lastMessage || "未命名会话")}</strong>
               <small>${formatDate(item.updatedAt)}<span>${escape(item.messageCount)} 条</span></small>
             </button>
           </li>`).join("")}
@@ -251,17 +191,15 @@ export function createChatView(kind, api, userId) {
       historyRows = response.items;
       historyTotal = response.total;
       historyStatus = "ready";
-    } catch (failure) {
+    } catch {
       if (request !== historyRequest) return;
       historyStatus = "error";
-      historyError = failure.message;
     }
     showHistory();
   }
 
   function newConversation() {
     conversationId = newId();
-    remember();
     messages = [];
     pendingTurn = undefined;
     draft = "";
@@ -273,7 +211,7 @@ export function createChatView(kind, api, userId) {
     root?.querySelector("textarea").focus();
   }
 
-  async function loadMessages(id, earlier = false, silent = false) {
+  async function loadMessages(id, earlier = false) {
     if (loadingMessages || awaitingReply || confirming) return;
     loadingMessages = true;
     error = "";
@@ -291,16 +229,14 @@ export function createChatView(kind, api, userId) {
         const lastPage = Math.max(1, Math.ceil(first.total / (first.pageSize || 20)));
         const latest = lastPage === 1 ? first : await api.messages(id, lastPage);
         conversationId = id;
-        remember();
         messagePage = lastPage;
         messages = latest.items;
+        pendingTurn = undefined;
         draft = "";
       }
       moreMessages = messagePage > 1;
     } catch (failure) {
-      // 恢复上次会话时失败（会话被删、换了学生、后端没起）不该甩一条错误给学生，
-      // 留在空白的新会话即可，下一次发问会自然建出新会话。
-      if (!silent) error = failure.message;
+      error = failure.message;
     } finally {
       loadingMessages = false;
       showConversation(!earlier);
@@ -308,15 +244,17 @@ export function createChatView(kind, api, userId) {
     }
   }
 
-  async function send(optionIndex) {
-    if (awaitingReply || loadingMessages || confirming) return;
-    const table = messages.at(-1)?.table;
-    const row = table?.rows?.[optionIndex];
-    if (optionIndex !== undefined && !row) return;
-    const question = row ? row.name : draft.trim();
-    if (!question) return;
-    const id = conversationId;
-    if (!teaching) {
+  async function send(optionIndex, resend = false) {
+    if (awaitingReply || loadingMessages || confirming || (teaching && !warmReady)) return;
+    if (resend) {
+      if (!pendingTurn || !messages.at(-1)?.retryable) return;
+      messages.pop(); // Replace just the temporary reply, keeping the original question.
+    } else {
+      const table = messages.at(-1)?.table;
+      const row = table?.rows?.[optionIndex];
+      if (optionIndex !== undefined && !row) return;
+      const question = row ? row.name : draft.trim();
+      if (!question) return;
       const selection = row ? { tableId: table.tableId, itemId: row.itemId } : undefined;
       // Reuse the idempotency key only when retrying the same text and option.
       if (!pendingTurn || pendingTurn.message !== question
@@ -324,24 +262,30 @@ export function createChatView(kind, api, userId) {
           || pendingTurn.selection?.itemId !== selection?.itemId) {
         pendingTurn = { message: question, selection, clientMessageId: newId() };
       }
+      const message = teaching ? question : question.replace(/(^|\D)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g, "$1$2****$3");
+      messages.push({ role: "user", message });
+      if (!row) draft = "";
     }
-    const message = teaching ? question : question.replace(/(^|\D)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g, "$1$2****$3");
-    messages.push({ role: "user", message });
-    if (!row) draft = "";
+    const id = conversationId;
     error = "";
     awaitingReply = true;
     showConversation(true);
     showHistory();
     try {
-      const result = await (teaching ? api.ask(id, question) : api.consult(id, userId, pendingTurn));
+      const result = await (teaching ? api.ask(id, pendingTurn.message) : api.consult(id, userId, pendingTurn));
       pendingTurn = undefined;
       conversationId = result.conversationId ?? id;
-      remember();
       messages.push({ ...result, role: "assistant", message: result.answer });
     } catch (failure) {
-      messages.pop();
-      if (!row) draft = question;
-      error = failure.message;
+      if (failure instanceof AssistantUnavailableError) {
+        messages.push({ role: "assistant", message: failure.message, retryable: true });
+      } else {
+        if (!resend) {
+          messages.pop();
+          if (!pendingTurn.selection) draft = pendingTurn.message;
+        }
+        error = failure.message;
+      }
     } finally {
       awaitingReply = false;
       showConversation(true);
@@ -369,17 +313,21 @@ export function createChatView(kind, api, userId) {
   return function mount(container) {
     const panel = `<section class="panel chat-panel ${teaching ? "" : "consult-chat"}" aria-label="${content.title}对话">
       <header class="panel-header ${teaching ? "" : "consult-drag-handle"}">
-        ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : `<h2 id="consultation-heading">${content.title}</h2>`}
+        ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : `<h2 id="consultation-heading">
+          ${xiaocongAvatar}${content.title}
+        </h2>`}
         <div class="chat-header-actions">
           <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
-          ${teaching ? "" : `<button class="button secondary close-consultation" type="button" data-close-consultation aria-label="关闭${content.title}">${icon("close")}</button>`}
+          ${teaching ? "" : `
+            <button class="button secondary" type="button" data-resize-consultation aria-label="展开窗口" title="展开窗口" aria-pressed="false">${icon("expand")}</button>
+            <button class="button secondary" type="button" data-close-consultation aria-label="关闭${content.title}">${icon("close")}</button>`}
         </div>
       </header>
       <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
       <div class="chat-error"></div>
-      <form class="chat-form" novalidate>
+      <form class="chat-form">
         <label class="sr-only" for="${kind}-input">${content.label}</label>
-        <textarea id="${kind}-input" maxlength="2000" rows="2" aria-required="true" placeholder="${content.placeholder}"></textarea>
+        <textarea id="${kind}-input" maxlength="2000" rows="2" required title="Enter 发送，Shift + Enter 换行" placeholder="${content.placeholder}"></textarea>
         <button class="button primary" type="submit">发送 ${icon(teaching ? "send" : "arrow")}</button>
       </form>
     </section>`;
@@ -419,6 +367,13 @@ export function createChatView(kind, api, userId) {
       }
     });
     input.addEventListener("input", () => { draft = input.value; });
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      // Safari can finish an IME composition just before delivering the Enter key.
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!input.readOnly && !event.repeat && input.value.trim()) form.requestSubmit();
+    });
     form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
     dialog?.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
@@ -433,6 +388,7 @@ export function createChatView(kind, api, userId) {
       }
       switch (button?.dataset.action) {
         case "new": newConversation(); break;
+        case "retry-message": void send(undefined, true); break;
         case "select-option": void send(Number(button.dataset.index)); break;
         case "earlier": void loadMessages(conversationId, true); break;
         case "reload-history": void loadHistory(); break;
@@ -450,7 +406,6 @@ export function createChatView(kind, api, userId) {
 
     showConversation(true);
     if (teaching) {
-      if (storedConversation) void loadMessages(storedConversation, false, true);
       void loadHistory();
       void watchWarmUp();
     }
