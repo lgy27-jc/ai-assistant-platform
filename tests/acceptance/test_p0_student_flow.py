@@ -26,6 +26,7 @@ from tests.acceptance.harness import (
     code_block,
     seed_catalog,
     seed_essay_session,
+    seed_purchase,
 )
 
 STUDENT = "student-a"
@@ -59,6 +60,7 @@ def _types(questions: list[dict]) -> dict[str, int]:
 def test_generate_prefers_request_document_and_hides_answers(client, db_session: Session):
     """P0-02：请求正文优先；交卷前响应不含参考答案与解析。"""
     seed_catalog(db_session, content=f"{MARKER_CACHE}：缓存里的正文")
+    seed_purchase(db_session, STUDENT)
 
     data = _ok(
         client.post(
@@ -94,13 +96,15 @@ def test_chapter_exam_counts_and_total_score(
 ):
     """P0-02：章节卷 27/26 题，两套都精确 100.00 分。"""
     seed_catalog(db_session)
+    exam_student = f"student-{'code' if with_code else 'plain'}"
+    seed_purchase(db_session, exam_student)
     content = f"验收素材。\n{code_block()}" if with_code else "验收素材，无合格代码块。"
 
     data = _ok(
         client.post(
             "/api/v1/practice/chapter-exam",
             json={
-                "studentId": f"student-{'code' if with_code else 'plain'}",
+                "studentId": exam_student,
                 "chapterId": CHAPTER_ID,
                 "courseId": COURSE_ID,
                 "courseTitle": COURSE_TITLE,
@@ -328,6 +332,7 @@ def test_scores_persist_and_analytics_match(client, db_session: Session):
 
 def test_practice_daily_quota_rejects_third_request(client, db_session: Session):
     seed_catalog(db_session)
+    seed_purchase(db_session, STUDENT)
     payload = {
         "studentId": STUDENT,
         "courseDocument": "配额素材",
@@ -340,6 +345,7 @@ def test_practice_daily_quota_rejects_third_request(client, db_session: Session)
 
 def test_previous_day_sessions_do_not_consume_quota(client, db_session: Session):
     seed_catalog(db_session)
+    seed_purchase(db_session, STUDENT)
     for index in range(2):
         db_session.add(
             PracticeSession(
