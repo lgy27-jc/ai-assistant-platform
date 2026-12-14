@@ -99,7 +99,12 @@ class MessageRecord:
 
 @dataclass(frozen=True)
 class ConversationSummary:
-    """会话列表项。"""
+    """会话列表项。
+
+    `last_message` 沿用了旧字段名（对外契约 `lastMessage` 不变），但取的是
+    **该会话第一条学员提问**，不是最后一条消息——列表标题显示答案既截不全
+    也没意义。改名要动契约，这里只在仓储实现里注明。
+    """
 
     conversation_id: str
     last_message: str
