@@ -10,12 +10,6 @@ from shared.infrastructure.db.models import (
     PracticeSession,
     StudentVideoProgress,
 )
-from tests.learning_analytics.support import install_claimed_student_identity
-
-
-@pytest.fixture(autouse=True)
-def _trust_claimed_student(client, monkeypatch):
-    install_claimed_student_identity(client, monkeypatch)
 
 
 def data_for(client, student_id):

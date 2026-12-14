@@ -5,7 +5,9 @@ from sqlalchemy import select
 
 from shared.infrastructure.db.models import PracticeQuestion, PracticeSession, Video
 from tests.exam_paper_generation.infrastructure.test_adapter import _chapter_responder
-from tests.learning_analytics.support import install_claimed_student_identity
+from tests.learning_analytics.integration.test_grading_flow import (
+    install_claimed_student_identity,
+)
 
 PRACTICE = "/api/v1/practice"
 
