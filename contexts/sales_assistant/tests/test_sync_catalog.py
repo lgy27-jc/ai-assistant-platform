@@ -1,10 +1,12 @@
+import json
+
 import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.infrastructure import sync_catalog
-from contexts.sales_assistant.infrastructure.catalog import CourseCatalog, local_tree
+from contexts.sales_assistant.infrastructure.catalog import DATA_DIR, CourseCatalog, local_tree
 from contexts.sales_assistant.infrastructure.sync_catalog import (
     MBZ_BASE_URL,
     fetch_courses,
@@ -18,6 +20,7 @@ from shared.infrastructure.http import HttpClient
 from shared.infrastructure.testing import reset_all
 
 JAVA_SE = "1473766052560158722"
+JAVA_SUBJECT = "1934275036285415426"
 MYSQL = "1928275357156421633"
 
 
@@ -38,12 +41,30 @@ def _payload(current, items, *, total=2, pages=2):
     }
 
 
+def test_local_mbz_catalog_snapshot_contract():
+    snapshot = json.loads((DATA_DIR / "course_tree.json").read_text(encoding="utf-8"))
+    assert type(snapshot["version"]) is int and snapshot["version"] > 0
+    assert snapshot["source"] == "https://www.mbz-edu.cn"
+    directions = local_tree().directions
+    assert directions and len({direction.id for direction in directions}) == len(directions)
+    assert len(snapshot["directions"]) == len(directions)
+    jobs = [job for direction in directions for job in direction.jobs]
+    assert jobs and len({job.id for job in jobs}) == len(jobs)
+    for raw, direction in zip(snapshot["directions"], directions, strict=True):
+        assert direction.id.isascii() and direction.id.isdecimal() and direction.name.strip()
+        for raw_job, job in zip(raw["jobs"], direction.jobs, strict=True):
+            assert job.id.isascii() and job.id.isdecimal() and job.name.strip()
+            assert isinstance(raw_job["courseIds"], list)
+            assert len(set(job.courseIds)) == len(job.courseIds)
+            assert all(course.isascii() and course.isdecimal() for course in job.courseIds)
+
+
 def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache(db_engine):
     java = {
         "id": JAVA_SE,
         "title": "JavaSE 第一部分",
         "subjectParentId": "1934275036251860994",
-        "subjectId": "1934275036285415426",
+        "subjectId": JAVA_SUBJECT,
         "duration": 34026.0,
         "description": "<p>Java&nbsp;语法</p><p>集合 &amp; 循环</p>",
         "cover": "https://example.test/java.jpg",
@@ -88,7 +109,9 @@ def test_mbz_upserts_real_fields_and_recommends_courses_from_the_cache(db_engine
             db, Settings(course_api_base_url=MBZ_BASE_URL, mbz_public_catalog_enabled=False)
         )
         assert catalog.load_tree() == (local_tree(), False)
-        result = catalog.courses(*local_tree().job("1934275036285415426"))
+        match = local_tree().job(JAVA_SUBJECT)
+        assert match is not None
+        result = catalog.courses(*match)
         assert [item.model_dump() for item in result.items] == [
             {
                 "courseId": JAVA_SE,

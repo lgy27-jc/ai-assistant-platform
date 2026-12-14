@@ -85,6 +85,9 @@ def _list(payload: Any, keys: Sequence[str]) -> list[Mapping[str, Any]]:
 class PurchasedMbzCourseCatalog(CourseCatalogPort):
     """真实已购课程：登录一次并缓存 token，逐课程拉视频详情。"""
 
+    # 真实已购目录是出题/考试的授权来源。
+    purchase_authoritative = True
+
     def __init__(
         self,
         settings: Settings | None = None,

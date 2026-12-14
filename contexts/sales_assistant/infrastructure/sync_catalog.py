@@ -170,6 +170,8 @@ def main() -> None:
             settings.mbz_base_url or MBZ_BASE_URL,
             timeout=settings.course_api_timeout,
             retries=settings.course_api_retries,
+            # 码帮主为公网直连；关闭系统代理读取，避免开发机代理导致 TLS 握手失败。
+            trust_env=False,
         ) as client:
             courses = fetch_courses(client)
     except ExternalServiceError as exc:

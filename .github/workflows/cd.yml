@@ -1,0 +1,191 @@
+name: CD
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+# 国内服务器访问 GHCR / Docker Hub / GitHub blob CDN 均被限速（实测约 14KB/s），
+# 因此 CD 只把小体积源码（约 2.5MB）传到服务器，在服务器上用国内镜像源本地构建镜像。
+# 源码 tiny、传输快；依赖走阿里云 / 清华镜像，绕开上述限速。
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      IMAGE_NAMESPACE: ${{ github.repository }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      MBZ_TOKEN: ${{ secrets.MBZ_TOKEN }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package source
+        run: |
+          set -euo pipefail
+          # 输出到工作区之外，避免 tar 读目录时输出文件被创建导致 "file changed" 错误。
+          tar czf "$RUNNER_TEMP/source.tar.gz" \
+            --exclude=.git --exclude=.github --exclude=.tmpsec \
+            --exclude=frontend/node_modules --exclude='*.db' --exclude='__pycache__' \
+            --exclude='wheels/*.whl' \
+            .
+          mv "$RUNNER_TEMP/source.tar.gz" source.tar.gz
+          ls -lh source.tar.gz
+
+      - name: Ensure Docker mirror on server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          script: |
+            set -eu
+            mkdir -p /etc/docker
+            if [ ! -f /etc/docker/daemon.json ]; then
+              cat > /etc/docker/daemon.json <<'JSON'
+            {
+              "registry-mirrors": [
+                "https://docker.m.daocloud.io",
+                "https://docker.1ms.run",
+                "https://docker.xuanyuan.me"
+              ]
+            }
+            JSON
+              systemctl daemon-reload
+              systemctl restart docker
+              echo "docker mirror configured"
+            else
+              echo "docker daemon.json exists, keep as-is"
+            fi
+            systemctl is-active docker
+
+      - name: Transfer source to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          source: source.tar.gz
+          target: ${{ secrets.DEPLOY_PATH }}
+
+      - name: Build images and deploy
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          command_timeout: 60m
+          envs: DEEPSEEK_API_KEY,MBZ_TOKEN,DEPLOY_PATH
+          script: |
+            set -eu
+            export LLM_PROVIDER="${LLM_PROVIDER:-deepseek}"
+            export DEEPSEEK_API_BASE="${DEEPSEEK_API_BASE:-https://api.deepseek.com}"
+            export LLM_MODEL="${LLM_MODEL:-deepseek-chat}"
+            export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+            export CORS_ORIGINS="${CORS_ORIGINS:-*}"
+
+            mkdir -p "$DEPLOY_PATH/src"
+            tar xzf "$DEPLOY_PATH/source.tar.gz" -C "$DEPLOY_PATH/src"
+
+            cd "$DEPLOY_PATH/src"
+
+            # 依赖镜像按 requirements.txt 内容哈希打 tag。代码改动不改变哈希 → 直接复用，
+            # 跳过耗时的依赖安装；只有 requirements.txt 变化时才重建基础镜像（慢，但偶发）。
+            REQ_HASH=$(sha256sum requirements.txt | cut -c1-12)
+            BASE_IMAGE="ai-assistant-base:${REQ_HASH}"
+
+            if docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+              echo "=== reuse dependency image $BASE_IMAGE (no requirements change) ==="
+            else
+              echo "=== build dependency image $BASE_IMAGE (requirements changed) ==="
+              # 预下载纯 CPU torch wheel：curl 比容器内 pip 更稳，避免慢速 CDN 卡死构建。
+              mkdir -p wheels
+              TORCH_WHL="wheels/torch-2.14.1+cpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+              if [ ! -f "$TORCH_WHL" ]; then
+                curl -fsSL --retry 5 --retry-delay 3 -o "$TORCH_WHL" \
+                  "https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl"
+              fi
+              docker build \
+                --build-arg TORCH_WHEEL=https://mirrors.aliyun.com/pytorch-wheels/cpu/torch-2.14.1%2Bcpu-cp310-cp310-manylinux_2_28_x86_64.whl \
+                --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple \
+                -t "$BASE_IMAGE" -f deploy/base.Dockerfile .
+            fi
+
+            # wheel 已固化进基础镜像，从上下文移除，避免应用镜像重复打入 188MB 文件。
+            rm -f wheels/*.whl
+            echo "=== build backend app layer (seconds) ==="
+            docker build --build-arg BASE_IMAGE="$BASE_IMAGE" \
+              -t ai-assistant-backend:local -f Dockerfile .
+
+            echo "=== build nginx ==="
+            docker build -t ai-assistant-nginx:local -f deploy/nginx.Dockerfile .
+
+            cd "$DEPLOY_PATH"
+            cat > compose.yaml <<YAML
+            services:
+              backend:
+                image: ai-assistant-backend:local
+                environment:
+                  ENVIRONMENT: prod
+                  DATABASE_URL: sqlite:////data/ai_assistant.db
+                  LLM_PROVIDER: "${LLM_PROVIDER}"
+                  DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY}"
+                  DEEPSEEK_API_BASE: "${DEEPSEEK_API_BASE}"
+                  LLM_MODEL: "${LLM_MODEL}"
+                  EMBEDDING_PROVIDER: local
+                  EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
+                  EMBEDDING_DEVICE: cpu
+                  HF_HOME: /data/hf
+                  HF_ENDPOINT: "${HF_ENDPOINT}"
+                  MILVUS_URI: /data/milvus.db
+                  CORS_ORIGINS: "${CORS_ORIGINS}"
+                  SALES_FAQ_MODE: markdown
+                  MBZ_TOKEN: "${MBZ_TOKEN}"
+                volumes:
+                  - backend_data:/data
+                ports:
+                  - "127.0.0.1:8000:8000"
+                restart: unless-stopped
+              nginx:
+                image: ai-assistant-nginx:local
+                ports:
+                  - "80:80"
+                depends_on:
+                  - backend
+                restart: unless-stopped
+            volumes:
+              backend_data:
+            YAML
+
+            docker compose -f compose.yaml up -d
+            docker compose -f compose.yaml ps
+
+      - name: Health check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          script: |
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1/api/v1/health >/dev/null; then
+                echo "health ok"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "health check failed"
+            docker compose ps || true
+            exit 1

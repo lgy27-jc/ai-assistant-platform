@@ -1,0 +1,27 @@
+{
+  "run": "20261213-implement",
+  "candidateSha": "e93fa1ead9caf1dba0498d15d189fdc4d9d16eb4",
+  "workspaceNote": "用例为工作区新增（未提交），被测代码为 e93fa1e",
+  "environment": {
+    "backend": "真实 api.main.create_app + 团队测试基座（tests/conftest.py 的 app/client/db_session/fake_llm）",
+    "database": "独立内存 SQLite（团队 db_engine，StaticPool）",
+    "model": "脚本化 FakeLLMAdapter 应答（确定性），未调用真实 DeepSeek",
+    "courseCatalog": "基座默认将 get_course_client 置空，使用本地 course/chapter/video 行，不触网",
+    "gateway": "无（不经 8000/5173，页面级结论见 known-gaps.json）"
+  },
+  "cases": [
+    {"id": "P0-02", "name": "请求正文优先且交卷前不泄露答案", "test": "test_generate_prefers_request_document_and_hides_answers", "result": "pass"},
+    {"id": "P0-02", "name": "章节卷 27 题（含合格代码块）且合计 100.00", "test": "test_chapter_exam_counts_and_total_score", "param": "with_code=True", "result": "pass"},
+    {"id": "P0-02", "name": "章节卷 26 题（无合格代码块）且合计 100.00", "test": "test_chapter_exam_counts_and_total_score", "param": "with_code=False", "result": "pass"},
+    {"id": "P0-03a", "name": "整卷空答拒绝 400/40000", "test": "test_blank_paper_rejected", "result": "pass"},
+    {"id": "P0-03a", "name": "错人交卷拒绝 403/40300", "test": "test_grade_rejects_other_student", "result": "pass"},
+    {"id": "P0-03a", "name": "跨卷题号拒绝 400/40000", "test": "test_grade_rejects_foreign_question", "result": "pass"},
+    {"id": "P0-03a", "name": "非法快照 500/50000 且不留残卷、不可部分写入", "test": "test_invalid_snapshot_grades_nothing_and_keeps_session", "result": "pass"},
+    {"id": "P0-03a", "name": "重复交卷 409/40910", "test": "test_second_submission_is_rejected_as_duplicate", "result": "pass"},
+    {"id": "P0-03b", "name": "读侧无归属校验（两名学生各读各的，无凭据即可换 id）", "test": "test_read_side_has_no_ownership_check", "result": "pass", "note": "断言的是当前行为=200，记录为已知缺口，见 known-gaps.json"},
+    {"id": "P0-04", "name": "100/0/待评三卷：提交、历史、会话汇总与学情口径 50%", "test": "test_scores_persist_and_analytics_match", "result": "pass"},
+    {"id": "P0-00", "name": "5173 跨源预检（in-process + 运行中后端实测）", "test": "test_cors_preflight_allows_local_spa", "result": "partial", "note": "实测通过但后端进程 SHA 不可确认，见 spa-smoke.json"},
+    {"id": "P1-01", "name": "练习每日配额第 3 次 429/42900", "test": "test_practice_daily_quota_rejects_third_request", "result": "pass"},
+    {"id": "P1-01", "name": "前一日会话不占用当日配额", "test": "test_previous_day_sessions_do_not_consume_quota", "result": "pass"}
+  ]
+}

@@ -50,3 +50,4 @@ npm-debug.log*
 
 # macOS 元数据
 .DS_Store
+.tmpsec/

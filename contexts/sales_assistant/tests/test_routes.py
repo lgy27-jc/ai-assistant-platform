@@ -468,6 +468,27 @@ def test_course_fallback_is_consistent_in_json_and_sse(runtime, monkeypatch, fai
     )
 
 
+@pytest.mark.parametrize("sse", [False, True])
+def test_unknown_job_from_real_catalog_returns_no_courses(runtime, sse):
+    client, _ = runtime
+    # The stub deliberately asks for an unknown job. The real snapshot supplies the lookup.
+    model = FakeLLMAdapter([
+        '{"action":"catalog","job":"未知岗位"}',
+        '{"action":"respond"}',
+        '{"answer":"稍等。"}',
+    ])
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+    response = send(client, "想找一个不存在的岗位", sse=sse)
+    if sse:
+        event, payload = stream_events(response)[-1]
+        assert event == "done"
+        result = payload["data"]
+    else:
+        result = body(response)
+    assert result["courses"] == []
+    assert "暂时没有找到匹配的课程" in result["answer"]
+
+
 def test_course_duration_uses_synced_minutes_and_user_schedule(runtime):
     client, _ = runtime
     course = body(send(client, "JavaSE 第一部分有多少分钟？", key="duration"))

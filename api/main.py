@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.handlers import register_exception_handlers
 from api.routes import include_domain_routers
+from api.routes.auth import router as auth_router
 from api.routes.health import router as health_router
 from contexts.self_practice.interface.dependencies import get_course_client
 from shared.infrastructure.config import Settings, get_settings
@@ -142,6 +143,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(health_router, prefix="/api/v1")
+    app.include_router(auth_router, prefix="/api/v1")
     include_domain_routers(app)
 
     return app

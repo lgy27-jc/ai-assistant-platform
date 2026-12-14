@@ -1,0 +1,35 @@
+{
+  "run": "20261213-implement",
+  "spa": {
+    "servedBy": "http://127.0.0.1:5173（python -m http.server --directory frontend）",
+    "assets": [
+      {"path": "/", "status": 200, "bytes": 9974},
+      {"path": "/styles.css", "status": 200, "bytes": 16163},
+      {"path": "/app.js", "status": 200, "bytes": 13842},
+      {"path": "/practice.js", "status": 200, "bytes": 29633},
+      {"path": "/analytics.js", "status": 200, "bytes": 4942},
+      {"path": "/api.test.mjs", "status": 200, "bytes": 6677}
+    ],
+    "routesPresentInServedAppJs": ["center/courses", "center/practice", "center/chapter", "center/analytics"],
+    "fileHashesSha256Prefix16": {
+      "frontend/index.html": "C4DD37595465DCC3",
+      "frontend/app.js": "3C25BB916CE25B47",
+      "frontend/practice.js": "200BD371E5BD61F5",
+      "frontend/analytics.js": "0BF66D8B6D951914"
+    },
+    "frontendUnitTests": {"command": "node frontend/api.test.mjs", "tests": 9, "pass": 9, "fail": 0}
+  },
+  "crossOriginProbe": {
+    "target": "http://127.0.0.1:8000（运行中的后端进程，PID 跨会话不可读，无法确认其代码 SHA）",
+    "origin": "http://127.0.0.1:5173",
+    "preflight": {
+      "request": "OPTIONS /api/v1/practice/courses",
+      "status": 200,
+      "accessControlAllowOrigin": "*",
+      "accessControlAllowMethods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"
+    },
+    "actualGet": {"request": "GET /api/v1/health with Origin", "status": 200, "accessControlAllowOrigin": "*"},
+    "caveat": "真实跨源探测通过，但被测进程不是本轮受控实例；同 SHA 结论以测试内的 in-process 预检为准"
+  },
+  "browserAutomation": "未执行：本机无 Playwright/Puppeteer，无法驱动 Edge 桌面与窄屏交互；页面级结论见 known-gaps.json"
+}

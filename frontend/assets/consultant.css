@@ -1,7 +1,0 @@
-/* 售前顾问扩展 */
-.sales-block { margin-top: 8px; padding-top: 8px; border-top: 1px solid #dce8df; }
-.sales-courses { margin: 7px 0 0; padding: 0; list-style: none; }
-.sales-courses li { margin-top: 5px; padding: 7px 9px; background: #fff; border: 1px solid #e2ebe4; border-radius: 5px; font-size: 12px; }
-.sales-courses b { color: var(--navy); }
-.sales-tag { display: inline-block; margin: 2px 5px 2px 0; padding: 2px 7px; color: #2f7161; background: #edf7ef; border-radius: 4px; font-size: 11px; }
-.sales-handoff { margin-top: 7px; color: #8b5d21; font-size: 12px; }

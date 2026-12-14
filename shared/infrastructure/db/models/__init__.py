@@ -7,6 +7,7 @@ from shared.infrastructure.db.models.business import (
     PracticeQuestion,
     PracticeSession,
 )
+from shared.infrastructure.db.models.practice_review import PracticeReview
 from shared.infrastructure.db.models.sync_cache import (
     Chapter,
     Course,
@@ -22,6 +23,7 @@ __all__ = [
     "PracticeSession",
     "PracticeQuestion",
     "PracticeAnswer",
+    "PracticeReview",
     "ConversationMessage",
     "Course",
     "Chapter",

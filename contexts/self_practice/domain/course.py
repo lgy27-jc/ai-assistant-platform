@@ -48,7 +48,12 @@ class PurchasedVideo:
 
 
 class CourseCatalogPort(Protocol):
-    """已购课程 / 视频的查询端口（外部课程系统的防腐层）。"""
+    """已购课程 / 视频的查询端口（外部课程系统的防腐层）。
+
+    约定：真实已购目录应声明 ``purchase_authoritative = True``；公共目录等
+    非已购来源不能作为出题/考试的准入依据。未声明的适配器由 application
+    按类名排除公共目录，其余视为已购来源。
+    """
 
     def list_purchased_courses(self) -> Sequence[PurchasedCourse]:
         """返回当前账号的已购课程；外部异常抛 ``ExternalServiceError``。"""

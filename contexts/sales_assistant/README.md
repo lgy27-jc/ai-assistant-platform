@@ -1,6 +1,6 @@
 # 售前咨询 Agent
 
-从游客咨询到课程推荐、留资和派单。独立 Vue 3 + TypeScript 演示和后端代码均在此目录内。
+从游客咨询到课程推荐、留资和派单。浏览器入口是[码聪学主站的小聪助手](../../frontend/README.md)。
 
 ## 咨询流程
 
@@ -12,7 +12,7 @@
 | `application/` | `SalesService` 协调重放、回答与事务。`ToolSession` 管理本轮查课、选择和留资状态 |
 | `domain/` | 定义会话与课程值对象、脱敏规则和 `Catalog`、`FaqSearch`、`ConversationRepository`、`SalesLeadRepository` 端口 |
 | `infrastructure/` | 适配公开课程、FAQ、SQLAlchemy 和演示表 |
-| `frontend/` | 售前独立 Vue 演示，按课程 ID 显示候选表和单课详情 |
+| [主站前端](../../frontend/) | 小聪助手展示课程选项和详情 |
 
 模型提示、工具次数、历史截断上限、就业口径和演示人工号码在 `assistant-policy.json`。可用 `SALES_SUPPORT_PHONE` 覆盖人工号码。完整历史仍写入 `conversation_message`，只有最新一轮进入模型上下文。网页刷新或点击「新会话」生成新的会话 ID。
 
@@ -44,17 +44,15 @@ python -m contexts.sales_assistant.infrastructure.sync_catalog
 uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-另开终端，在仓库根目录启动 Vue。使用 Node.js 22.18 或更新版本。
+另开终端，在仓库根目录启动主站前端。
 
 ```sh
-cd contexts/sales_assistant/frontend
-npm install
-npm run dev -- --host 127.0.0.1
+python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ```
 
-打开 [游客咨询演示](http://127.0.0.1:5173)，点击「想学编程」，选择「后端开发」和「Java基础」。也可直接问「C++ 有哪些课」「每章作业详解有多少分钟」或发送课程 ID `1473766052560158722`。选择具体课程后可追问「每天看 30 分钟需要几天」。
+打开[码聪学](http://127.0.0.1:5173)，从右下角打开「小聪助手」并点击「想学编程」，选择「后端开发」和「Java基础」。也可直接问「C++ 有哪些课」「每章作业详解有多少分钟」或发送课程 ID `1473766052560158722`。选择具体课程后可追问「每天看 30 分钟需要几天」。
 
-发送演示手机号 `13800008123`，再开新会话选择其他课程后发送同一手机号，可核对主线索与两次意向。断流重试沿用原消息 ID，JSON 和 SSE 共用同一份回执。
+发送演示手机号 `13800008123`，再开新会话选择其他课程后发送同一手机号，可核对主线索与两次意向。主站使用 JSON 接口，重试沿用原消息 ID。JSON 和 SSE 共用同一份回执。
 
 ## 接口与存储
 
@@ -113,8 +111,7 @@ python -m contexts.sales_assistant.infrastructure.build_faq --candidate sales_fa
 python -m pytest -p no:cacheprovider contexts/sales_assistant/tests
 ruff check --no-cache contexts/sales_assistant
 lint-imports --no-cache
-npm --prefix contexts/sales_assistant/frontend test
-npm --prefix contexts/sales_assistant/frontend run build
+node --test frontend/api.test.mjs
 ```
 
 根目录 `pyproject.toml` 已将本目录列入 pytest 收集范围。售前测试复用 `tests/conftest.py` 的隔离夹具，使用临时 SQLite、模型替身与模拟 HTTP 响应。覆盖跨分类查课、同名选择、过期快照、降级、未解决问题、重放、留资并发、事务失败、销售轮询、跟进重开和权限。

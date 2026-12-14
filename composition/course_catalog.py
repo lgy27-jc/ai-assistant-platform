@@ -99,6 +99,9 @@ class PublicMbzCourseCatalog(CourseCatalogPort):
     线程安全：缓存写入用锁保护；并发首请求可能重复拉取，但不会破坏缓存结构。
     """
 
+    # 公共目录不是已购授权来源，不能用于出题/考试准入判定。
+    purchase_authoritative = False
+
     def __init__(
         self,
         settings: Settings | None = None,

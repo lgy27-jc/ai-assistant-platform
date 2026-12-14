@@ -13,6 +13,7 @@ class VideoRefIn(BaseModel):
 
 class GeneratePracticeRequest(BaseModel):
     studentId: str = Field(min_length=1)
+    courseId: str = ""
     courseDocument: str = ""
     videos: list[VideoRefIn] = Field(min_length=1)
 

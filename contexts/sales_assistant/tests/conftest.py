@@ -3,7 +3,10 @@
 import pytest
 
 from contexts.sales_assistant.application.agent import agent_policy
+from contexts.sales_assistant.infrastructure import catalog
 from tests.conftest import app, client, db_engine, db_session, fake_llm, isolated_runtime
+
+REAL_CATALOG_DIR = catalog.DATA_DIR
 
 __all__ = ["app", "client", "db_engine", "db_session", "fake_llm", "isolated_runtime"]
 
@@ -17,3 +20,12 @@ def sales_runtime(isolated_runtime, monkeypatch):
     agent_policy.cache_clear()
     yield
     agent_policy.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def real_course_catalog(monkeypatch, legacy_sales_catalog_and_quota):
+    """Restore the public course snapshot for the sales tests."""
+    monkeypatch.setattr(catalog, "DATA_DIR", REAL_CATALOG_DIR)
+    catalog.local_tree.cache_clear()
+    yield
+    catalog.local_tree.cache_clear()
