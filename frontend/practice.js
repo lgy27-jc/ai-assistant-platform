@@ -762,7 +762,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       if (event.target.matches(".practice-options")) void generate();
       if (event.target.matches(".answer-form")) void submitAnswers();
     });
-    root.addEventListener("click", ({ target }) => {
+    root.addEventListener("click", ({ target, detail }) => {
       const button = target.closest("button");
       switch (button?.dataset.action) {
         case "choose-course":
@@ -785,7 +785,8 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         case "quota-history":
           root.querySelector(".quota-dialog").close();
           showHistory();
-          root.querySelector('.workspace-tabs [data-action="history"]').focus();
+          // 仅键盘或辅助技术激活时转移焦点，避免点按后标签残留焦点框。
+          if (detail === 0) root.querySelector('.workspace-tabs [data-action="history"]').focus({ preventScroll: true });
           break;
         case "history": showHistory(); break;
         case "reload-options": void loadOptions(); break;

@@ -36,7 +36,7 @@ function workspace(t, mount) {
       tabs.length = 0;
       for (const [, action, textContent] of html.matchAll(/data-action="(practice|history)">([^<]+)/g)) {
         tabs.push({
-          dataset: { action }, textContent,
+          dataset: { action }, textContent, focused: false,
           focus() { this.focused = true; },
           setAttribute(key, value) { this[key] = value; },
         });
@@ -46,8 +46,8 @@ function workspace(t, mount) {
   const state = {
     content, tabs, quota,
     open() { mount(container); return settle(); },
-    click(action, props) {
-      events.click({ target: { closest: () => ({ dataset: { action, ...props } }) } });
+    click(action, { detail = 1, ...props } = {}) {
+      events.click({ detail, target: { closest: () => ({ dataset: { action, ...props } }) } });
       return settle();
     },
     select() { events.change({ target: { name: "videoId", checked: true, value: "v1" } }); },
@@ -122,10 +122,16 @@ for (const mode of ["practice", "chapter_exam"]) {
     assert.doesNotMatch(ui.quota.innerHTML, /已用 /);
     await ui.click("quota-history");
     assert.equal(ui.quota.open, false);
-    assert.equal(ui.tabs[1].focused, true);
+    assert.equal(ui.tabs[1]["aria-pressed"], "true");
+    assert.equal(ui.tabs[1].focused, false, "鼠标或触屏打开历史时不强制聚焦标签");
     assert.deepEqual(history.mock.calls.map(call => call.arguments), [[mode]]);
     assert.equal(generate.mock.callCount(), 2);
     assert.match(ui.content.innerHTML, /history-panel/);
+    await ui.click("practice");
+    await ui.submit(".practice-options");
+    assert.equal(ui.quota.open, true);
+    await ui.click("quota-history", { detail: 0 });
+    assert.equal(ui.tabs[1].focused, true, "键盘打开历史时保留焦点提示");
     await ui.click("practice");
     generate.mock.mockImplementation(async () => { throw new Error("internal"); });
     await ui.submit(".practice-options");

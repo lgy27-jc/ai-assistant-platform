@@ -21,6 +21,10 @@ from contexts.sales_assistant.domain.models import (
 
 
 class Catalog(Protocol):
+    def known_tree(self) -> CourseTree:
+        """只读缓存或随项目分发的分类快照，供意图识别使用。"""
+        ...
+
     def load_tree(self) -> tuple[CourseTree, bool]: ...
 
     def courses(

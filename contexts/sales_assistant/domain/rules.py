@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from contexts.sales_assistant.domain.models import Contact
+from contexts.sales_assistant.domain.models import Contact, CourseTree, Direction, Job
 
 CONTACT_EXAMPLE_PHONE = "17700000000"
 _SALUTATION = re.compile(
@@ -40,6 +40,29 @@ def clean_text(text: str) -> str:
 
 def name_key(value: str) -> str:
     return "".join(clean_text(value).casefold().split())
+
+
+def _mentions(text: str, name: str) -> bool:
+    key = name_key(name)
+    if not key or key not in text:
+        return False
+    # 英文或数字名称不能截取另一个单词的前缀或后缀。
+    left = r"(?<![a-z0-9])" if key[0].isascii() and key[0].isalnum() else ""
+    right = r"(?![a-z0-9])" if key[-1].isascii() and key[-1].isalnum() else ""
+    return re.search(left + re.escape(key) + right, text) is not None
+
+
+def mentioned_job(tree: CourseTree, question: str) -> tuple[Direction, Job] | None:
+    """仅在本轮明确点名唯一分类时限定范围。同名分类需要父方向消歧。"""
+    text = name_key(question)
+    parents = [d for d in tree.directions if _mentions(text, d.name)]
+    matches = [
+        (direction, job)
+        for direction in parents or tree.directions
+        for job in direction.jobs
+        if _mentions(text, job.name)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def course_intro(description: str | None, limit: int) -> str:

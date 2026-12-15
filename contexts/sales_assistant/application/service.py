@@ -260,6 +260,7 @@ class SalesService:
                 {
                     **dialog,
                     "state": state,
+                    "category_hint": tools.category_hint,
                     "observations": observations,
                     "selected_option": self._client_option(tools),
                     "option_table": table.model_dump(mode="json") if table else None,
@@ -272,6 +273,11 @@ class SalesService:
                 tools.decline_contact()
             if plan.action in FINAL_ACTIONS:
                 return plan, observations
+            # 同时提交联系方式时保留后续工具步骤，由模型判断是否需要登记。
+            if not observations and tools.contact is None:
+                listing = tools.browse_mentioned_job(plan)
+                if listing is not None:
+                    return Plan(action="respond"), [listing]
             key = plan.model_dump_json(exclude={"note", "declined_contact"})
             if key in seen:
                 observations.append({"tool": plan.action, "status": "repeated_action"})
