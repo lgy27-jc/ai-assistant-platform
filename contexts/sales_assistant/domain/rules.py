@@ -6,6 +6,14 @@ import unicodedata
 from contexts.sales_assistant.domain.models import Contact
 
 CONTACT_EXAMPLE_PHONE = "17700000000"
+_COURSE_LIST = re.compile(
+    r"(?:请问,?)?(?:你们|这里|平台|咱们)?(?:都)?"
+    r"(?:有(?:哪些|什么|啥)课(?:程)?|课程(?:都)?有(?:哪些|什么)|课程列表|我?想学编程)"
+    r"[呀啊呢吗]?[?!.。]*"
+)
+_ALL_COURSES = re.compile(
+    r"(?:请|帮我|我想)?(?:列出|查看|看看|看|展示)?(?:平台|你们)?(?:全部|所有|全站)的?(?:公开)?课程[?!.。]*"
+)
 _SALUTATION = re.compile(
     r"^(?:我姓|姓氏\s*:?\s*)?([\u4e00-\u9fff]{1,2}(?:先生|女士)|[\u4e00-\u9fff])"
     r"(?:\s*[,、]\s*|\s+)(?=手机|电话|微信|wechat|weixin|wx|\+?\d)",
@@ -40,6 +48,15 @@ def clean_text(text: str) -> str:
 
 def name_key(value: str) -> str:
     return "".join(clean_text(value).casefold().split())
+
+
+def requests_course_list(text: str) -> bool:
+    # 只快捷处理完整的泛问，保留带方向、课名或其他意图的问题给顾问决策。
+    return _COURSE_LIST.fullmatch(name_key(text)) is not None
+
+
+def requests_all_courses(text: str) -> bool:
+    return _ALL_COURSES.fullmatch(name_key(text)) is not None
 
 
 def contact_from(value: str) -> Contact | None:

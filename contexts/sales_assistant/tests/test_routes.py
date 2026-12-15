@@ -306,6 +306,39 @@ def test_explicitly_unacceptable_sse_uses_json(runtime):
     assert body(response)["table"]["kind"] == "direction"
 
 
+def test_course_question_continues_at_the_current_category(runtime):
+    client, engine = runtime
+    with Session(engine) as db:
+        synced_at = utcnow()
+        db.get(Course, JAVA_SE).syncedAt = synced_at
+        db.get(Course, "c_python").syncedAt = synced_at
+        db.add(Course(courseId="1473766052782456834", title="JavaSE 第二部分", syncedAt=synced_at))
+        db.commit()
+
+    first = body(send(client, "有什么课程？"))
+    assert first["table"]["kind"] == "direction" and first["courses"] == []
+    assert "方向" in first["answer"] and "手机号" not in first["answer"]
+
+    jobs = body(_click(client, first["table"], "后端开发"))["table"]
+    again = body(send(client, "请问，你们都有哪些课？"))
+    assert again["table"]["kind"] == "job" and again["courses"] == []
+    assert "后端开发" in again["answer"] and again["job"] is None
+    assert again["table"]["rows"] == jobs["rows"]
+
+    selected = body(send(client, "Java基础"))
+    assert selected["table"]["kind"] == "course"
+    scoped = body(send(client, "有什么课程？"))
+    assert scoped["direction"] == "后端开发" and scoped["job"] == "Java基础"
+    assert [item["title"] for item in scoped["courses"]] == ["JavaSE 第一部分", "JavaSE 第二部分"]
+    assert scoped["table"]["rows"] == selected["table"]["rows"]
+    assert "手机号" not in scoped["answer"]
+    assert body(send(client, "2"))["courses"][0]["title"] == "JavaSE 第二部分"
+    assert body(send(client, "课程有哪些"))["table"]["rows"] == scoped["table"]["rows"]
+    assert body(send(client, "我想学编程", window="new"))["table"]["kind"] == "direction"
+    all_courses = body(send(client, "全部课程"))
+    assert "Python 基础" in [item["title"] for item in all_courses["courses"]]
+
+
 def test_course_and_lead_replay_across_transports(runtime):
     client, engine = runtime
     opened = body(send(client, "想学编程"))

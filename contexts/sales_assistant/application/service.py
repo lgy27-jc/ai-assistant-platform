@@ -20,6 +20,7 @@ from contexts.sales_assistant.domain.rules import (
     name_key,
     redact_contacts,
     registration_contact,
+    requests_course_list,
     requests_human_support,
 )
 from shared.common.exception import LLMUnavailableError
@@ -133,6 +134,13 @@ class SalesService:
             return Answer(answer="暂时无法核实课程，请稍后重试或联系人工顾问。")
         if last["status"] == "empty_category":
             return Answer(answer="该分类暂无上架课程，您可以看看其他分类。")
+        if last.get("tool") == "list_courses" and tools.table:
+            if tools.table.kind == "direction":
+                return Answer(answer="请先选择您感兴趣的课程方向，也可以直接回复序号。")
+            if tools.table.kind == "job":
+                return Answer(
+                    answer=f"您已选择「{tools.focus.direction}」，请再选一个课程分类，或直接回复序号。"
+                )
 
         courses = tools.courses
         if not courses or last.get("tool") not in {
@@ -205,13 +213,15 @@ class SalesService:
         text = dialog["question"]
         if text.isdecimal() and len(text) <= 4 and tools.option_table:
             return Plan(action="respond"), [tools.call(Plan(action="choose", number=int(text)))]
-        if tools.option_table and tools.option_table.kind == "course":
+        if tools.option_table:
             rows = choice_rows(
                 tools.option_table, item_id=None, number=None, name=text.strip("《》")
             )
             if len(rows) == 1:
                 choice = Plan(action="choose", item_id=rows[0].itemId)
                 return Plan(action="respond"), [tools.call(choice)]
+        if requests_course_list(text):
+            return Plan(action="respond"), [tools.call(Plan(action="list_courses"))]
         if text.isascii() and text.isdecimal() and 16 <= len(text) <= 64:
             return Plan(action="respond"), [tools.call(Plan(action="course_detail", course=text))]
         observations: list[dict] = []

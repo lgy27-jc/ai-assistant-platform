@@ -51,10 +51,10 @@ test("头像兼容学院相对路径和备用字段，无有效地址时保留�
 
 test("HTTP 200 仍需验证业务码和登录令牌，失效令牌不能读取资料", async t => {
   const request = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ code: 20002, message: "未能登录" }));
-  await assert.rejects(login("example", "example"), /未能登录/);
+    Response.json({ code: 20002, message: "内部异常 SQL 1146" }));
+  await assert.rejects(login("example", "example"), { message: "未能登录，请检查账号和密码或稍后重试。" });
   request.mock.mockImplementation(() => Response.json({ code: 20000, data: {} }));
-  await assert.rejects(login("example", "example"), /令牌/);
+  await assert.rejects(login("example", "example"), { message: "未能登录，请稍后重试。" });
   request.mock.mockImplementation(() => Response.json({ code: 20003, message: "请重新登录" }));
   await assert.rejects(profile("expired"), { unauthorized: true });
 });

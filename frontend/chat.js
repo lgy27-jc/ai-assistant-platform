@@ -1,36 +1,48 @@
-import { AssistantUnavailableError } from "./api.js";
+import { maintenanceReply } from "./api.js";
 import { newId } from "./config.js";
 import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
 
 const chatContent = {
   teaching: {
     title: "智能助教",
-    description: "贴上代码或说说你卡在哪一步。",
+    description: "说说你在课程里没弄懂的知识点。",
     label: "你的问题",
-    placeholder: "例如，这段 Python 代码为什么报错？",
-    prompts: ["什么是多态？", "Python 列表和元组有什么区别？", "如何处理 Python 异常？"],
+    placeholder: "例如，Python 列表和元组有什么区别？",
+    prompts: ["什么是多态？", "怎么理解神经网络？", "如何处理 Python 异常？"],
   },
   sales: {
     title: "小聪助手",
     greeting: "你好！告诉我你的编程基础和想学的方向。",
     label: "你的学习目标",
-    placeholder: "例如，我想从零开始做一个网站。",
+    placeholder: "例如，我想学编程。",
     prompts: ["零基础应该学什么？", "我想学前端开发", "有哪些 Java基础 课程？"],
   },
 };
 
 const xiaocongAvatar = `<svg class="xc-avatar" width="40" height="30" viewBox="0 -6 192 144" aria-hidden="true"><use href="#xc-helmet"/></svg>`;
 
-function salesOptions(table, active) {
-  if (!table?.rows?.length) return "";
-  return `<ul class="course-suggestions sales-options">
-    ${table.rows.map((row, index) => `<li>
+const visibleOptions = 5;
+const unavailable = { role: "assistant", message: maintenanceReply, retryable: true };
+
+function salesOptions(table, courses, active) {
+  if (!table?.rows?.length && !(courses?.length > 1)) return "";
+  // 先按完整快照编排按钮，展开后仍用原表的行号和索引。
+  const items = table?.rows?.length
+    ? table.rows.map((row, index) => `<li>
       <button type="button" data-action="select-option" data-index="${index}" ${active ? "" : "disabled"}>
         <strong>${escape(row.number)}. ${escape(row.name)}</strong>
         ${table.kind !== "course" && row.description ? `<small>${escape(row.description)}</small>` : ""}
       </button>
-    </li>`).join("")}
-  </ul>`;
+    </li>`)
+    : courses.map(course => `<li><strong>${escape(course.title)}</strong></li>`);
+  const list = rows => `<ul class="course-suggestions sales-options">${rows.join("")}</ul>`;
+  const first = list(items.slice(0, visibleOptions));
+  if (items.length <= visibleOptions) return first;
+  return `${first}
+    <details class="more-options">
+      <summary><span>展开剩余 ${items.length - visibleOptions} 项</span><span>收起</span>${icon("next")}</summary>
+      ${list(items.slice(visibleOptions))}
+    </details>`;
 }
 
 export function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded, retryable }, assistantAuthor, active) {
@@ -42,10 +54,7 @@ export function messageMarkup({ role, message, sources, courses, table, faqSourc
       ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
-      ${salesOptions(table, active)}
-      ${courses?.length > 1 && !table ? `<ul class="course-suggestions">
-        ${courses.map((course) => `<li><strong>${escape(course.title)}</strong></li>`).join("")}
-      </ul>` : ""}
+      ${salesOptions(table, courses, active)}
       ${faqSources?.length ? `<p class="sources">参考资料 · ${escape(faqSources.join("、"))}</p>` : ""}
       ${leadCaptured ? '<p class="sources">联系方式已登记</p>' : ""}
       ${handoffRecorded ? '<p class="sources">已记录人工咨询需求</p>' : ""}
@@ -76,41 +85,35 @@ export function createChatView(kind, api, userId) {
   let historyStatus = "loading";
   let historyRequest = 0;
   let confirming = false;
-  let warmReady = false;
-  let warmSeconds = 0;
+  let warmup;
 
-  function warmupHint() {
-    if (!teaching || warmReady) return "";
-    return `<p class="notice warmup-notice">课件模型正在加载（已 ${warmSeconds} 秒），加载完成后即可提问。</p>`;
+  async function isWarmingUp() {
+    try {
+      const state = await api.warmup();
+      return state?.status === "running" || state?.status === "idle";
+    } catch {
+      // 预热只是优化，状态接口异常时由正常问答接口处理。
+      return false;
+    }
   }
 
-  async function watchWarmUp() {
-    if (!teaching || warmReady) return;
-    const began = Date.now();
-    while (root?.isConnected && !warmReady) {
-      try {
-        const state = await api.warmup();
-        if (state?.status === "done") {
-          warmReady = true;
-          showConversation();
-          root?.querySelector("textarea")?.focus();
-          return;
-        }
-        if (state?.status === "failed" || Date.now() - began > 600000) {
-          warmReady = true; // 不让加载失败或超时把输入框永久锁死
-          showConversation();
-          return;
-        }
-      } catch {
-        // 状态接口不可用时按可提问处理，交给第一问暴露真实错误。
-        warmReady = true;
-        showConversation();
-        return;
+  async function waitForCourseware() {
+    // 打字期间可能已经就绪。只在提交首问后仍需等待时轮询，不重绘消息或抢焦点。
+    if (await warmup) {
+      const deadline = Date.now() + 600_000;
+      const hint = "正在准备课件…";
+      while (root.isConnected && Date.now() < deadline && await isWarmingUp()) {
+        const status = root.querySelector(".chat-thinking");
+        if (status && status.textContent !== hint) status.textContent = hint;
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      warmSeconds = Math.round((Date.now() - began) / 1000);
-      showConversation();
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (root.isConnected) {
+        warmup = false;
+        const status = root.querySelector(".chat-thinking");
+        if (status?.textContent === hint) status.textContent = "正在思考";
+      }
     }
+    return root.isConnected;
   }
 
   function showConversation(scrollBottom = false) {
@@ -122,7 +125,7 @@ export function createChatView(kind, api, userId) {
     root.querySelector(".message-region").innerHTML = `
       ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
       ${messages.length ? `<ol class="message-list">${messages.map((message, index) => messageMarkup(message, assistantAuthor, !busy && index === messages.length - 1)).join("")}</ol>` : ""}
-      ${!messages.length && !loadingMessages && !error
+      ${!messages.length && !loadingMessages
         ? `<div class="chat-welcome">
           ${teaching ? '<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>'
             : `<ol class="message-list">${messageMarkup({ role: "assistant", message: content.greeting }, assistantAuthor)}</ol>`}
@@ -130,13 +133,11 @@ export function createChatView(kind, api, userId) {
         </div>` : ""}
       ${loadingMessages ? notice("正在加载会话…") : ""}
       ${awaitingReply ? '<p class="chat-thinking" role="status">正在思考</p>' : ""}
-      ${warmupHint()}
     `;
-    root.querySelector(".chat-error").innerHTML = error ? notice(error, "error") : "";
+    root.querySelector(".chat-error").innerHTML = error ? notice(error) : "";
     const form = root.querySelector(".chat-form");
-    const warming = teaching && !warmReady;
-    form.querySelector("button").disabled = busy || warming;
-    form.querySelector("textarea").readOnly = busy || warming;
+    form.querySelector("button").disabled = busy;
+    form.querySelector("textarea").readOnly = busy;
     form.querySelector("textarea").value = draft;
     root.querySelector('[data-action="new"]').disabled = busy;
     if (scrollBottom) {
@@ -149,6 +150,7 @@ export function createChatView(kind, api, userId) {
 
   function showHistory() {
     if (!teaching || !root?.isConnected) return;
+    const disabled = awaitingReply || loadingMessages || confirming ? "disabled" : "";
     root.querySelector(".history-body").innerHTML = `
       <h2>${icon("history")}会话历史</h2>
       ${historyStatus === "loading" ? notice("正在加载会话…") : ""}
@@ -156,10 +158,12 @@ export function createChatView(kind, api, userId) {
       ${historyStatus === "ready" ? `
         ${historyRows.length ? `<ul class="conversation-list">
           ${historyRows.map((item) => `<li>
-            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" ${awaitingReply || loadingMessages ? "disabled" : ""}>
+            <button type="button" class="conversation-choice" data-action="conversation" data-id="${escape(item.conversationId)}" aria-pressed="${item.conversationId === conversationId}" ${disabled}>
               <strong>${escape(item.lastMessage || "未命名会话")}</strong>
               <small>${formatDate(item.updatedAt)}<span>${escape(item.messageCount)} 条</span></small>
             </button>
+            <button type="button" class="conversation-remove" data-action="remove" data-id="${escape(item.conversationId)}"
+              aria-label="删除会话「${escape(item.lastMessage || "未命名会话")}」" title="删除会话" ${disabled}>${icon("trash")}</button>
           </li>`).join("")}
         </ul>` : empty("发起提问后，会话会出现在这里。")}
         ${historyTotal > 20 ? `<nav class="pagination" aria-label="会话分页">
@@ -167,8 +171,6 @@ export function createChatView(kind, api, userId) {
           <span>第 ${historyPage} 页</span>
           <button type="button" class="button secondary" data-action="history-next" ${historyPage * 20 >= historyTotal ? "disabled" : ""}>下一页</button>
         </nav>` : ""}
-        ${historyRows.some((item) => item.conversationId === conversationId)
-          ? `<button class="button danger-link" type="button" data-action="remove" ${awaitingReply || loadingMessages ? "disabled" : ""}>删除当前会话</button>` : ""}
       ` : ""}
     `;
   }
@@ -182,6 +184,9 @@ export function createChatView(kind, api, userId) {
     try {
       const response = await api.conversations(page);
       if (request !== historyRequest) return;
+      if (!Array.isArray(response.items) || response.items.some(item => !item?.conversationId)) {
+        throw new Error("Invalid conversation list");
+      }
       if (!response.items.length && page > 1 && response.total <= (page - 1) * 20) {
         return loadHistory(page - 1);
       }
@@ -208,6 +213,15 @@ export function createChatView(kind, api, userId) {
     root?.querySelector("textarea").focus();
   }
 
+  async function messagePageData(id, page) {
+    const data = await api.messages(id, page);
+    if (!Array.isArray(data.items) || data.items.some(item =>
+      typeof item?.message !== "string" || (item.sources != null && !Array.isArray(item.sources)))) {
+      throw new Error("Invalid conversation messages");
+    }
+    return data;
+  }
+
   async function loadMessages(id, earlier = false) {
     if (loadingMessages || awaitingReply || confirming) return;
     loadingMessages = true;
@@ -217,14 +231,14 @@ export function createChatView(kind, api, userId) {
     try {
       if (earlier) {
         const page = messagePage - 1;
-        const previous = await api.messages(id, page);
+        const previous = await messagePageData(id, page);
         const known = new Set(messages.map(({ messageId }) => messageId));
         messages = [...previous.items.filter(({ messageId }) => !known.has(messageId)), ...messages];
         messagePage = page;
       } else {
-        const first = await api.messages(id, 1);
+        const first = await messagePageData(id, 1);
         const lastPage = Math.max(1, Math.ceil(first.total / (first.pageSize || 20)));
-        const latest = lastPage === 1 ? first : await api.messages(id, lastPage);
+        const latest = lastPage === 1 ? first : await messagePageData(id, lastPage);
         conversationId = id;
         messagePage = lastPage;
         messages = latest.items;
@@ -232,8 +246,8 @@ export function createChatView(kind, api, userId) {
         draft = "";
       }
       moreMessages = messagePage > 1;
-    } catch (failure) {
-      error = failure.message;
+    } catch {
+      error = "暂时无法读取这段会话，请稍后重试。";
     } finally {
       loadingMessages = false;
       showConversation(!earlier);
@@ -242,7 +256,7 @@ export function createChatView(kind, api, userId) {
   }
 
   async function send(optionIndex, resend = false) {
-    if (awaitingReply || loadingMessages || confirming || (teaching && !warmReady)) return;
+    if (awaitingReply || loadingMessages || confirming) return;
     if (resend) {
       if (!pendingTurn || !messages.at(-1)?.retryable) return;
       messages.pop(); // Replace just the temporary reply, keeping the original question.
@@ -269,42 +283,53 @@ export function createChatView(kind, api, userId) {
     showConversation(true);
     showHistory();
     try {
+      if (teaching && !(await waitForCourseware())) {
+        // Leaving before the first request keeps the question as an unsent draft.
+        if (resend) messages.push(unavailable);
+        else {
+          messages.pop();
+          draft = pendingTurn.message;
+        }
+        return;
+      }
       const result = await (teaching ? api.ask(id, pendingTurn.message) : api.consult(id, userId, pendingTurn));
       pendingTurn = undefined;
       conversationId = result.conversationId ?? id;
       messages.push({ ...result, role: "assistant", message: result.answer });
-    } catch (failure) {
-      if (failure instanceof AssistantUnavailableError) {
-        messages.push({ role: "assistant", message: failure.message, retryable: true });
-      } else {
-        if (!resend) {
-          messages.pop();
-          if (!pendingTurn.selection) draft = pendingTurn.message;
-        }
-        error = failure.message;
-      }
+    } catch {
+      messages.push(unavailable);
     } finally {
       awaitingReply = false;
       showConversation(true);
-      if (teaching) void loadHistory(1);
+      if (teaching && root.isConnected) void loadHistory(1);
     }
   }
 
   async function removeConversation(dialog) {
+    const id = dialog.dataset.id;
+    if (!id || !dialog.open || confirming || awaitingReply || loadingMessages) return;
+    const status = dialog.querySelector('[role="status"]');
+    const controls = dialog.querySelectorAll("button");
     confirming = true;
-    error = "";
-    showConversation();
+    controls.forEach(button => { button.disabled = true; });
+    status.textContent = "正在删除…";
     try {
-      await api.removeConversation(conversationId);
-      newConversation();
-      void loadHistory();
-    } catch (failure) {
-      error = failure.message;
+      const result = await api.removeConversation(id);
+      if (!result.deleted || result.conversationId !== id) throw new Error();
+    } catch {
+      status.textContent = "暂时无法删除这段会话，请稍后重试。";
+      return;
     } finally {
       confirming = false;
-      dialog.close();
-      showConversation();
+      controls.forEach(button => { button.disabled = false; });
+      if (!dialog.isConnected) {
+        showConversation();
+        showHistory();
+      }
     }
+    dialog.close();
+    if (id === conversationId) newConversation();
+    void loadHistory();
   }
 
   return function mount(container) {
@@ -337,8 +362,10 @@ export function createChatView(kind, api, userId) {
         </aside>
         <dialog class="remove-dialog" aria-labelledby="remove-heading">
           <form>
-            <h2 id="remove-heading">删除当前会话？</h2>
-            <p class="subtle">该会话及其消息将从历史记录中删除。</p>
+            <h2 id="remove-heading">删除这段会话？</h2>
+            <p class="remove-title"></p>
+            <p class="subtle">会话及其消息将从历史记录中删除，删除后无法恢复。</p>
+            <p role="status"></p>
             <div class="button-row">
               <button type="button" class="button secondary" data-action="cancel-remove" autofocus>取消</button>
               <button type="submit" class="button danger">删除会话</button>
@@ -347,6 +374,11 @@ export function createChatView(kind, api, userId) {
         </dialog>
       </div>`) : panel;
     root = container.firstElementChild;
+    if (!teaching) {
+      root.addEventListener("toggle", ({ target }) => {
+        if (target.matches(".more-options[open]")) target.scrollIntoView({ block: "nearest" });
+      }, true);
+    }
     const input = root.querySelector("textarea");
     const form = root.querySelector(".chat-form");
     const dialog = root.querySelector(".remove-dialog");
@@ -372,9 +404,10 @@ export function createChatView(kind, api, userId) {
       if (!input.readOnly && !event.repeat && input.value.trim()) form.requestSubmit();
     });
     form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    dialog?.addEventListener("cancel", event => { if (confirming) event.preventDefault(); });
     dialog?.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!confirming) void removeConversation(dialog);
+      void removeConversation(dialog);
     });
     root.addEventListener("click", ({ target }) => {
       const button = target.closest("button");
@@ -396,7 +429,15 @@ export function createChatView(kind, api, userId) {
           if (root.classList.contains("show-history")) toggleHistory(false);
           void loadMessages(button.dataset.id);
           break;
-        case "remove": dialog.showModal(); break;
+        case "remove": {
+          const item = historyRows.find(row => row.conversationId === button.dataset.id);
+          if (!item || confirming || awaitingReply || loadingMessages) break;
+          dialog.dataset.id = item.conversationId;
+          dialog.querySelector(".remove-title").textContent = item.lastMessage || "未命名会话";
+          dialog.querySelector('[role="status"]').textContent = "";
+          dialog.showModal();
+          break;
+        }
         case "cancel-remove": if (!confirming) dialog.close(); break;
       }
     });
@@ -404,7 +445,8 @@ export function createChatView(kind, api, userId) {
     showConversation(true);
     if (teaching) {
       void loadHistory();
-      void watchWarmUp();
+      // 同一次页面访问复用检查结果，完整刷新后静默核实服务端状态。
+      warmup ??= isWarmingUp();
     }
   };
 }

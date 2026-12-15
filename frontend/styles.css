@@ -143,8 +143,6 @@ dialog p, dialog .field, dialog .button-row { margin-top: 14px; }
 dialog .button-row { justify-content: flex-end; }
 .danger { background: var(--danger-tint); border-color: var(--danger-border); color: var(--danger); }
 .danger:hover { background: var(--danger-hover); border-color: var(--danger); }
-.danger-link { color: var(--danger); background: transparent; }
-.danger-link:hover { background: var(--danger-tint); }
 
 .chat-log { overflow: auto; }
 .chat-thinking {
@@ -471,6 +469,28 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
 .consult-chat .sales-options button:enabled:hover strong { text-decoration: underline; }
 .consult-chat .sales-options button:disabled { color: var(--muted); opacity: 1; cursor: default; }
 .consult-chat .sales-options small { font-size: 12px; color: var(--muted); }
+.more-options { scroll-margin-block: 12px; }
+.more-options summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 0;
+  border-top: 1px solid #bfcee7;
+  color: var(--blue-dark);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.more-options summary::-webkit-details-marker { display: none; }
+.more-options summary:hover { text-decoration: underline; }
+.more-options summary .icon { width: 15px; height: 15px; transform: rotate(90deg); }
+.more-options[open] summary .icon { transform: rotate(-90deg); }
+.more-options[open] summary span:first-child,
+.more-options:not([open]) summary span:last-of-type { display: none; }
+.more-options .sales-options { margin-top: 0; padding-top: 0; border: 0; }
 .consult-chat .chat-error { flex: none; }
 .consult-chat .chat-error .notice { margin-inline: 10px; }
 .consult-chat .chat-form { flex: none; padding: 9px 10px; }

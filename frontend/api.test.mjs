@@ -51,14 +51,32 @@ test("已购课程来自服务端，按原始 ID 补名、去重并拉取视频"
   }
 });
 
-test("无已购课程时不补演示数据，后端错误保留请求编号", async (t) => {
+test("无已购课程时不补演示数据，服务器错误的请求编号仅留在错误对象上", async (t) => {
   const requests = capture(t, { courses: [] });
   assert.deepEqual(await api.purchasedCourses(), { courses: [] });
   assert.equal(requests.length, 1);
   fetch.mock.mockImplementation(() => Response.json(
     { code: 50200, message: "课程接口未配置", traceId: "test-trace" }, { status: 502 },
   ));
-  await assert.rejects(api.purchasedCourses(), /课程接口未配置.*test-trace/);
+  await assert.rejects(api.purchasedCourses(), { message: "服务暂时不可用，请稍后重试。", traceId: "test-trace" });
+});
+
+test("两种练习达到限额时只显示业务提示，保留响应体或响应头的请求编号供排查", async (t) => {
+  capture(t);
+  const message = "今日章节考试次数已用完（1/1），明天再来吧";
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 42900, message, traceId: "trace-body" }, { status: 429 },
+  ));
+  await assert.rejects(api.generateExam(courseId, "课程", "ch", []), { message, traceId: "trace-body" });
+  fetch.mock.mockImplementation(() => Response.json(
+    { code: 42900, message: "今日练习次数已用完" }, { status: 429, headers: { "X-Trace-Id": "trace-header" } },
+  ));
+  await assert.rejects(api.generatePractice(courseId, []), { message: "今日练习次数已用完", traceId: "trace-header" });
+});
+
+test("练习接口返回非业务响应时不展示 HTTP 状态和配置提示", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("Not found", { status: 404 }));
+  await assert.rejects(api.history("chapter_exam"), { message: "服务暂时不可用，请稍后重试。" });
 });
 
 test("自主练习携带已选课程，仅在课件完整时发送正文", async (t) => {
@@ -188,5 +206,56 @@ test("断网或超时时两位助手使用相同的维修对话", async (t) => {
     const expected = error => error instanceof AssistantUnavailableError && error.message === "小聪正在维修中，请稍后重试";
     await assert.rejects(api.ask("c", "问题"), expected);
     await assert.rejects(api.consult("c", "visitor", { message: "问题" }), expected);
+  }
+});
+
+test("模型鉴权、限流、业务异常和无效回复都使用可重试的维修提示", async t => {
+  const fetchStub = t.mock.method(globalThis, "fetch");
+  const client = createClient({ ...defaultSettings, accessToken: "member", onUnauthorized: () => assert.fail("不应退出登录") });
+  for (const [status, payload] of [
+    [401, { error: { message: "Incorrect API key" } }],
+    [403, { code: 40300, message: "Forbidden" }],
+    [404, null], [409, { code: 40900 }], [422, { detail: "validation" }],
+    [429, { code: 42900, message: "rate_limit_exceeded" }],
+    [200, { code: 401, message: "invalid_api_key" }],
+    [200, { code: 40000, message: "API Key 无效" }],
+    [200, { code: 0, data: { answer: "Error code: 401 - Unauthorized" } }],
+    [200, { code: 0, data: { answer: "内容", table: { rows: "invalid" } } }],
+  ]) {
+    fetchStub.mock.mockImplementation(() => Response.json(
+      { ...payload, traceId: "internal-id" }, { status },
+    ));
+    const expected = { message: "小聪正在维修中，请稍后重试", traceId: "internal-id" };
+    await assert.rejects(client.consult("c", "visitor", { message: "问题" }), expected);
+    await assert.rejects(client.ask("c", "问题"), expected);
+  }
+  fetchStub.mock.mockImplementation(() => Response.json({ code: 0, data: { answer: "HTTP 401 表示需要身份验证。" } }));
+  assert.equal((await client.ask("c", "HTTP 401 是什么意思？")).answer, "HTTP 401 表示需要身份验证。");
+});
+
+test("只有学员登录失效需要重新登录，公开咨询的 40100 不影响登录状态", async t => {
+  t.mock.method(globalThis, "fetch", () => Response.json({ code: 40100, message: "内部错误" }, { status: 401 }));
+  let expired = 0;
+  const client = createClient({ ...defaultSettings, accessToken: "member", onUnauthorized: () => expired++ });
+  await assert.rejects(client.consult("c", "visitor", { message: "问题" }), AssistantUnavailableError);
+  assert.equal(expired, 0);
+  await assert.rejects(client.ask("c", "问题"), { unauthorized: true });
+  assert.equal(expired, 1);
+});
+
+test("非对话页面只显示可识别的业务提示，隐藏异常、配置和请求编号", async t => {
+  const fetchStub = t.mock.method(globalThis, "fetch");
+  for (const call of [() => api.login("a", "b"), () => api.analytics(), () => api.messages("c", 1),
+    () => api.removeConversation("c"), () => api.generatePractice(courseId, [])]) {
+    for (const code of [40000, 42900, 50001, 77777]) {
+      fetchStub.mock.mockImplementation(() => Response.json(
+        { code, message: "SQL 错误 1146 请求编号 private", traceId: "private" },
+      ));
+      await assert.rejects(call(), e => e.traceId === "private" && !/SQL|1146|请求编号|private/.test(e.message));
+    }
+    fetchStub.mock.mockImplementation(() => new Response("<html>Bad Gateway</html>", { status: 502 }));
+    await assert.rejects(call(), e => !/HTTP|后端|Gateway/.test(e.message));
+    fetchStub.mock.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+    await assert.rejects(call(), /网络连接失败，请稍后重试/);
   }
 });
