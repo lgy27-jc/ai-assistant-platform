@@ -176,9 +176,9 @@
 .login-restore { margin-top: 6px; color: #345471; font-size: 14px; }
 #center-login:has(.profile-login[hidden]) header button { align-self: flex-start; }
 #center-login:has(.profile-login[hidden]) header {
-  min-height: 160px;
-  background-size: auto, cover;
-  background-position: center;
+  min-height: clamp(124px, 40vw, 160px);
+  background: linear-gradient(90deg, #ffecd1 5%, #ffecd1ed 150px, transparent 265px),
+    #ffecd1 url("./assets/practice-scene.webp") 94% center / cover no-repeat;
 }
 .profile-login { display: grid; gap: 18px; padding: 22px var(--pad) var(--pad); }
 .profile-login label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
