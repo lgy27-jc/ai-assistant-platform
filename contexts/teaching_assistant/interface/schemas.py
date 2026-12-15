@@ -9,7 +9,15 @@ class AskRequest(BaseModel):
     conversationId: str | None = Field(
         default=None, max_length=64, description="会话 ID；不传则新建会话"
     )
-    studentId: str = Field(min_length=1, max_length=64, description="学员 ID")
+    # 身份以登录 token 为准；这个字段只为兼容旧调用保留，传了必须与 token 一致。
+    # `pattern` 挡纯空格：空白不能被当成"没传"而静默用 token 身份，前端 bug 会被藏住。
+    studentId: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"\S",
+        description="学员 ID（兼容旧调用）：须与登录身份一致，不传则取 token 身份",
+    )
     question: str = Field(min_length=1, max_length=2000, description="学员问题")
 
 
