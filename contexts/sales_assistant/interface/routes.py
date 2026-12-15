@@ -28,9 +28,9 @@ logger = get_logger(__name__)
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     if sales_demo_enabled(get_settings()):
-        # SQLite 演示专用，正式迁移由组长确认。
+        # 售前服务依赖这些会话表；启用售前时必须先建表（dev/prod 的持久化 SQLite 均可）。
         create_demo_tables(get_engine())
-        logger.info("sales demo sqlite tables ready")
+        logger.info("sales sqlite tables ready")
     yield
 
 
@@ -78,7 +78,7 @@ def _wants_sse(accept: str) -> bool:
     response_model=ApiResponse[ChatResult],
     responses={
         200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
-        404: {"model": ApiResponse[None], "description": "当前环境未启用售前咨询演示"},
+        404: {"model": ApiResponse[None], "description": "当前环境未启用售前咨询"},
     },
 )
 def chat(
