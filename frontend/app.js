@@ -1,6 +1,6 @@
 import { createClient } from "./api.js";
 import { mountAnalytics } from "./analytics.js";
-import { createChatView } from "./chat.js";
+import { createChatView, prewarmTeaching } from "./chat.js";
 import { setupConsultation } from "./consultation.js";
 import { salesCourses } from "./sales-courses.js";
 import { courseCatalog } from "./course-catalog.js";
@@ -61,6 +61,8 @@ function setAccount(user) {
       if (account === user) signOut();
     },
   });
+  // 登录成功即开始预热课件模型，进入助教页时直接复用进度。
+  prewarmTeaching(api);
   const owner = user.memberId || user.studentId;
   views = {
     api,

@@ -54,6 +54,54 @@ export function messageMarkup({ role, message, sources, courses, table, faqSourc
   </li>`;
 }
 
+// 课件模型预热按登录态共享：登录成功后就开始轮询 /teaching/warmup，
+// 之后进入助教页直接复用同一份进度，不再等点到页面才加载。
+const warmup = { started: false, ready: false, seconds: 0, beganAt: 0, listeners: new Set() };
+
+export function resetTeachingWarmUp() {
+  warmup.started = false;
+  warmup.ready = false;
+  warmup.seconds = 0;
+  warmup.beganAt = 0;
+  warmup.listeners.clear();
+}
+
+export function teachingWarmUpStatus() {
+  return { started: warmup.started, ready: warmup.ready, seconds: warmup.seconds };
+}
+
+export function prewarmTeaching(api) {
+  if (warmup.started) return;
+  warmup.started = true;
+  warmup.beganAt = Date.now();
+  const notify = () => {
+    for (const listener of [...warmup.listeners]) listener();
+  };
+  void (async () => {
+    while (!warmup.ready) {
+      try {
+        const state = await api.warmup();
+        if (state?.status === "done") {
+          warmup.ready = true;
+          break;
+        }
+        if (state?.status === "failed" || Date.now() - warmup.beganAt > 600000) {
+          warmup.ready = true; // 不让加载失败或超时把输入框永久锁死
+          break;
+        }
+      } catch {
+        // 状态接口不可用时按可提问处理，交给第一问暴露真实错误。
+        warmup.ready = true;
+        break;
+      }
+      warmup.seconds = Math.round((Date.now() - warmup.beganAt) / 1000);
+      notify();
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    notify();
+  })();
+}
+
 export function createChatView(kind, api, userId) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
@@ -76,41 +124,10 @@ export function createChatView(kind, api, userId) {
   let historyStatus = "loading";
   let historyRequest = 0;
   let confirming = false;
-  let warmReady = false;
-  let warmSeconds = 0;
 
   function warmupHint() {
-    if (!teaching || warmReady) return "";
-    return `<p class="notice warmup-notice">课件模型正在加载（已 ${warmSeconds} 秒），加载完成后即可提问。</p>`;
-  }
-
-  async function watchWarmUp() {
-    if (!teaching || warmReady) return;
-    const began = Date.now();
-    while (root?.isConnected && !warmReady) {
-      try {
-        const state = await api.warmup();
-        if (state?.status === "done") {
-          warmReady = true;
-          showConversation();
-          root?.querySelector("textarea")?.focus();
-          return;
-        }
-        if (state?.status === "failed" || Date.now() - began > 600000) {
-          warmReady = true; // 不让加载失败或超时把输入框永久锁死
-          showConversation();
-          return;
-        }
-      } catch {
-        // 状态接口不可用时按可提问处理，交给第一问暴露真实错误。
-        warmReady = true;
-        showConversation();
-        return;
-      }
-      warmSeconds = Math.round((Date.now() - began) / 1000);
-      showConversation();
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    if (!teaching || warmup.ready) return "";
+    return `<p class="notice warmup-notice">课件模型正在加载（已 ${warmup.seconds} 秒），加载完成后即可提问。</p>`;
   }
 
   function showConversation(scrollBottom = false) {
@@ -134,7 +151,7 @@ export function createChatView(kind, api, userId) {
     `;
     root.querySelector(".chat-error").innerHTML = error ? notice(error, "error") : "";
     const form = root.querySelector(".chat-form");
-    const warming = teaching && !warmReady;
+    const warming = teaching && !warmup.ready;
     form.querySelector("button").disabled = busy || warming;
     form.querySelector("textarea").readOnly = busy || warming;
     form.querySelector("textarea").value = draft;
@@ -242,7 +259,7 @@ export function createChatView(kind, api, userId) {
   }
 
   async function send(optionIndex, resend = false) {
-    if (awaitingReply || loadingMessages || confirming || (teaching && !warmReady)) return;
+    if (awaitingReply || loadingMessages || confirming || (teaching && !warmup.ready)) return;
     if (resend) {
       if (!pendingTurn || !messages.at(-1)?.retryable) return;
       messages.pop(); // Replace just the temporary reply, keeping the original question.
@@ -403,8 +420,18 @@ export function createChatView(kind, api, userId) {
 
     showConversation(true);
     if (teaching) {
+      // 登录后已由 app.js 提前触发；这里只监听进度（未触发时兜底启动）。
+      const onWarmUp = () => {
+        if (!root?.isConnected) {
+          warmup.listeners.delete(onWarmUp);
+          return;
+        }
+        showConversation();
+        if (warmup.ready) root.querySelector("textarea")?.focus();
+      };
+      warmup.listeners.add(onWarmUp);
+      prewarmTeaching(api);
       void loadHistory();
-      void watchWarmUp();
     }
   };
 }
