@@ -1,9 +1,9 @@
-import { userMessage } from "./api.js";
+import { PracticeQuotaError, userMessage } from "./api.js";
 import { purchasedCourseCover } from "./course-cover.js";
 import { practiceDrafts } from "./practice-draft.js";
 import { durationText, practiceChapters, practiceSelection } from "./practice-selection.js";
 import { isPending, questionTypes, summarizeResult } from "./result-summary.js";
-import { empty, escape, formatDate, formatScore, icon, notice, retry, workspace } from "./ui.js";
+import { empty, enableBackdropClose, escape, formatDate, formatScore, icon, loadingIndicator, notice, retry, workspace } from "./ui.js";
 
 const draftTime = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -117,7 +117,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   let historyError = "";
   let historyRequest = 0;
   let reviewRequest = 0;
-  let reviewError = "";
+  let reviewNotice = "";
   let busy = "";
   let taskError = "";
   let unfinished = [];
@@ -190,7 +190,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   async function resume(id) {
     if (busy) return;
     reviewRequest++;
-    reviewError = "";
+    reviewNotice = "";
     busy = "resuming";
     unfinishedError = "";
     render();
@@ -216,7 +216,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   }
 
   function directory() {
-    if (loadStatus === "loading") return notice("正在加载已购课程…");
+    if (loadStatus === "loading") return loadingIndicator();
     if (loadStatus === "error") return notice(loadError, "error") + retry("reload-options");
     if (!courseList.length) return '<p class="empty-state">还没有购买课程，<a href="#courses">去选课</a></p>';
     const label = byChapter ? "选择练习章节" : "选择学习课程";
@@ -337,7 +337,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     const searchable = hasVideos && videos.length > 8;
     let choices;
     if (loadStatus === "loading") {
-      choices = notice(byChapter && course.chapterCount > 1 ? "正在加载章节…" : "正在加载视频…");
+      choices = loadingIndicator();
     } else if (loadStatus === "error") {
       choices = notice(loadError, "error") + retry("reload-options");
     } else if (byChapter) {
@@ -430,7 +430,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   }
 
   function historyMarkup() {
-    if (historyStatus === "loading") return notice("正在加载作答记录…");
+    if (historyStatus === "loading") return loadingIndicator();
     if (historyStatus === "error") return notice(historyError, "error") + retry("reload-history");
     return `<section class="panel history-panel" aria-labelledby="history-heading">
       <div class="panel-header">
@@ -460,7 +460,9 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     rowObserver.disconnect();
     const content = root.querySelector(".practice-content");
     content.classList.toggle("with-paper", focused || view.kind === "review");
-    if (view.kind === "answer") {
+    if (busy === "resuming") {
+      content.innerHTML = loadingIndicator();
+    } else if (view.kind === "answer") {
       content.innerHTML = paper();
       showAnsweredCount();
     } else if (view.kind === "result") {
@@ -482,7 +484,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         <button type="button" class="button secondary" data-action="history">返回作答历史</button>
       </div>${resultMarkup(view.result, view.activeQuestion)}`;
     } else {
-      content.innerHTML = (reviewError || "") + historyMarkup();
+      content.innerHTML = reviewNotice + historyMarkup();
     }
     const current = content.querySelector('[aria-current="step"]');
     if (current) centerNumber(current);
@@ -559,9 +561,25 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     render();
   }
 
+  function showQuota({ used, limit }) {
+    const dialog = root.querySelector(".quota-dialog");
+    const usage = used && limit ? `<span>已用 <strong>${escape(used)} / ${escape(limit)}</strong> 次</span>` : "";
+    dialog.innerHTML = `
+      <button class="quota-close" type="button" data-action="dismiss-quota" aria-label="关闭提示">${icon("close")}</button>
+      <svg class="quota-calendar" viewBox="0 0 240 128" aria-hidden="true"><use href="./assets/practice-calendar.svg#calendar"/></svg>
+      <h2 id="quota-title" tabindex="-1" autofocus>今日${title}次数已用完</h2>
+      <p id="quota-detail">${usage}<span>明天 <strong>00:00</strong> 恢复</span></p>
+      <div class="quota-actions">
+        <button type="button" class="button secondary" data-action="dismiss-quota">我知道了</button>
+        <button type="button" class="button quota-history" data-action="quota-history">${icon("history")}查看作答历史</button>
+      </div>`;
+    dialog.showModal();
+  }
+
   async function generate() {
     const { selected, valid } = selectionStatus();
     if (busy || view.kind !== "practice" || !valid) return;
+    let quota;
     busy = "generating";
     taskError = "";
     render();
@@ -576,11 +594,13 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       }
       startAnswering({ ...result, courseTitle });
     } catch (failure) {
-      taskError = userMessage(failure, "暂时无法生成题目，请稍后重试。");
+      if (failure instanceof PracticeQuotaError) quota = failure;
+      else taskError = userMessage(failure, "暂时无法生成题目，请稍后重试。");
     } finally {
       busy = "";
       render();
       root?.querySelector(view.kind === "answer" ? ".paper-heading h2" : ".practice-actions button")?.focus();
+      if (quota && root?.isConnected) showQuota(quota);
     }
   }
 
@@ -647,7 +667,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     if (busy) return;
     reviewRequest++;
     view = { kind: "history" };
-    reviewError = "";
+    reviewNotice = "";
     void loadUnfinished();
     void loadHistory();
   }
@@ -655,16 +675,16 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   async function loadReview(id) {
     if (busy || view.kind !== "history") return;
     const request = ++reviewRequest;
-    reviewError = notice("正在加载回顾…");
+    reviewNotice = loadingIndicator("inline");
     render();
     try {
       const response = await api.review(id);
       if (request !== reviewRequest) return;
       view = { kind: "review", result: response, activeQuestion: 0 };
-      reviewError = "";
+      reviewNotice = "";
     } catch (failure) {
       if (request !== reviewRequest) return;
-      reviewError = notice(userMessage(failure, "暂时无法读取批改详情，请稍后重试。"));
+      reviewNotice = notice(userMessage(failure, "暂时无法读取批改详情，请稍后重试。"));
     }
     render();
   }
@@ -711,8 +731,10 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         <button type="button" data-action="history">作答历史</button>
       </div>
       <section class="unfinished" aria-label="未提交的练习" hidden></section>
-      <div class="practice-content"></div>`);
+      <div class="practice-content"></div>
+      <dialog class="quota-dialog" aria-labelledby="quota-title" aria-describedby="quota-detail" closedby="any"></dialog>`);
     root = container.firstElementChild;
+    enableBackdropClose(root.querySelector(".quota-dialog"));
     root.addEventListener("input", ({ target }) => {
       if (target.hasAttribute("data-question")) updateAnswer(target);
       if (target.name === "courseSearch") filterCourses(target.value);
@@ -759,6 +781,12 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
           button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
           break;
         case "jump": goToQuestion(Number(button.dataset.index)); break;
+        case "dismiss-quota": root.querySelector(".quota-dialog").close(); break;
+        case "quota-history":
+          root.querySelector(".quota-dialog").close();
+          showHistory();
+          root.querySelector('.workspace-tabs [data-action="history"]').focus();
+          break;
         case "history": showHistory(); break;
         case "reload-options": void loadOptions(); break;
         case "reload-history": void loadHistory(); break;

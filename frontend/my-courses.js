@@ -1,5 +1,5 @@
 import { purchasedCourseCover } from "./course-cover.js";
-import { courseDuration, empty, enableBackdropClose, escape, icon, notice, retry, workspace } from "./ui.js";
+import { courseDuration, empty, enableBackdropClose, escape, icon, loadingIndicator, notice, retry, workspace } from "./ui.js";
 
 function courseCard(course, index, baseUrl) {
   const details = [
@@ -68,7 +68,7 @@ export function mountMyCourses(container, api, baseUrl) {
   let request = 0;
 
   async function load() {
-    list.innerHTML = notice("正在加载已购课程…");
+    list.innerHTML = loadingIndicator();
     try {
       const result = await api.purchasedCourses();
       if (!list.isConnected) return;
@@ -87,7 +87,7 @@ export function mountMyCourses(container, api, baseUrl) {
     current = course;
     const id = ++request;
     dialog.querySelector("h2").textContent = course.title;
-    lessons.innerHTML = notice("正在加载课时…");
+    lessons.innerHTML = loadingIndicator("inline");
     if (!dialog.open) dialog.showModal();
     lessons.scrollTop = 0;
     try {

@@ -19,7 +19,7 @@ from contexts.sales_assistant.domain.models import (
     Job,
 )
 from contexts.sales_assistant.domain.ports import Catalog, FaqSearch
-from contexts.sales_assistant.domain.rules import name_key, redact_contacts, requests_all_courses
+from contexts.sales_assistant.domain.rules import name_key, redact_contacts
 from shared.common.exception import ExternalServiceError
 
 
@@ -40,6 +40,8 @@ class ToolSession:
     contact: Contact | None
     table: ChoiceTable | None = None
     courses: tuple[CourseInfo, ...] = ()
+    listed_job: str | None = None
+    empty_job: str | None = None
     faq_sources: tuple[str, ...] = ()
     intent: Intent = "direction_guide"
     pending_contact: Contact | None = None
@@ -73,16 +75,36 @@ class ToolSession:
             self.catalog_degraded |= self._tree[1]
         return self._tree
 
-    def _select_category(self, direction: Direction | None = None, job: Job | None = None) -> None:
+    @property
+    def active_table(self) -> ChoiceTable | None:
+        """模型看到的选项和按序号执行的选项必须来自同一张有效表。"""
+        table = self.table or self.option_table
+        if table and table.tableId == self.focus.lastTableId:
+            return table
+        return None
+
+    def _select_category(
+        self, direction: Direction | None = None, job: Job | None = None, *, keep_menu: bool = False
+    ) -> None:
+        # 没有新表时，序号仍指向访客实际看到的同级选项，不能按最新目录重新编号。
+        menu = self.option_table if keep_menu else None
+        parent_id = direction.id if direction else None
+        kind = "job" if direction else "direction"
+        if menu and (menu.kind != kind or menu.directionId != parent_id):
+            menu = None
+        self.table = None
+        self.courses = ()
+        self.can_invite_contact = False
+        self.course_not_found = False
         self.focus = self.focus.model_copy(
             update={
-                "directionId": direction.id if direction else None,
+                "directionId": parent_id,
                 "direction": direction.name if direction else None,
                 "jobId": job.id if job else None,
                 "job": job.name if job else None,
                 "courseId": None,
                 "courseTitle": None,
-                "lastTableId": None,
+                "lastTableId": menu.tableId if menu else None,
             }
         )
 
@@ -91,11 +113,7 @@ class ToolSession:
         self.table = None
         self.course_not_found = True
         self.handoff_available = True
-        self.can_invite_contact = (
-            not self.catalog_degraded
-            and not self.focus.declinedContact
-            and not self.pending_contact
-        )
+        self.can_invite_contact = self._contact_allowed()
 
     def decline_contact(self) -> None:
         self.focus = self.focus.model_copy(update={"declinedContact": True})
@@ -111,7 +129,12 @@ class ToolSession:
             )
 
     def finish(self, *, invited_contact: bool) -> None:
-        if invited_contact:
+        if self.pending_contact:
+            self.focus = self.focus.model_copy(update={"contactCaptured": True})
+        elif invited_contact and len(self.courses) == 1:
+            invited = (*self.focus.invitedCourseIds, self.courses[0].courseId)
+            self.focus = self.focus.model_copy(update={"invitedCourseIds": invited})
+        elif invited_contact:
             self.focus = self.focus.model_copy(update={"invitedJobId": self.focus.jobId})
         if self.handoff_recorded and not self.focus.unresolved:
             self.remember_question()
@@ -174,10 +197,15 @@ class ToolSession:
         )
 
     def _list_jobs(self, direction: Direction, *, degraded: bool) -> dict:
-        self._select_category(direction)
         self.intent = "direction_guide"
-        self.can_invite_contact = False
-        self.courses = ()
+        if not direction.jobs:
+            self._select_category(keep_menu=True)
+            return {
+                "status": "category_unavailable" if degraded else "empty_direction",
+                "direction": direction.name,
+                "degraded": degraded,
+            }
+        self._select_category(direction)
         return self._publish_table(
             choice_table(
                 "job", ((j.id, j.name, None) for j in direction.jobs), direction_id=direction.id
@@ -186,43 +214,52 @@ class ToolSession:
         )
 
     def _list_courses(self, direction: Direction, job: Job, *, degraded: bool) -> dict:
-        self._select_category(direction, job)
         listing = self.catalog.courses(direction, job, use_local=degraded)
-        if listing.items:
-            return self._present(listing, degraded=degraded)
-
-        # 有效分类下没有可展示的课程，清除本轮之前的候选和邀约。
-        self.intent = "course_intro"
-        self.table = None
-        self.courses = ()
-        self.course_not_found = False
-        self.can_invite_contact = False
         self.catalog_degraded = listing.degraded or degraded
-        status = "category_unavailable" if self.catalog_degraded else "empty_category"
-        return {"status": status, "degraded": self.catalog_degraded, "courses": []}
+        # 仅已核实的空结果退回父方向。目录故障保留当前分类以便重试。
+        active_job = job if listing.items or self.catalog_degraded else None
+        self._select_category(direction, active_job, keep_menu=True)
+        if listing.items:
+            return self._present(listing, degraded=degraded, listed_job=job.name)
 
-    def list_courses(self, _plan: Plan) -> dict:
-        if requests_all_courses(self.turn.message):
+        self.intent = "course_intro"
+        # 回执仍标明本轮查询的分类。
+        self.empty_job = job.name
+        status = "category_unavailable" if self.catalog_degraded else "empty_category"
+        return {"status": status, "job": job.name, "degraded": self.catalog_degraded, "courses": []}
+
+    def list_courses(self, plan: Plan) -> dict:
+        if plan.scope == "all":
             self._select_category()
             return self._present(self.catalog.lookup(None))
 
-        if self.turn.direction or self.turn.job:
-            return self.list_catalog(
-                Plan(action="catalog", direction=self.turn.direction, job=self.turn.job)
-            )
+        parent, child = plan.direction, plan.job
+        if not parent and not child:
+            parent, child = self.turn.direction, self.turn.job
+        if plan.scope == "direction":
+            child = None
+        if parent or child:
+            return self.list_catalog(Plan(action="catalog", direction=parent, job=child))
         # 按当前目录重新校验会话中的选择。分类下架后退回仍然有效的上一级。
         tree, degraded = self._load_tree()
         direction = tree.direction(self.focus.directionId)
         if direction is None:
             return self.list_catalog(Plan(action="catalog"))
         job = next((job for job in direction.jobs if job.id == self.focus.jobId), None)
-        if job is None:
+        if plan.scope == "direction" or job is None:
             return self._list_jobs(direction, degraded=degraded)
         return self._list_courses(direction, job, degraded=degraded)
 
     def _present(
-        self, listing: CatalogCourses, *, degraded: bool = False, search: bool = False
+        self,
+        listing: CatalogCourses,
+        *,
+        degraded: bool = False,
+        search: bool = False,
+        listed_job: str | None = None,
     ) -> dict:
+        # 本轮按分类查出的课程和从多门候选中选中的一门课需要区分。
+        self.listed_job = listed_job
         self.catalog_degraded = listing.degraded or degraded
         self.intent = "course_intro"
         if not listing.items:
@@ -262,7 +299,7 @@ class ToolSession:
         }
 
     def choose(self, plan: Plan) -> dict:
-        table = self.option_table if self.turn.selection else self.table or self.option_table
+        table = self.option_table if self.turn.selection else self.active_table
         if table is None:
             self.selection_expired = self.turn.selection is not None
             return {"status": "selection_expired" if self.selection_expired else "no_option_table"}
@@ -292,20 +329,30 @@ class ToolSession:
                 if direction:
                     return self._list_jobs(direction, degraded=degraded)
             elif table.kind == "job":
-                placement = tree.job(row.itemId)
-                if placement and placement[0].id == table.directionId:
-                    return self._list_courses(*placement, degraded=degraded)
+                direction = tree.direction(table.directionId)
+                if direction:
+                    job = next((j for j in direction.jobs if j.id == row.itemId), None)
+                    if job:
+                        return self._list_courses(direction, job, degraded=degraded)
         self.selection_expired = True
         self.handoff_available |= self.catalog_degraded
         return {"status": "selection_expired", "degraded": self.catalog_degraded}
 
-    def _should_invite(self) -> bool:
-        return bool(
-            self.focus.jobId
-            and self.focus.invitedJobId != self.focus.jobId
-            and not self.focus.declinedContact
-            and not self.pending_contact
+    def _contact_allowed(self) -> bool:
+        return not (
+            self.catalog_degraded
+            or self.focus.declinedContact
+            or self.focus.contactCaptured
+            or self.pending_contact
         )
+
+    def _should_invite(self) -> bool:
+        if not self._contact_allowed():
+            return False
+        # 列表按分类邀请，单课按课程 ID 邀请。直接查课无需先选择分类。
+        if len(self.courses) == 1:
+            return self.courses[0].courseId not in self.focus.invitedCourseIds
+        return bool(self.focus.jobId and self.focus.invitedJobId != self.focus.jobId)
 
     def course_detail(self, plan: Plan) -> dict:
         request = plan.course or plan.query
@@ -317,12 +364,15 @@ class ToolSession:
         # 新课、重名和查无结果都不能继承之前的方向、邀约和留资归属。
         if len(listing.items) != 1 or listing.items[0].courseId != self.focus.courseId:
             self._select_category()
-        return self._present(listing, search=True)
+        result = self._present(listing, search=True)
+        result["detail_mode"] = plan.detail_mode or ("intro" if request else "question")
+        return result
 
     def duration(self, plan: Plan) -> dict:
         found = self.course_detail(plan)
         if found["status"] != "found":
             return found
+        self.can_invite_contact = False
         duration = self.courses[0].durationMinutes
         if not duration or duration < 0:
             return {**found, "status": "duration_unavailable"}
@@ -402,7 +452,7 @@ class ToolSession:
             conversationId=self.turn.conversationId,
             intent="lead_capture" if self.pending_contact else self.intent,
             direction=self.focus.direction,
-            job=self.focus.job,
+            job=self.empty_job or self.focus.job,
             courses=self.courses,
             answer=answer,
             table=self.table,

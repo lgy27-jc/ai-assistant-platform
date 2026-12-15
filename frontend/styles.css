@@ -61,18 +61,8 @@ img, svg { display: block; }
   gap: 22px;
   align-items: center;
 }
-.wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--blue);
-  text-decoration: none;
-  font: 900 27px/1 var(--display);
-  letter-spacing: 0;
-}
-.wordmark span { transform: skew(-8deg); }
-.wordmark img { transition: transform 350ms var(--ease); }
-.wordmark:hover img { transform: translate(2px,-2px) rotate(6deg); }
+.wordmark { display: flex; align-items: center; min-height: 44px; }
+.wordmark img, .footer-inner img { height: auto; }
 .site-nav { align-self: stretch; display: flex; gap: clamp(32px, 5vw, 90px); }
 .site-nav a {
   position: relative;
@@ -112,8 +102,7 @@ img, svg { display: block; }
 .secondary:hover { background: var(--button-tint); border-color: var(--button-border); color: var(--blue-dark); }
 
 .site-footer { border-top: 1px solid var(--line); background: var(--white); color: var(--muted); }
-.footer-inner { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
-.footer-description { margin-left: 10px; color: var(--muted); }
+.footer-inner { min-height: 68px; display: flex; align-items: center; gap: 12px; font-size: 13px; }
 
 .panel { border-radius: 14px; border: 1px solid var(--line); background: var(--white); min-width: 0; }
 .panel-header { min-height: 63px; padding: 10px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -145,24 +134,7 @@ dialog .button-row { justify-content: flex-end; }
 .danger:hover { background: var(--danger-hover); border-color: var(--danger); }
 
 .chat-log { overflow: auto; }
-.chat-thinking {
-  width: fit-content;
-  margin-top: 14px;
-  color: #68717d;
-  font-size: 13px;
-  line-height: 1.6;
-}
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .chat-thinking {
-    mask-image: linear-gradient(105deg, #000 36%, #0007 50%, #000 64%);
-    mask-size: 260% 100%;
-    animation: thinking-sweep 1.8s linear infinite;
-  }
-  @keyframes thinking-sweep {
-    from { mask-position: 100% 0; }
-    84%, to { mask-position: 0 0; }
-  }
-}
+.chat-thinking { margin-top: 14px; }
 .prompts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .prompts .button { font-size: 13px; }
 .message-list, .conversation-list, .course-suggestions, .history-list, .weak-list { list-style: none; padding: 0; }
@@ -170,12 +142,6 @@ dialog .button-row { justify-content: flex-end; }
 .message { display: grid; gap: 3px; justify-items: start; }
 .message-user { justify-items: end; }
 .message-author { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; font-weight: 750; color: var(--muted); }
-.assistant-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: #dfeeff url("./assets/course-robot.webp") center top / 185% auto no-repeat;
-}
 .message-body { max-width: min(90%, 660px); padding: 10px 14px; background: #edf2fb; border-radius: 2px 8px 8px 8px; overflow-wrap: anywhere; }
 .message-user .message-body { background: #e2ebff; border-radius: 8px 2px 8px 8px; }
 .sources, .course-suggestions { border-top: 1px solid #bfcee7; margin-top: 9px; padding-top: 7px; color: var(--muted); font-size: 13px; }
@@ -201,15 +167,15 @@ dialog .button-row { justify-content: flex-end; }
   .shell { width: calc(100% - 32px); }
   :root { --header-height: 58px; }
   .header-inner { gap: 8px; width: calc(100% - 32px); }
-  .wordmark img { width: 32px; height: auto; }
+  .wordmark img { width: 104px; }
   .site-nav .icon, .site-nav a:last-child::before { display: none; }
   .site-nav { gap: 18px; }
   .site-nav a { font-size: clamp(12px, 3.1vw, 14px); }
-  .wordmark { font-size: 21px; gap: 4px; }
   .chat-form { padding-inline: 10px; }
 }
 
 @media (max-width: 360px) {
+  .wordmark img { width: 98px; }
   .site-nav { gap: 13px; }
 }
 
@@ -234,7 +200,6 @@ dialog .button-row { justify-content: flex-end; }
   -webkit-user-select: none;
 }
 .consult-launcher.is-dragging { cursor: grabbing; }
-.consult-launcher.is-covered:not(.is-dragging) { visibility: hidden; }
 .consult-launcher.is-flying .consult-label { opacity: 0; }
 .consult-sprite { display: block; width: 100px; pointer-events: none; }
 .consult-label {
@@ -257,6 +222,7 @@ dialog .button-row { justify-content: flex-end; }
 }
 
 /* Flight moves the outer sprite. The helmet, arm and scarf pivot in SVG coordinates. */
+.xc-definitions { position: absolute; pointer-events: none; }
 .xiaocong, .xc-avatar {
   fill: none;
   stroke: #142e63;
@@ -275,12 +241,13 @@ dialog .button-row { justify-content: flex-end; }
 .xc-scarf { transform-origin: 126px 131px; animation: xc-sway 1.7s -.2s ease-in-out infinite alternate; }
 .xc-jet { transform-origin: 98px 178px; animation: xc-boost .62s ease-in-out infinite alternate; }
 .xc-face { display: var(--xc-face, inline); animation: xc-glance 9s ease-in-out infinite; }
-.xc-eyes { transform-origin: 86px 87px; animation: xc-blink 6.4s linear infinite; }
-.xc-happy { opacity: 0; }
+.xc-eyes { opacity: var(--xc-eyes, 1); transform-origin: 86px 87px; animation: var(--xc-blink, xc-blink 6.4s linear infinite); }
+.xc-happy { opacity: var(--xc-happy, 0); animation: var(--xc-smile, none); }
 .xc-wave { transform-origin: 56px 141px; transition: transform 280ms var(--ease); }
 .message-author .xc-avatar { width: 28px; height: 28px; --xc-play: paused; }
 .xc-plane, .xc-face, .xc-eyes { animation-play-state: var(--xc-play, running); }
 .xc-thinking { display: var(--xc-thinking, none); }
+.xc-pending,
 body:has(.consult-chat[aria-busy="true"]) .xiaocong,
 .consult-chat[aria-busy="true"] .consult-drag-handle {
   --xc-face: none;
@@ -298,8 +265,7 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
   animation: xc-wave 1.15s ease-in-out;
 }
 .consult-launcher:is(:hover, :focus-visible):not(.is-dragging) .xc-head { transform: rotate(6deg); }
-.consult-launcher:is(:hover, :focus-visible) .xc-eyes { opacity: 0; }
-.consult-launcher:is(:hover, :focus-visible) .xc-happy { opacity: 1; }
+.consult-launcher:is(:hover, :focus-visible) { --xc-eyes: 0; --xc-happy: 1; }
 .consult-launcher[aria-expanded="true"] .consult-sprite { animation: xc-nod .52s ease-in-out; }
 
 @keyframes xc-float {
@@ -337,19 +303,134 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
   25% { transform: translateY(-9px); }
 }
 
+/* Keep the whole phrase visible as the bounce travels across it. */
+.xc-loader {
+  --lift: -.42em;
+  --float: -5px;
+  --xc-blink: xc-loading-blink 4s linear infinite;
+  --xc-smile: xc-loading-smile 4s linear infinite;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  padding-block: 14px;
+  font-size: clamp(18px, 2vw, 20px);
+  font-weight: 600;
+  line-height: 1.5;
+  color: #334d74;
+}
+.xc-portrait { position: relative; flex: none; width: clamp(94px, 11vw, 108px); }
+.xc-portrait .xc-avatar {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  transform-origin: 50% 80%;
+  animation: xc-hover 2s ease-in-out infinite;
+}
+.xc-loader:not(.xc-inline) .xc-portrait {
+  background: radial-gradient(ellipse 32% 6% at 50% 95%, #3471c630, transparent);
+}
+.xc-loader:not(.xc-inline) .xc-portrait::before,
+.xc-loader:not(.xc-inline) .xc-portrait::after {
+  content: "";
+  position: absolute;
+  top: 30%;
+  left: -13%;
+  width: 14%;
+  aspect-ratio: 1;
+  background: #ffbd23;
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+  animation: xc-shine 2s ease-in-out infinite;
+}
+.xc-loader:not(.xc-inline) .xc-portrait::after {
+  top: 14%;
+  left: 99%;
+  width: 10%;
+  background: #57b8ff;
+  animation-delay: -.9s;
+}
+.xc-inline {
+  --lift: -.32em;
+  --float: -2px;
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 550;
+}
+.xc-inline .xc-portrait { width: 38px; }
+.xc-words { display: flex; white-space: nowrap; }
+.xc-words > span {
+  --base: #334d74;
+  width: 1.07em;
+  text-align: center;
+  animation: xc-jump 2s var(--delay) infinite;
+}
+.xc-words .xc-dot {
+  --base: #4781c9;
+  position: relative;
+  width: .38em;
+  height: 1.5em;
+  overflow: hidden;
+  text-indent: -2em;
+  color: var(--base);
+}
+.xc-dot::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: .185em;
+  height: .185em;
+  border-radius: 50%;
+  background: currentColor;
+}
+@keyframes xc-jump {
+  0% { transform: translateY(0); animation-timing-function: cubic-bezier(.23,.72,.44,1); }
+  8% { transform: translateY(var(--lift)); color: var(--accent, var(--blue)); animation-timing-function: cubic-bezier(.55,0,.82,.45); }
+  16% { transform: translateY(0); }
+  19% { transform: translateY(-.055em); }
+  23%, 100% { transform: translateY(0); color: var(--base); }
+}
+@keyframes xc-hover {
+  0%, 100% { transform: translateY(1px) rotate(-1deg); }
+  48% { transform: translateY(var(--float)) rotate(1.5deg); }
+}
+@keyframes xc-shine {
+  0%, 100% { transform: scale(.64) rotate(-13deg); opacity: .57; }
+  45% { transform: scale(1.07) rotate(8deg); opacity: 1; }
+}
+@keyframes xc-loading-blink {
+  0%, 33%, 37%, 84%, 96%, 100% { transform: scaleY(1); opacity: 1; }
+  35% { transform: scaleY(.1); }
+  86%, 94% { transform: scaleY(.08); opacity: 0; }
+}
+@keyframes xc-loading-smile {
+  0%, 85%, 95%, 100% { opacity: 0; }
+  86%, 94% { opacity: 1; }
+}
+
 .consult-welcome {
   position: fixed;
-  z-index: 10;
+  z-index: 9;
   width: min(clamp(196px, var(--beside-width, 298px), 298px), calc(var(--available-width, 100vw) - 20px));
+  pointer-events: none;
+}
+.consult-welcome-card {
+  position: relative;
   padding: 14px 35px 5px 18px;
   border: 1px solid #d7e6f5;
   border-radius: 18px;
   background: var(--white);
   color: var(--ink);
   box-shadow: 0 8px 28px #142f5f26;
-  animation: welcome-arrive 220ms ease-out both;
 }
-.consult-welcome::after {
+.consult-welcome-card::after {
   content: "";
   position: absolute;
   width: 10px;
@@ -359,13 +440,13 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
   transform: rotate(45deg);
   pointer-events: none;
 }
-.consult-welcome[data-side="left"]::after {
+.consult-welcome[data-side="left"] .consult-welcome-card::after {
   right: -6px;
   top: calc(50% - 5px);
   border-left: 0;
   border-bottom: 0;
 }
-.consult-welcome[data-side="above"]::after {
+.consult-welcome[data-side="above"] .consult-welcome-card::after {
   bottom: -6px;
   right: 36px;
   border-left: 0;
@@ -397,33 +478,84 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
 .welcome-close:hover { color: var(--blue); }
 .welcome-close:focus-visible { outline-offset: -4px; }
 
-@keyframes welcome-arrive {
-  from { transform: translateY(5px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
 .consultation {
   position: fixed;
-  z-index: 11;
+  /* The panel emerges from behind the robot, which stays clickable in transit. */
+  z-index: 9;
   width: min(500px, calc(var(--available-width, 100vw) - 20px));
   height: min(620px, calc(var(--available-height, 100dvh) - 20px));
   min-width: 0;
-  border: 1px solid #cddff5;
-  border-radius: 17px;
-  box-shadow: 0 12px 36px #10152e3d;
-  overflow: hidden;
+  pointer-events: none;
 }
 .consultation.is-expanded {
   width: min(780px, calc(var(--available-width, 100vw) - 20px));
   height: calc(var(--available-height, 100dvh) - 20px);
 }
+.consult-shell {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  background: var(--white);
+  border: 1px solid #cddff5;
+  border-radius: 17px;
+  box-shadow: 0 12px 36px #10152e3d;
+}
+.consult-beam, .consult-projection {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+}
+.consult-beam {
+  background:
+    radial-gradient(circle at var(--source), white 0, #cbffff 30px, #4cfaffb8 62px, #11ccff38 34%, transparent 80%),
+    repeating-conic-gradient(at var(--source), #27dbff36 0deg, #b8ffff52 0.3deg, transparent 1.6deg, #009dff1f 5deg);
+}
+.consult-projection {
+  --axis: 90deg;
+  --anchor: right bottom;
+  border-radius: 16px;
+  border: 1px solid #86fbff;
+  box-shadow: 0 0 12px #00ccffbf, inset 0 0 20px #00cbff91;
+  background:
+    linear-gradient(#8aeeff29 1px, transparent 1px) var(--anchor) / 100% 4px,
+    linear-gradient(#5beaff47 1px, transparent 1px) var(--anchor) / 32px 32px,
+    linear-gradient(90deg, #5beaff47 1px, transparent 1px) var(--anchor) / 32px 32px,
+    linear-gradient(135deg, #004fa498, #0878be80 50%, #07428eab);
+}
+.consult-projection::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  --mark: linear-gradient(#d6ffff 0 0);
+  background:
+    var(--mark) top left, var(--mark) top right, var(--mark) bottom left, var(--mark) bottom right,
+    var(--mark) top left, var(--mark) top right, var(--mark) bottom left, var(--mark) bottom right;
+  background-repeat: no-repeat;
+  background-size: 18px 2px, 18px 2px, 18px 2px, 18px 2px, 2px 18px, 2px 18px, 2px 18px, 2px 18px;
+}
+.consult-projection[data-sweep="left"] { --line: 0 auto 0 0; --axis: 0deg; }
+.consult-projection[data-sweep="right"] { --line: 0 0 0 auto; --axis: 0deg; --anchor: left top; }
+.consult-projection[data-sweep="up"] { --line: 0 0 auto 0; }
+.consult-projection[data-sweep="down"] { --line: auto 0 0 0; --anchor: left top; }
+.consult-projection::after {
+  content: "";
+  position: absolute;
+  inset: var(--line);
+  min-width: 3px;
+  min-height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(var(--axis), #0ef, white 15%, #cfffff 40%, white 82%, #0ef);
+  box-shadow: 0 0 5px 1px white, 0 0 12px 3px #00eaff, 0 0 32px 6px #069cff;
+}
+.consult-welcome:not([inert]) .consult-welcome-card,
+.consultation:not([inert]) .consult-shell { pointer-events: auto; }
 .consult-chat {
+  border: 0;
   border-radius: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
   overflow-y: auto;
-  border: 0;
 }
 .consult-drag-handle {
   flex: none;
@@ -507,14 +639,15 @@ body:has(.consult-chat[aria-busy="true"]) .xiaocong,
 @media (max-width: 680px), (max-height: 530px) {
   .consult-launcher { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); }
   .consult-sprite { width: 72px; }
-  .consult-welcome { padding: 10px 32px 0 14px; }
+  .consult-welcome-card { padding: 10px 32px 0 14px; }
   .consult-welcome p { font-size: 13px; }
   .consult-welcome .primary { font-size: 13px; }
   .consult-label { font-size: 11px; padding: 2px 8px; }
 }
 
 @media (orientation: landscape) and (max-height: 530px) and (max-width: 800px) {
-  .consult-welcome { width: 190px; padding-left: 10px; padding-right: 28px; }
+  .consult-welcome { width: 190px; }
+  .consult-welcome-card { padding-left: 10px; padding-right: 28px; }
   .consult-welcome p { font-size: 12px; }
   .consult-welcome .primary { font-size: 12px; }
 }

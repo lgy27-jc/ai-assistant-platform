@@ -1,25 +1,23 @@
 import { maintenanceReply } from "./api.js";
 import { newId } from "./config.js";
-import { empty, escape, formatDate, icon, notice, retry, workspace } from "./ui.js";
+import { empty, escape, formatDate, icon, loadingIndicator, notice, retry, workspace, xiaocongAvatar } from "./ui.js";
 
 const chatContent = {
   teaching: {
-    title: "智能助教",
+    title: "小聪助教",
     description: "说说你在课程里没弄懂的知识点。",
     label: "你的问题",
     placeholder: "例如，Python 列表和元组有什么区别？",
     prompts: ["什么是多态？", "怎么理解神经网络？", "如何处理 Python 异常？"],
   },
   sales: {
-    title: "小聪助手",
+    title: "小聪",
     greeting: "你好！告诉我你的编程基础和想学的方向。",
     label: "你的学习目标",
     placeholder: "例如，我想学编程。",
     prompts: ["零基础应该学什么？", "我想学前端开发", "有哪些 Java基础 课程？"],
   },
 };
-
-const xiaocongAvatar = `<svg class="xc-avatar" width="40" height="30" viewBox="0 -6 192 144" aria-hidden="true"><use href="#xc-helmet"/></svg>`;
 
 const visibleOptions = 5;
 const unavailable = { role: "assistant", message: maintenanceReply, retryable: true };
@@ -66,9 +64,7 @@ export function messageMarkup({ role, message, sources, courses, table, faqSourc
 export function createChatView(kind, api, userId) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
-  const assistantAuthor = teaching
-    ? '<span class="assistant-avatar" aria-hidden="true"></span>码聪学'
-    : `${xiaocongAvatar}${content.title}`;
+  const assistantAuthor = xiaocongAvatar + content.title;
   let root;
   let conversationId = newId();
   let messages = [];
@@ -99,21 +95,17 @@ export function createChatView(kind, api, userId) {
 
   async function waitForCourseware() {
     // 打字期间可能已经就绪。只在提交首问后仍需等待时轮询，不重绘消息或抢焦点。
+    if (!warmup) return root.isConnected;
     if (await warmup) {
       const deadline = Date.now() + 600_000;
-      const hint = "正在准备课件…";
       while (root.isConnected && Date.now() < deadline && await isWarmingUp()) {
-        const status = root.querySelector(".chat-thinking");
-        if (status && status.textContent !== hint) status.textContent = hint;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (root.isConnected) {
-        warmup = false;
-        const status = root.querySelector(".chat-thinking");
-        if (status?.textContent === hint) status.textContent = "正在思考";
-      }
     }
-    return root.isConnected;
+    if (!root.isConnected) return false;
+    warmup = false;
+    root.querySelector(".chat-thinking").innerHTML = loadingIndicator("thinking");
+    return true;
   }
 
   function showConversation(scrollBottom = false) {
@@ -131,8 +123,8 @@ export function createChatView(kind, api, userId) {
             : `<ol class="message-list">${messageMarkup({ role: "assistant", message: content.greeting }, assistantAuthor)}</ol>`}
           <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}${teaching ? icon("arrow") : ""}</button>`).join("")}</div>
         </div>` : ""}
-      ${loadingMessages ? notice("正在加载会话…") : ""}
-      ${awaitingReply ? '<p class="chat-thinking" role="status">正在思考</p>' : ""}
+      ${loadingMessages ? loadingIndicator("inline") : ""}
+      ${awaitingReply ? `<div class="chat-thinking">${loadingIndicator(warmup ? "inline" : "thinking")}</div>` : ""}
     `;
     root.querySelector(".chat-error").innerHTML = error ? notice(error) : "";
     const form = root.querySelector(".chat-form");
@@ -153,7 +145,7 @@ export function createChatView(kind, api, userId) {
     const disabled = awaitingReply || loadingMessages || confirming ? "disabled" : "";
     root.querySelector(".history-body").innerHTML = `
       <h2>${icon("history")}会话历史</h2>
-      ${historyStatus === "loading" ? notice("正在加载会话…") : ""}
+      ${historyStatus === "loading" ? loadingIndicator("inline") : ""}
       ${historyStatus === "error" ? empty("暂时无法加载会话历史。") + retry("reload-history") : ""}
       ${historyStatus === "ready" ? `
         ${historyRows.length ? `<ul class="conversation-list">

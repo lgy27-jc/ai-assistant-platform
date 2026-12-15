@@ -15,6 +15,17 @@ export class AssistantUnavailableError extends UserFacingError {
   }
 }
 
+export class PracticeQuotaError extends UserFacingError {
+  constructor(message) {
+    // The API currently includes usage only in its student-facing message.
+    const daily = /^今日(?:练习|章节考试|出题)(?:次数)?(?:已用完|已达上限)(?:（(\d+)\/(\d+)），明天再来吧)?[。！]?$/;
+    const match = typeof message === "string" ? daily.exec(message) : null;
+    super(match ? message : "今日出题次数已达上限，明天再来吧。");
+    this.used = match?.[1];
+    this.limit = match?.[2];
+  }
+}
+
 function validReply(data) {
   const text = typeof data.answer === "string" && data.answer.trim();
   if (!text || text === maintenanceReply || data.error || data.success === false) return false;
@@ -31,11 +42,6 @@ function failureTip(path, code, message) {
   if (path === "/auth/login" && code === 40100) return "未能登录，请检查账号和密码或稍后重试。";
   if (code === 40100) return "登录已过期，请重新登录。";
   if (path.startsWith("/practice/")) {
-    // Keep the daily allowance, without forwarding arbitrary upstream messages.
-    if (code === 42900) {
-      const daily = /^今日(?:练习|章节考试|出题)(?:次数)?(?:已用完|已达上限)(?:（\d+\/\d+），明天再来吧)?[。！]?$/;
-      return typeof message === "string" && daily.test(message) ? message : "今日出题次数已达上限，明天再来吧。";
-    }
     if (code === 40410) return "课件内容暂时不全，请联系老师补充。";
     if (code === 40910) return "该练习已提交或正在提交，请稍后查看作答历史。";
     if (code === 40920) return "正在批改，请稍后查看作答历史。";
@@ -99,8 +105,11 @@ export function createClient(settings) {
       return envelope.data;
     }
     const code = Number(envelope?.code);
-    const error = chat ? new AssistantUnavailableError()
-      : new UserFacingError(failureTip(path, response.status >= 500 ? 50000 : code, envelope?.message));
+    const failureCode = response.status >= 500 ? 50000 : code;
+    let error;
+    if (chat) error = new AssistantUnavailableError();
+    else if (path.startsWith("/practice/") && failureCode === 42900) error = new PracticeQuotaError(envelope?.message);
+    else error = new UserFacingError(failureTip(path, failureCode, envelope?.message));
     error.traceId = envelope?.traceId ?? response.headers.get("X-Trace-Id");
     // Sales is public. A provider's HTTP 401 alone does not invalidate a student's login.
     error.unauthorized = path !== "/sales/chat" && (code === 40100 || (!chat && response.status === 401));

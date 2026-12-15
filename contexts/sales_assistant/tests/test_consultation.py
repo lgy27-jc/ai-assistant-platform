@@ -1,5 +1,6 @@
 """指南要求先验证的五行选择与留资重发场景。"""
 
+import json
 from copy import deepcopy
 
 import pytest
@@ -16,7 +17,12 @@ from contexts.sales_assistant.domain.models import (
     Job,
     Selection,
 )
-from contexts.sales_assistant.infrastructure.demo_tables import DemoBase, LeadTouch, SalesRep
+from contexts.sales_assistant.infrastructure.demo_tables import (
+    DemoBase,
+    LeadTouch,
+    SalesRep,
+    SalesWindow,
+)
 from contexts.sales_assistant.infrastructure.repositories import SalesRepository
 from contexts.sales_assistant.tests.model_stub import planning_model
 from shared.infrastructure.db.base import Base
@@ -122,6 +128,84 @@ def test_model_list_request_for_current_direction_does_not_reset_it(demo_db):
     assert reply.courses == () and reply.table.kind == "job"
 
 
+def test_empty_direction_keeps_original_direction_numbers(demo_db):
+    app = service(demo_db)
+    (available,) = app.catalog.tree.directions
+    empty = Direction(id="new", name="新方向")
+    app.catalog.tree = CourseTree(directions=(empty, available))
+    menu = app.chat(turn("你好")).table
+    result = app.chat(turn("1"))
+    assert empty.name in result.answer and "手机号" not in result.answer
+    assert app.repository.load("w1", "visitor").focus.lastTableId == menu.tableId
+    app.catalog.tree = CourseTree(directions=(available, empty))
+    alternative = app.chat(turn("2"))
+    assert alternative.direction == available.name and alternative.table.kind == "job"
+
+
+def test_removed_job_does_not_fall_through_to_replacement_at_same_number(demo_db):
+    app = service(demo_db)
+    parent = app.catalog.tree.directions[0]
+    app.chat(turn(parent.name))
+    replacement = Job(id="replacement", name="新分类")
+    updated = parent.model_copy(update={"jobs": (replacement,)})
+    app.catalog.tree = CourseTree(directions=(updated,))
+    expired = app.chat(turn("1"))
+    assert not expired.courses and expired.job is None and "重新选择" in expired.answer
+    refreshed = app.chat(turn(parent.name))
+    assert refreshed.table.rows[0].itemId == replacement.id
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_switch_uses_displayed_job_ids_even_when_catalog_changes(demo_db, legacy):
+    class ChangingCatalog(FiveCourseCatalog):
+        def courses(self, direction, job, *, use_local=False):
+            return self.lookup(job.courseIds[0], by_id=True) if job.courseIds else CatalogCourses()
+
+    app = service(demo_db)
+    app.catalog = ChangingCatalog()
+    empty = Job(id="j-empty", name="摄影")
+    available = Job(id="j-full", name="动画", courseIds=("c_4",))
+    parent = Direction(id="art", name="设计", jobs=(empty, available))
+    app.catalog.tree = CourseTree(directions=(parent,))
+    app.chat(turn("你好"))
+    menu = app.chat(turn("设计")).table
+    assert menu.rows[1].itemId == available.id
+    assert not app.chat(turn("1")).courses
+    if legacy:
+        # 旧版在没有课程时仍写入 jobId，并丢弃最后展示的选项表引用。
+        window = demo_db.get(SalesWindow, "w1")
+        window.focus = {**window.focus, "jobId": empty.id, "job": empty.name, "lastTableId": None}
+        demo_db.commit()
+    renamed = available.model_copy(update={"name": "数字动画"})
+    updated = parent.model_copy(update={"jobs": (renamed, empty)})
+    app.catalog.tree = CourseTree(directions=(updated,))
+    chosen = app.chat(turn("2"))
+    assert chosen.job == renamed.name and chosen.courses[0].courseId == "c_4"
+    assert app.chat(turn("设计")).table.rows[0].name == renamed.name
+
+
+def test_history_is_bounded_redacted_and_shared_by_planner_and_responder(demo_db, monkeypatch):
+    from contexts.sales_assistant.infrastructure import repositories
+
+    # 模拟多次提交落在同一数据库时间精度内，问答仍须按轮次配对。
+    now = repositories.utcnow()
+    monkeypatch.setattr(repositories, "utcnow", lambda: now)
+    app = service(demo_db)
+    app.agent.policy = app.agent.policy.model_copy(update={"history_turns": 2})
+    app.chat(turn("你好"))
+    app.chat(turn("我的手机号是13800008123"))
+    app.chat(turn("申请试听"))
+    app.agent.llm.calls.clear()
+    app.chat(turn("怎么申请"))
+    prompts = [json.loads(call["prompt"]) for call in app.agent.llm.calls]
+    assert {p["phase"] for p in prompts} == {"decision", "answer"}
+    history = prompts[0]["history"]
+    assert all(p["history"] == history for p in prompts)
+    assert [item["role"] for item in history] == ["user", "assistant"] * 2
+    assert [item["text"] for item in history[::2]] == ["我的手机号是[手机号已隐藏]", "申请试听"]
+    assert "13800008123" not in json.dumps(prompts)
+
+
 @pytest.mark.parametrize("method", ("number", "name", "click"))
 def test_fifth_course_selection_uses_displayed_snapshot(demo_db, method):
     app = service(demo_db)
@@ -161,7 +245,7 @@ def test_unmatched_lookup_replaces_previous_course_results(demo_db, no_match, de
 
 
 @pytest.mark.parametrize("method", ["click", "number", "name"])
-def test_course_description_only_on_followup(demo_db, method):
+def test_single_course_includes_intro_and_its_own_invitation(demo_db, method):
     app = service(demo_db)
     course = CourseInfo(
         courseId="c_5",
@@ -187,10 +271,109 @@ def test_course_description_only_on_followup(demo_db, method):
     assert app.agent.llm.calls == []
     assert selected.table is None and selected.courses == (course,)
     assert selected.answer.count(course.title) == 1
-    assert "9 小时 3 分钟" in selected.answer and "课程内容" in selected.answer
-    assert course.description not in selected.answer and "手机号" not in selected.answer
+    assert "1 门课程" not in selected.answer
+    assert "9 小时 3 分钟" in selected.answer and course.description in selected.answer
+    assert selected.answer.count("手机号或微信号") == 1 and not selected.leadCaptured
+    assert "17700000000" not in selected.answer  # 上一条已给填写示例
     reply = app.chat(turn("课程内容"))
     assert reply.courses == (course,) and reply.answer == course.description
+
+
+def test_single_course_without_duration_and_direct_query(demo_db):
+    app = service(demo_db)
+    course = CourseInfo(
+        courseId="c_2", title="数据建模", description="学习如何设计表结构，使用索引优化查询。"
+    )
+    app.catalog.items = (course,)
+    message = turn("查课 数据建模", key="single")
+    selected = app.chat(message)
+    assert app.chat(message) == selected
+    assert course.title in selected.answer and course.description in selected.answer
+    assert "分钟" not in selected.answer and "小时" not in selected.answer
+    assert "手机号或微信号" in selected.answer and not selected.leadCaptured
+    assert "手机号" not in app.chat(turn("查课 数据建模")).answer
+    assert app.chat(turn("刘先生，13800008811")).leadCaptured
+    assert demo_db.scalars(select(LeadTouch)).one().course_id == course.courseId
+    app.catalog.items = (
+        CourseInfo(courseId="c_3", title="数据分析", description="学习数据透视表。"),
+    )
+    next_course = app.chat(turn("查课 数据分析"))
+    assert "学习数据透视表" in next_course.answer and "手机号" not in next_course.answer
+
+
+def test_course_invitation_is_per_course_and_respects_decline(demo_db):
+    app = service(demo_db)
+    app.chat(turn("Python 后端工程师"))
+    assert "手机号或微信号" in app.chat(turn("1")).answer
+    assert "手机号或微信号" in app.chat(turn("2")).answer
+    assert "手机号" not in app.chat(turn("1")).answer
+    app.chat(turn("暂时不留"))
+    declined = app.chat(turn("3"))
+    assert "实战课程 3" in declined.answer and "手机号" not in declined.answer
+    assert not demo_db.scalars(select(Lead)).all()
+
+
+def test_decline_uses_configured_advisor_phone_without_requesting_a_callback(demo_db):
+    app = service(demo_db)
+    app.chat(turn("Python 后端工程师"))
+    app.chat(turn("1"))
+    phone = "400-000-1234"
+    app.agent.policy = app.agent.policy.model_copy(update={"support_phone": phone})
+    app.agent.llm = FakeLLMAdapter(['{"action":"respond","declined_contact":true}'])
+    reply = app.chat(turn("我先自己看看，暂时不提供个人资料了"))
+    assert reply.answer.count(phone) == 1 and "顾问" in reply.answer
+    assert "实战课程" not in reply.answer and "手机号" not in reply.answer
+    assert reply.handoffAvailable and not reply.handoffRecorded and not reply.leadCaptured
+    assert not demo_db.scalars(select(LeadTouch)).all()
+
+
+def test_decline_with_a_separate_question_still_answers_it(demo_db):
+    app = service(demo_db)
+    app.agent.llm = FakeLLMAdapter(
+        [
+            '{"action":"duration","course":"c_1","duration_mode":"course_time","declined_contact":true}',
+            '{"action":"respond","declined_contact":true}',
+            '{"answer":"这门课共 90 分钟。"}',
+        ]
+    )
+    app.catalog.items = (CourseInfo(courseId="c_1", title="程序设计", durationMinutes=90),)
+    answer = app.chat(turn("先不留联系方式，程序设计这门课有多长？"))
+    assert answer.answer == "这门课共 90 分钟。" and not answer.leadCaptured
+    assert app.repository.load("w1", "visitor").focus.declinedContact
+
+
+def test_long_course_intro_is_bounded_and_preserves_verified_content(demo_db):
+    app = service(demo_db)
+    limit = app.agent.policy.course_guide.intro_chars
+    description = "掌握数据库基础。" + "模块练习，" * limit + "最后完成项目。学习索引与查询优化。"
+    course = CourseInfo(courseId="c_2", title="数据库设计", description=description)
+    app.catalog.items = (course,)
+    selected = app.chat(turn("查课 数据库设计"))
+    intro = selected.answer.split("\n", 1)[1].split("\n\n")[0]
+    assert "掌握数据库基础。" in intro and "学习索引与查询优化。" in intro
+    assert len(intro) <= limit and selected.courses[0].description == description
+    assert selected.answer.count("手机号或微信号") == 1
+
+
+def test_missing_intro_still_invites_without_inventing_course_details(demo_db):
+    app = service(demo_db)
+    app.catalog.items = (CourseInfo(courseId="c_2", title="数据库设计"),)
+    result = app.chat(turn("查课 数据库设计"))
+    assert app.agent.policy.course_guide.missing_intro in result.answer
+    assert "手机号或微信号" in result.answer and "分钟" not in result.answer
+
+
+def test_specific_course_question_preserves_targeted_answer(demo_db):
+    app = service(demo_db)
+    app.agent.llm = FakeLLMAdapter(
+        [
+            '{"action":"course_detail","course":"实战课程 1","detail_mode":"question"}',
+            '{"action":"respond"}',
+            '{"answer":"暂时没有资料能确认是否包含这个项目。"}',
+        ]
+    )
+    result = app.chat(turn("实战课程 1 包含这个项目吗？"))
+    assert result.answer == "暂时没有资料能确认是否包含这个项目。"
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 import { chapterSeries, mountPlot, validRate } from "./analytics-chart.js";
 import { paperBreakdown } from "./result-summary.js";
-import { empty, escape, formatDate, formatPercent, formatScore, icon, notice, retry, workspace } from "./ui.js";
+import { empty, escape, formatDate, formatPercent, formatScore, icon, loadingIndicator, notice, retry, workspace } from "./ui.js";
 
 function rateMetric(symbol, label, value, hint) {
   const known = validRate(value);
@@ -152,7 +152,7 @@ async function showPaper(panel, api) {
   const chart = panel.querySelector(".trend-chart");
   const feedback = panel.querySelector(".analytics-feedback");
   const picker = panel.querySelector(".trend-picker");
-  chart.innerHTML = notice("正在加载作答记录…");
+  chart.innerHTML = loadingIndicator("inline");
   feedback.innerHTML = `<h2>${icon("search")}失分题解析<small>优先看低得分率题型</small></h2><div class="loss-list"></div>`;
   const losses = feedback.querySelector(".loss-list");
   const history = await api.history().catch(() => null);
@@ -171,7 +171,7 @@ async function showPaper(panel, api) {
   }).join("")}</select>`;
   const select = picker.querySelector("select");
   async function draw() {
-    chart.innerHTML = notice("正在加载批改详情…");
+    chart.innerHTML = loadingIndicator("inline");
     losses.replaceChildren();
     const loading = chart.firstElementChild;
     const review = await api.review(select.value).catch(() => null);
@@ -196,7 +196,7 @@ export function mountAnalytics(container, api) {
   const content = container.querySelector(".analytics-content");
 
   async function load() {
-    content.innerHTML = notice("正在加载学情…");
+    content.innerHTML = loadingIndicator();
     try {
       const { profile, masteryTrend, weakPoints } = await api.analytics();
       if (!content.isConnected) return;
@@ -226,7 +226,6 @@ export function mountAnalytics(container, api) {
         </div>
         <div class="analytics-actions">
           <span class="subtle">${profile.lastActiveAt ? `最近作答 ${formatDate(profile.lastActiveAt)}` : "仅统计已批改的题目"}；待评题目暂不计入学情统计</span>
-          <a class="button primary" href="#center/${weak.length ? "chapter" : "practice"}">${weak.length ? "章节练习" : "自主练习"} ${icon("arrow")}</a>
         </div>`;
       const panel = content.querySelector(".analytics-layout");
       const tabs = panel.querySelectorAll(".report-switch button");

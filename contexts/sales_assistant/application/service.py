@@ -11,16 +11,16 @@ from contexts.sales_assistant.application.agent import (
 )
 from contexts.sales_assistant.application.choices import choice_rows
 from contexts.sales_assistant.application.tools import ToolSession
-from contexts.sales_assistant.domain.models import ChatResult, ChatTurn, CourseInfo
+from contexts.sales_assistant.domain.models import ChatResult, ChatTurn
 from contexts.sales_assistant.domain.ports import Catalog, ConversationRepository, FaqSearch
 from contexts.sales_assistant.domain.rules import (
     CONTACT_EXAMPLE_PHONE,
     confirms_registration,
     contact_from,
+    course_intro,
     name_key,
     redact_contacts,
     registration_contact,
-    requests_course_list,
     requests_human_support,
 )
 from shared.common.exception import LLMUnavailableError
@@ -28,21 +28,25 @@ from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
 COURSE_SYNC_NOTICE = "课程信息稍后同步"
-CONTACT_INVITATION = (
-    "如需顾问帮您选课，可以留下姓氏和手机号或微信号。\n"
-    f"例如「刘先生/女士，{CONTACT_EXAMPLE_PHONE}」。"
-)
+CONTACT_INVITATION = "如需顾问帮您选课，可以留下姓氏和手机号或微信号。"
+CONTACT_EXAMPLE = f"例如「刘先生/女士，{CONTACT_EXAMPLE_PHONE}」。"
 
 
-def _course_selection(course: CourseInfo) -> str:
+def _course_selection(tools: ToolSession) -> Answer:
+    course = tools.courses[0]
+    guide = tools.policy.course_guide
     title = f"《{course.title}》"
-    if course.durationMinutes is None or course.durationMinutes <= 0:
-        return f"您选的是{title}。您想先了解这门课的哪些内容？"
-    hours, minutes = divmod(course.durationMinutes, 60)
-    duration = f"{hours} 小时" if hours else ""
-    if minutes:
-        duration = f"{duration} {minutes} 分钟".strip()
-    return f"{title}共 {duration}。\n您想先了解课程内容，还是估算一下多久能学完？"
+    if tools.listed_job:
+        title = f"{guide.single_course.format(job=tools.listed_job)}\n{title}"
+    if course.durationMinutes and course.durationMinutes > 0:
+        hours, minutes = divmod(course.durationMinutes, 60)
+        duration = f"{hours} 小时" if hours else ""
+        if minutes:
+            duration = f"{duration} {minutes} 分钟".strip()
+        title += f"共 {duration}。"
+
+    intro = course_intro(course.description, guide.intro_chars) or guide.missing_intro
+    return Answer(answer=f"{title}\n{intro}", invited_contact=tools.can_invite_contact)
 
 
 class SalesService:
@@ -62,7 +66,9 @@ class SalesService:
             )
             return replayed
 
-        before = self.repository.load(turn.conversationId, turn.userId)
+        before = self.repository.load(
+            turn.conversationId, turn.userId, history_turns=self.agent.policy.history_turns
+        )
         question = redact_contacts(turn.message)
         table_id = turn.selection.tableId if turn.selection else before.focus.lastTableId
         option_table = (
@@ -83,7 +89,7 @@ class SalesService:
             final_plan, observations = self._act(tools, dialog)
             if tools.handoff_recorded and not tools.support_provided:
                 observations.append(tools.call(Plan(action="human")))
-            response = self._course_answer(tools, observations) or self.agent.respond(
+            response = self._guided_answer(tools, final_plan, observations) or self.agent.respond(
                 {
                     **dialog,
                     "final_action": final_plan.action,
@@ -99,7 +105,7 @@ class SalesService:
             if tools.handoff_recorded and not tools.support_provided:
                 tools.call(Plan(action="human"))
             if len(tools.courses) == 1:
-                response = Answer(answer=_course_selection(tools.courses[0]))
+                response = _course_selection(tools)
             elif tools.table:
                 response = Answer(answer="请从下表选择您想了解的项目。")
             elif tools.pending_contact or tools.support_provided:
@@ -125,22 +131,28 @@ class SalesService:
         return committed
 
     @staticmethod
-    def _course_answer(tools: ToolSession, observations: list[dict]) -> Answer | None:
-        """列表和选课只做引导，内容追问交给模型根据本轮核实的详情回答。"""
+    def _guided_answer(tools: ToolSession, plan: Plan, observations: list[dict]) -> Answer | None:
+        """用已核实的结果回应选课和单独拒绝留资，其他问题按本轮意图回答。"""
+        guide = tools.policy.course_guide
+        if plan.declined_contact and plan.action == "respond" and not observations:
+            support = tools.call(Plan(action="human"))
+            return Answer(
+                answer=guide.contact_declined.format(support_phone=support["support_phone"])
+            )
         if not observations or tools.pending_contact:
             return None
         last = observations[-1]
         if last["status"] == "category_unavailable":
             return Answer(answer="暂时无法核实课程，请稍后重试或联系人工顾问。")
+        if last["status"] == "empty_direction":
+            return Answer(answer=guide.empty_direction.format(direction=last["direction"]))
         if last["status"] == "empty_category":
-            return Answer(answer="该分类暂无上架课程，您可以看看其他分类。")
+            return Answer(answer=guide.empty_category.format(job=last["job"]))
         if last.get("tool") == "list_courses" and tools.table:
             if tools.table.kind == "direction":
-                return Answer(answer="请先选择您感兴趣的课程方向，也可以直接回复序号。")
+                return Answer(answer=guide.directions)
             if tools.table.kind == "job":
-                return Answer(
-                    answer=f"您已选择「{tools.focus.direction}」，请再选一个课程分类，或直接回复序号。"
-                )
+                return Answer(answer=guide.jobs.format(direction=tools.focus.direction))
 
         courses = tools.courses
         if not courses or last.get("tool") not in {
@@ -150,21 +162,14 @@ class SalesService:
             "course_detail",
         }:
             return None
-        if len(courses) > 1:
-            answer = f"共找到 {len(courses)} 门课程。请点击下表中的课名，或直接回复序号。"
-        else:
-            course = courses[0]
-            text = name_key(tools.turn.message).strip("《》")
-            if (
-                last["tool"] in {"course_detail", "choose"}
-                and not tools.turn.selection
-                and not text.isdecimal()
-                and text not in {name_key(course.title), name_key(course.courseId)}
-            ):
+        if len(courses) == 1:
+            if last.get("detail_mode") == "question":
                 return None
-            answer = _course_selection(course)
-        invite = tools.can_invite_contact and not tools.catalog_degraded
-        return Answer(answer=answer, invited_contact=invite)
+            return _course_selection(tools)
+        return Answer(
+            answer=f"共找到 {len(courses)} 门课程。请点击下表中的课名，或直接回复序号。",
+            invited_contact=tools.can_invite_contact,
+        )
 
     def _reply_text(self, tools: ToolSession, response: Answer) -> tuple[str, bool]:
         answer = response.answer
@@ -201,9 +206,14 @@ class SalesService:
             raise LLMUnavailableError()
         if tools.catalog_degraded and COURSE_SYNC_NOTICE not in answer:
             answer = f"{COURSE_SYNC_NOTICE}。{answer}"
-        # 只在模型输出通过联系方式校验后追加固定示例，不给模型生成的号码放行。
+        # 通过联系方式校验后再附上邀请，刚展示过填写示例就不重复。
         if invited_contact:
-            answer += f"\n{CONTACT_INVITATION}"
+            if len(tools.courses) == 1:
+                answer += f"\n\n{tools.policy.course_guide.course_invitation}"
+            else:
+                answer += f"\n{CONTACT_INVITATION}"
+            if not tools.focus.invitedJobId and not tools.focus.invitedCourseIds:
+                answer += f"\n{CONTACT_EXAMPLE}"
         return answer, invited_contact
 
     def _act(self, tools: ToolSession, dialog: dict) -> tuple[Plan, list[dict]]:
@@ -220,7 +230,11 @@ class SalesService:
             if len(rows) == 1:
                 choice = Plan(action="choose", item_id=rows[0].itemId)
                 return Plan(action="respond"), [tools.call(choice)]
-        if requests_course_list(text):
+        # 重新点名已选的上级和直接选表格行一样，按真实 ID 回到该层，不能补回下级。
+        if tools.focus.direction and name_key(text) == name_key(tools.focus.direction):
+            browse = Plan(action="list_courses", scope="direction")
+            return Plan(action="respond"), [tools.call(browse)]
+        if tools.focus.job and name_key(text) == name_key(tools.focus.job):
             return Plan(action="respond"), [tools.call(Plan(action="list_courses"))]
         if text.isascii() and text.isdecimal() and 16 <= len(text) <= 64:
             return Plan(action="respond"), [tools.call(Plan(action="course_detail", course=text))]
@@ -241,15 +255,14 @@ class SalesService:
                     "declinedContact",
                 }
             }
+            table = tools.active_table
             plan = self.agent.decide(
                 {
                     **dialog,
                     "state": state,
                     "observations": observations,
                     "selected_option": self._client_option(tools),
-                    "option_table": tools.option_table.model_dump(mode="json")
-                    if tools.option_table
-                    else None,
+                    "option_table": table.model_dump(mode="json") if table else None,
                     "contact_present": tools.contact is not None,
                     "client_direction": redact_contacts(tools.turn.direction or ""),
                     "client_job": redact_contacts(tools.turn.job or ""),
@@ -265,7 +278,11 @@ class SalesService:
                 return Plan(action="respond"), observations
             seen.add(key)
             observations.append(tools.call(plan))
-            if observations[-1]["status"] in {"empty_category", "category_unavailable"}:
+            if observations[-1]["status"] in {
+                "empty_direction",
+                "empty_category",
+                "category_unavailable",
+            }:
                 return Plan(action="respond"), observations
         observations.append({"status": "tool_step_limit"})
         return Plan(action="respond"), observations

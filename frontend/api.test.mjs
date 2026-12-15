@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AssistantUnavailableError, createClient } from "./api.js";
+import { AssistantUnavailableError, createClient, PracticeQuotaError } from "./api.js";
 import { defaultSettings, resolveSettings } from "./config.js";
 import { salesCourses } from "./sales-courses.js";
 
@@ -67,11 +67,32 @@ test("两种练习达到限额时只显示业务提示，保留响应体或响�
   fetch.mock.mockImplementation(() => Response.json(
     { code: 42900, message, traceId: "trace-body" }, { status: 429 },
   ));
-  await assert.rejects(api.generateExam(courseId, "课程", "ch", []), { message, traceId: "trace-body" });
+  await assert.rejects(api.generateExam(courseId, "课程", "ch", []), {
+    message, traceId: "trace-body", used: "1", limit: "1",
+  });
   fetch.mock.mockImplementation(() => Response.json(
     { code: 42900, message: "今日练习次数已用完" }, { status: 429, headers: { "X-Trace-Id": "trace-header" } },
   ));
-  await assert.rejects(api.generatePractice(courseId, []), { message: "今日练习次数已用完", traceId: "trace-header" });
+  await assert.rejects(api.generatePractice(courseId, []), {
+    message: "今日练习次数已用完", traceId: "trace-header", used: undefined, limit: undefined,
+  });
+});
+
+test("出题只按业务限额识别次数用尽，不把普通限流或服务异常当成限额", async t => {
+  const fetchStub = t.mock.method(globalThis, "fetch");
+  const message = "今日练习次数已用完（12/10），明天再来吧";
+  fetchStub.mock.mockImplementation(() => Response.json({ code: 42900, message }, { status: 429 }));
+  await assert.rejects(api.generatePractice(courseId, []),
+    error => error instanceof PracticeQuotaError && error.used === "12" && error.limit === "10");
+  fetchStub.mock.mockImplementation(() => Response.json({ code: 42900, message: "内部响应（3/3）" }, { status: 429 }));
+  await assert.rejects(api.generatePractice(courseId, []), {
+    message: "今日出题次数已达上限，明天再来吧。", used: undefined, limit: undefined,
+  });
+  for (const [status, code] of [[429, undefined], [500, 42900]]) {
+    fetchStub.mock.mockImplementation(() => Response.json({ code, message }, { status }));
+    await assert.rejects(api.generatePractice(courseId, []),
+      error => !(error instanceof PracticeQuotaError) && error.message === "服务暂时不可用，请稍后重试。");
+  }
 });
 
 test("练习接口返回非业务响应时不展示 HTTP 状态和配置提示", async (t) => {
