@@ -34,5 +34,11 @@ jobs:
       - name: Ruff
         run: python -m ruff check .
 
-      - name: Frontend API tests
-        run: node --test frontend/api.test.mjs
+      - name: Frontend tests
+        run: |
+          # 跑全部前端单测，与本地验证口径一致；逐个文件跑便于定位失败用例。
+          set -e
+          for f in frontend/*.test.mjs; do
+            echo "=== $f ==="
+            node --test "$f"
+          done

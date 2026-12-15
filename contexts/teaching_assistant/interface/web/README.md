@@ -77,15 +77,14 @@ baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "
 
 **URL 上的 `?sid=` 已经不起作用了**，保留它只是为了旧链接不报错。
 
-现在的取值只有两条路，都在前端里：
+现在的取值只有一条路：真实登录。
 
-1. 默认 `stu_1`（`frontend/config.js` 的 `studentId`）；
-2. 前端自己存下来的设置——`localStorage["mabangzhi:settings"].studentId`，
-   登录后会被手机号覆盖（`app.js` 里的 `mbzUser.phone`）。
+1. 登录（或刷新时 `GET /auth/me`）返回的学员信息里带 `studentId`，`account.js` 把它填进该账号的接口客户端；
+2. 后端 `resolve_student_id` 以 token 身份为准，客户端传了不一致的 `studentId` 直接 403；
+3. `frontend/config.js` 的 `studentId` 默认空，不再有演示学员 `stu_1`。
 
-所以**要换学员测试，得清掉浏览器的 `mabangzhi:settings`**，或者在前端里重新登录，
-改 URL 没用了。这跟旧的单文件页面不同：旧页面是 `params.get("sid") || localStorage["mpz_sid"] || "stu_1"`，
-那套代码已经随 `index.html` 重写一起删掉了。
+所以**要换学员测试，退出后用另一个账号重新登录**，改 URL 没用了。这跟旧的单文件页面不同：旧页面是
+`params.get("sid") || localStorage["mpz_sid"] || "stu_1"`，那套代码已经随 `index.html` 重写一起删掉了。
 
 ## 五、实测表现（2026-12-12，7 个课程集合 / 1012 块）
 
@@ -94,7 +93,7 @@ baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "
 | 服务冷启动后第一问 | **约 115 秒** |
 | 之后每次提问 | 1.9 – 2.3 秒 |
 
-冷启动那两分钟全花在加载 bge-m3 和首次集合 load 上。**页面没有请求超时控制**（`fetch` 未设 `AbortController`），所以这段时间页面只会一直转圈，不报错、也不中断。
+冷启动那两分钟全花在加载 bge-m3 和首次集合 load 上。**旧版页面没有请求超时控制**（`fetch` 未设 `AbortController`），所以这段时间页面只会一直转圈，不报错、也不中断。（旧版实测；新版预热状态请求 5 秒超时、提问 300 秒超时，预热期间提交首问会显示「正在准备课件…」）
 
 ### 冷启动耗时拆解（12-12 独立进程实测）
 
@@ -111,20 +110,16 @@ baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "
 
 ### 已经做的三件事
 
-1. **打开页面就后台预热**（`infrastructure/warmup.py`，`GET /ui` 里调 `start_warm_up`）。
+1. **打开页面就后台预热**（`infrastructure/warmup.py`，`GET /ui` 与 `GET /warmup` 里调 `start_warm_up`）。
    把这段从"第一问"挪到"页面加载之后"，进程内只跑一次。
    代价：**点开页面就占内存 + 十几秒 CPU**，只看一眼也照付
    （括号里这组数测于 bge-m3：约 2.3GB / 20 秒；换成 768 后常驻降到 0.75GB，这组数字未同口径重测）。
-2. **预热状态可查**（`GET /warmup`，非契约）。页面每秒轮询，返回
-   `{status: idle|running|done|failed, elapsedSeconds, error}`。
-   加载期间**锁住输入框**并显示"已 N 秒"，加载完自动放开并聚焦；
-   失败则提示"第一问会当场加载"并放开。**这只改善感知，不减少真实耗时**。
-3. **第一问的提示**：预热没跑完就问，仍提示"首次提问要先加载课件模型"；
-   预热已完成的会话不再提示这句，直接显示"正在检索课件"。
-
-为什么加载期间干脆不让问：冷盘加载 60~90 秒，而用户打字只要 10 秒，
-第一问照样要干等同样久，观感就是"点了没反应"。锁住至少让人知道在等什么。
-兜底：状态停在 `running` 超过 10 分钟，页面自动放开输入，不会永久锁死。
+2. **首次进入或完整刷新时，页面在后台查询一次预热状态**（`GET /warmup`，非契约，返回
+   `{status: idle|running|done|failed, elapsedSeconds, error}`）。用户可直接输入问题或查看历史。
+   同一登录状态下，在站内切换模块再返回时复用检查结果。
+3. **若初次检查为 `idle` 或 `running`，提交首问时再确认状态**。仍未就绪时显示「正在准备课件…」，
+   约每秒复查一次，只更新提示文字。就绪后发送一次原问题。若预热失败、状态查询失败或超时
+   （单次 5 秒），或轮询等待达到 10 分钟，页面转由正常问答接口处理。
 
 ### 12-13 实测（热盘，同一台机器）
 
@@ -258,7 +253,7 @@ contexts\teaching_assistant\start_local.cmd
 用启动器时页面打开时模型已经就绪，第一问就是 3.5 秒（12-13 实测 13.8 秒预热完
 → 第一问 3.5 秒 → 第二问 1.8 秒）。
 
-参数：`--port 8001`、`--sid stu_2`、`--no-browser`（只打印地址）、`--timeout 300`、
+参数：`--port 8001`、`--no-browser`（只打印地址）、`--timeout 300`、
 `--keep-console`（预热完不缩窗口）、`--refresh-vectors`（课件改过，重建向量库约 4 分钟）、
 `--model-dir <目录>`（离线机器：指向拷过来的模型目录，**跳过下载**，目录不完整会直接报错而不是去下）。
 

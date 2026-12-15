@@ -23,7 +23,7 @@
 
 用法：
     python contexts/teaching_assistant/start_local.py
-    python ... --port 8001 --sid stu_2 --no-browser
+    python ... --port 8001 --no-browser
     python ... --keep-console        # 预热完不缩窗口，方便盯日志
     python ... --refresh-vectors     # 课件改过，重建向量库（慢，约 4 分钟）
 """
@@ -782,7 +782,6 @@ def minimize_console(pid: int) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="补齐环境、起服务、等预热、开页面")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--sid", default="stu_1")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
         "--keep-console",
@@ -898,7 +897,7 @@ def main(argv: list[str] | None = None) -> int:
             print("服务窗口已最小化，要回看日志点任务栏的那个窗口；")
             print("要停服务就关掉它。")
 
-    url = f"{base}/api/v1/teaching/ui?sid={args.sid}"
+    url = f"{base}/api/v1/teaching/ui"
     if args.no_browser:
         print(f"页面地址：{url}")
     else:
