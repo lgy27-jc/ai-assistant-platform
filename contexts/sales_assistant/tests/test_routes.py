@@ -20,7 +20,6 @@ from shared.infrastructure.db.models import ConversationMessage, Course, Lead
 from shared.infrastructure.db.session import reset_engine
 from shared.infrastructure.dependencies import (
     LazyLLM,
-    db_dep,
     lazy_llm_dep,
     reset_llm_cache,
     reset_memory,
@@ -249,26 +248,11 @@ def test_dev_startup_creates_sales_tables_for_first_greeting(monkeypatch):
 @pytest.mark.parametrize(
     ("environment", "url"), [("prod", "sqlite://"), ("dev", "mysql+pymysql://db/test")]
 )
-@pytest.mark.parametrize("sse", (False, True))
-def test_demo_disabled_before_using_database_or_model(runtime, environment, url, sse):
-    client, _ = runtime
-    calls = []
+def test_sales_enabled_in_all_environments(environment, url):
+    """售前咨询是正式功能：dev/prod、SQLite/MySQL 均启用，不再按环境短路 404。"""
+    from contexts.sales_assistant.interface.dependencies import sales_demo_enabled
 
-    def unavailable():
-        calls.append("dependency requested")
-        pytest.fail("禁用的接口不应请求数据库或模型")
-
-    client.app.dependency_overrides[settings_dep] = lambda: Settings(
-        environment=environment, database_url=url
-    )
-    client.app.dependency_overrides[db_dep] = unavailable
-    client.app.dependency_overrides[lazy_llm_dep] = unavailable
-
-    response = send(client, "你好", sse=sse)
-
-    assert response.status_code == 404 and response.json()["code"] == 40400
-    assert response.json()["traceId"] == response.headers["x-trace-id"]
-    assert calls == []
+    assert sales_demo_enabled(Settings(environment=environment, database_url=url)) is True
 
 
 def test_swagger_provides_a_runnable_greeting_example(runtime):
