@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="format-detection" content="telephone=no">
     <meta name="theme-color" content="#0D59D9">
     <meta name="description" content="码聪学编程学习平台，提供已购课程、课程咨询、助教答疑、自主练习、章节练习和学情分析。">
     <title>码聪学·编程学习平台</title>
@@ -10,40 +11,43 @@
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any">
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" sizes="1024x1024">
     <link rel="preload" href="./assets/noto-sc-heavy.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="./styles.css?v=20261215.12">
-    <link rel="stylesheet" href="./landing.css?v=20261215.12">
-    <link rel="stylesheet" href="./center.css?v=20261215.12">
+    <link rel="stylesheet" href="./styles.css?v=20261215.25">
+    <link rel="stylesheet" href="./landing.css?v=20261215.25">
+    <link rel="stylesheet" href="./center.css?v=20261215.25">
     <!-- The entry's query is not inherited by its imports. Bypass previously cached unversioned modules too. -->
     <script type="importmap">
       { "imports": {
-        "./account.js": "./account.js?v=20261215.12",
-        "./analytics-chart.js": "./analytics-chart.js?v=20261215.12",
-        "./analytics.js": "./analytics.js?v=20261215.12",
-        "./api.js": "./api.js?v=20261215.12",
-        "./chat.js": "./chat.js?v=20261215.12",
-        "./config.js": "./config.js?v=20261215.12",
-        "./consultation-flight.js": "./consultation-flight.js?v=20261215.12",
-        "./consultation.js": "./consultation.js?v=20261215.12",
-        "./course-catalog.js": "./course-catalog.js?v=20261215.12",
-        "./course-cover.js": "./course-cover.js?v=20261215.12",
-        "./course-showcase.js": "./course-showcase.js?v=20261215.12",
-        "./hero-art.js": "./hero-art.js?v=20261215.12",
-        "./home-hero.js": "./home-hero.js?v=20261215.12",
-        "./landing-motion.js": "./landing-motion.js?v=20261215.12",
-        "./landing-paging.js": "./landing-paging.js?v=20261215.12",
-        "./mbz-session.js": "./mbz-session.js?v=20261215.12",
-        "./my-courses.js": "./my-courses.js?v=20261215.12",
-        "./practice-draft.js": "./practice-draft.js?v=20261215.12",
-        "./practice-selection.js": "./practice-selection.js?v=20261215.12",
-        "./practice.js": "./practice.js?v=20261215.12",
-        "./result-summary.js": "./result-summary.js?v=20261215.12",
-        "./sales-courses.js": "./sales-courses.js?v=20261215.12",
-        "./ui.js": "./ui.js?v=20261215.12"
+        "./account.js": "./account.js?v=20261215.25",
+        "./analytics-chart.js": "./analytics-chart.js?v=20261215.25",
+        "./analytics.js": "./analytics.js?v=20261215.25",
+        "./api.js": "./api.js?v=20261215.25",
+        "./chat.js": "./chat.js?v=20261215.25",
+        "./config.js": "./config.js?v=20261215.25",
+        "./consultation-flight.js": "./consultation-flight.js?v=20261215.25",
+        "./consultation.js": "./consultation.js?v=20261215.25",
+        "./course-catalog.js": "./course-catalog.js?v=20261215.25",
+        "./course-cover.js": "./course-cover.js?v=20261215.25",
+        "./course-showcase.js": "./course-showcase.js?v=20261215.25",
+        "./hero-art.js": "./hero-art.js?v=20261215.25",
+        "./home-hero.js": "./home-hero.js?v=20261215.25",
+        "./landing-motion.js": "./landing-motion.js?v=20261215.25",
+        "./landing-paging.js": "./landing-paging.js?v=20261215.25",
+        "./mbz-session.js": "./mbz-session.js?v=20261215.25",
+        "./my-courses.js": "./my-courses.js?v=20261215.25",
+        "./practice-draft.js": "./practice-draft.js?v=20261215.25",
+        "./practice-selection.js": "./practice-selection.js?v=20261215.25",
+        "./practice.js": "./practice.js?v=20261215.25",
+        "./result-summary.js": "./result-summary.js?v=20261215.25",
+        "./sales-course-dialog.js": "./sales-course-dialog.js?v=20261215.25",
+        "./sales-lead-dialog.js": "./sales-lead-dialog.js?v=20261215.25",
+        "./sales-reply.js": "./sales-reply.js?v=20261215.25",
+        "./sales-courses.js": "./sales-courses.js?v=20261215.25",
+        "./ui.js": "./ui.js?v=20261215.25"
       } }
     </script>
-    <link rel="modulepreload" href="./app.js?v=20261215.12">
+    <link rel="modulepreload" href="./app.js?v=20261215.25">
     <script type="module">
-      import("./app.js?v=20261215.12").catch(error => {
+      import("./app.js?v=20261215.25").catch(error => {
         console.error("页面启动失败", error);
         const failure = document.querySelector("#startup-error").content.cloneNode(true);
         failure.querySelector("button").onclick = () => location.reload();
@@ -180,7 +184,7 @@
     </button>
     <aside class="consult-welcome" id="consult-welcome" hidden>
       <div class="consult-welcome-card">
-        <p role="status">我叫小聪～<span>有什么问题都可以来问我！</span></p>
+        <p role="status">我叫小聪～<span>选课有疑问，来问我吧！</span></p>
         <button class="button primary" type="button" data-open-consultation>开始咨询 <span aria-hidden="true">→</span></button>
         <button class="welcome-close" type="button" aria-label="关闭欢迎提示">×</button>
       </div>
@@ -267,11 +271,11 @@
       </section>
     </template>
 
-    <dialog id="center-login" class="profile-dialog" aria-labelledby="login-heading">
+    <dialog id="center-login" class="profile-dialog" aria-labelledby="login-heading" closedby="any">
       <header>
         <div>
           <h2 id="login-heading" tabindex="-1">登录个人中心</h2>
-          <p role="status">使用码帮主学院账号登录</p>
+          <p class="login-restore" hidden></p>
         </div>
         <button type="button" data-close aria-label="关闭登录"><span data-icon="close"></span></button>
       </header>
@@ -281,6 +285,9 @@
         </label>
         <label>密码
           <input type="password" name="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <label class="remember-me" title="在此浏览器中最多保持登录 7 天">
+          <input type="checkbox" name="remember" autocomplete="off">记住我
         </label>
         <p class="notice error" role="alert" hidden></p>
         <button class="button primary" type="submit">登录</button>

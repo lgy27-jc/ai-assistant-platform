@@ -4,14 +4,13 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, FastAPI, Request
+from fastapi import APIRouter, Body, FastAPI, Request
 
 from contexts.sales_assistant.application.service import SalesService
 from contexts.sales_assistant.domain.models import ChatResult, ChatTurn
 from contexts.sales_assistant.infrastructure.init_demo import create_demo_tables
 from contexts.sales_assistant.interface.dependencies import (
     SalesChat,
-    require_sales_demo,
     sales_demo_enabled,
 )
 from contexts.sales_assistant.interface.schemas import ChatRequest
@@ -74,11 +73,9 @@ def _wants_sse(accept: str) -> bool:
 
 @router.post(
     "/chat",
-    dependencies=[Depends(require_sales_demo)],
     response_model=ApiResponse[ChatResult],
     responses={
         200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
-        404: {"model": ApiResponse[None], "description": "当前环境未启用售前咨询"},
     },
 )
 def chat(
@@ -90,7 +87,7 @@ def chat(
                 "greeting": {
                     "summary": "首次打招呼",
                     "value": {
-                        "conversationId": "swagger-demo-001",
+                        "conversationId": "swagger-consultation-001",
                         "userId": "swagger-visitor-001",
                         "message": "你好",
                     },
@@ -100,7 +97,11 @@ def chat(
     ],
     service: SalesChat,
 ):
-    """在请求体的 `message` 中填写消息。默认返回 JSON，`Accept: text/event-stream` 返回 SSE。"""
+    """普通聊天使用 `message`，默认返回 JSON，`Accept: text/event-stream` 返回 SSE。
+
+    提交留资时将 `message` 固定为「提交联系方式」，联系方式仅填写在 `leadForm` 中。
+    手机号与微信号至少一项，可同时填写。留资和 `selection` 不能一起提交。
+    """
     turn = payload.to_turn()
     if _wants_sse(request.headers.get("accept", "")):
         return sse_response(_events(service, turn, trace_id.get()))

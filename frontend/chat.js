@@ -1,5 +1,8 @@
 import { maintenanceReply } from "./api.js";
 import { newId } from "./config.js";
+import { openCourseDialog } from "./sales-course-dialog.js";
+import { openLeadDialog } from "./sales-lead-dialog.js";
+import { salesActions, salesMessage, salesOptions } from "./sales-reply.js";
 import { empty, escape, formatDate, icon, loadingIndicator, notice, retry, workspace, xiaocongAvatar } from "./ui.js";
 
 const chatContent = {
@@ -12,58 +15,38 @@ const chatContent = {
   },
   sales: {
     title: "小聪",
-    greeting: "你好！告诉我你的编程基础和想学的方向。",
+    greeting: "你好！我是小聪～您想学点什么呢？还没想好方向的话，也可以跟我聊聊您的编程基础和学习目标。",
     label: "你的学习目标",
     placeholder: "例如，我想学编程。",
     prompts: ["零基础应该学什么？", "我想学前端开发", "有哪些 Java基础 课程？"],
   },
 };
 
-const visibleOptions = 5;
-const unavailable = { role: "assistant", message: maintenanceReply, retryable: true };
-
-function salesOptions(table, courses, active) {
-  if (!table?.rows?.length && !(courses?.length > 1)) return "";
-  // 先按完整快照编排按钮，展开后仍用原表的行号和索引。
-  const items = table?.rows?.length
-    ? table.rows.map((row, index) => `<li>
-      <button type="button" data-action="select-option" data-index="${index}" ${active ? "" : "disabled"}>
-        <strong>${escape(row.number)}. ${escape(row.name)}</strong>
-        ${table.kind !== "course" && row.description ? `<small>${escape(row.description)}</small>` : ""}
-      </button>
-    </li>`)
-    : courses.map(course => `<li><strong>${escape(course.title)}</strong></li>`);
-  const list = rows => `<ul class="course-suggestions sales-options">${rows.join("")}</ul>`;
-  const first = list(items.slice(0, visibleOptions));
-  if (items.length <= visibleOptions) return first;
-  return `${first}
-    <details class="more-options">
-      <summary><span>展开剩余 ${items.length - visibleOptions} 项</span><span>收起</span>${icon("next")}</summary>
-      ${list(items.slice(visibleOptions))}
-    </details>`;
-}
-
-export function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded, retryable }, assistantAuthor, active) {
+export function messageMarkup(reply, assistantAuthor, active, table = active ? reply.table : null, index = -1, kind = "sales") {
+  const { role, message, sources, retryable } = reply;
   const isUser = role === "user";
-  return `<li class="message ${isUser ? "message-user" : ""}">
+  const teaching = kind === "teaching";
+  return `<li class="message ${isUser ? "message-user" : ""}" data-chat-index="${index}">
     <span class="message-author">${isUser ? "你" : assistantAuthor}</span>
     <div class="message-body">
       <p class="preserve-lines">${escape(message)}</p>
-      ${sources?.length ? `<div class="sources"><strong>课件出处</strong>
+      ${teaching && sources?.length ? `<div class="sources"><strong>课件出处</strong>
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
-      ${salesOptions(table, courses, active)}
-      ${faqSources?.length ? `<p class="sources">参考资料 · ${escape(faqSources.join("、"))}</p>` : ""}
-      ${leadCaptured ? '<p class="sources">联系方式已登记</p>' : ""}
-      ${handoffRecorded ? '<p class="sources">已记录人工咨询需求</p>' : ""}
+      ${teaching ? "" : salesOptions(reply, table && reply.table === table) + salesActions(reply, active, table)}
     </div>
     ${active && retryable ? '<button class="message-retry" type="button" data-action="retry-message">重新发送</button>' : ""}
   </li>`;
 }
 
-export function createChatView(kind, api, userId) {
+export function createChatView(kind, api, userId, { showCourse = openCourseDialog, showLead = openLeadDialog } = {}) {
   const teaching = kind === "teaching";
   const content = chatContent[kind];
+  const unavailable = {
+    role: "assistant",
+    message: teaching ? maintenanceReply : "抱歉，小聪正在维修中。您的问题还在，稍后点「重新发送」就好。",
+    retryable: true,
+  };
   const assistantAuthor = xiaocongAvatar + content.title;
   let root;
   let conversationId = newId();
@@ -72,6 +55,7 @@ export function createChatView(kind, api, userId) {
   let error = "";
   let awaitingReply = false;
   let pendingTurn;
+  let activeRequest;
   let loadingMessages = false;
   let messagePage = 1;
   let moreMessages = false;
@@ -108,15 +92,24 @@ export function createChatView(kind, api, userId) {
     return true;
   }
 
+  // 空分类没有新表，继续使用后端指定的原表快照，编号与按钮保持一致。
+  function activeTable() {
+    const last = messages.at(-1);
+    if (last?.table) return last.table;
+    if (last?.continueTableId) return messages.find(item => item.table?.tableId === last.continueTableId)?.table;
+  }
+
   function showConversation(scrollBottom = false) {
     if (!root?.isConnected) return;
     const log = root.querySelector(".chat-log");
     const busy = awaitingReply || loadingMessages || confirming;
     if (!teaching) root.setAttribute("aria-busy", String(awaitingReply));
+    const table = busy ? null : activeTable();
 
     root.querySelector(".message-region").innerHTML = `
       ${moreMessages ? '<button type="button" data-action="earlier" class="button secondary">加载更早消息</button>' : ""}
-      ${messages.length ? `<ol class="message-list">${messages.map((message, index) => messageMarkup(message, assistantAuthor, !busy && index === messages.length - 1)).join("")}</ol>` : ""}
+      ${messages.length ? `<ol class="message-list">${messages.map((message, index) =>
+        messageMarkup(message, assistantAuthor, !busy && index === messages.length - 1, table, index, kind)).join("")}</ol>` : ""}
       ${!messages.length && !loadingMessages
         ? `<div class="chat-welcome">
           ${teaching ? '<img src="./assets/teaching.svg" width="94" height="80" alt=""><h2>今天想弄懂什么？</h2>'
@@ -192,7 +185,11 @@ export function createChatView(kind, api, userId) {
     showHistory();
   }
 
-  function newConversation() {
+  function newConversation(focus = true) {
+    root?.querySelector(".sales-lead-dialog[open], .sales-course-dialog[open]")?.close();
+    activeRequest?.abort();
+    activeRequest = undefined;
+    awaitingReply = false;
     conversationId = newId();
     messages = [];
     pendingTurn = undefined;
@@ -202,7 +199,7 @@ export function createChatView(kind, api, userId) {
     moreMessages = false;
     showConversation();
     showHistory();
-    root?.querySelector("textarea").focus();
+    if (focus) root?.querySelector("textarea").focus();
   }
 
   async function messagePageData(id, page) {
@@ -247,29 +244,33 @@ export function createChatView(kind, api, userId) {
     }
   }
 
-  async function send(optionIndex, resend = false) {
+  async function send({ optionIndex, resend = false, actionText, leadForm } = {}) {
     if (awaitingReply || loadingMessages || confirming) return;
     if (resend) {
       if (!pendingTurn || !messages.at(-1)?.retryable) return;
       messages.pop(); // Replace just the temporary reply, keeping the original question.
     } else {
-      const table = messages.at(-1)?.table;
+      const table = activeTable();
       const row = table?.rows?.[optionIndex];
       if (optionIndex !== undefined && !row) return;
-      const question = row ? row.name : draft.trim();
+      const question = row && table.kind === "course"
+        ? `我对《${row.name}》感兴趣`
+        : row?.name ?? actionText ?? draft.trim();
       if (!question) return;
       const selection = row ? { tableId: table.tableId, itemId: row.itemId } : undefined;
       // Reuse the idempotency key only when retrying the same text and option.
-      if (!pendingTurn || pendingTurn.message !== question
+      if (!pendingTurn || leadForm || pendingTurn.leadForm || pendingTurn.message !== question
           || pendingTurn.selection?.tableId !== selection?.tableId
           || pendingTurn.selection?.itemId !== selection?.itemId) {
-        pendingTurn = { message: question, selection, clientMessageId: newId() };
+        pendingTurn = { message: question, selection, ...(leadForm && { leadForm }), clientMessageId: newId() };
       }
-      const message = teaching ? question : question.replace(/(^|\D)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g, "$1$2****$3");
+      const message = teaching ? question : salesMessage(question);
       messages.push({ role: "user", message });
-      if (!row) draft = "";
+      if (!row && !actionText) draft = "";
     }
     const id = conversationId;
+    const request = new AbortController();
+    activeRequest = request;
     error = "";
     awaitingReply = true;
     showConversation(true);
@@ -284,16 +285,38 @@ export function createChatView(kind, api, userId) {
         }
         return;
       }
-      const result = await (teaching ? api.ask(id, pendingTurn.message) : api.consult(id, userId, pendingTurn));
-      pendingTurn = undefined;
+      const result = await (teaching ? api.ask(id, pendingTurn.message) : api.consult(id, userId, pendingTurn, {
+        signal: request.signal,
+        onText(text) {
+          if (request.signal.aborted || !root.isConnected) return;
+          const preview = root.querySelector(".chat-thinking");
+          preview.innerHTML = `<ol class="message-list">${messageMarkup({ role: "assistant", message: text }, assistantAuthor, false)}</ol>`;
+        },
+      }));
+      if (request.signal.aborted) return;
+      if (!teaching && result.conversationId && result.conversationId !== id) throw new Error();
+      if (pendingTurn.leadForm) {
+        if (!result.leadCaptured) throw new Error();
+        // 接口仍使用固定动作名，收到成功回执后再更新原气泡，重发也只回显一次。
+        messages.at(-1).message = "我刚刚提交了联系方式！";
+      }
+      // 已提交的降级查询要用新 ID，断网或断流则保留原 ID 以便重放回执。
+      pendingTurn = !teaching && result.retryable ? { ...pendingTurn, clientMessageId: newId() } : undefined;
       conversationId = result.conversationId ?? id;
       messages.push({ ...result, role: "assistant", message: result.answer });
-    } catch {
-      messages.push(unavailable);
+    } catch (failure) {
+      if (!request.signal.aborted) {
+        messages.push(failure?.invalidLeadForm
+          ? { role: "assistant", message: "这次没能提交成功。麻烦您核对一下姓名、联系电话和微信号，再试一次。", canLeaveContact: true }
+          : unavailable);
+      }
     } finally {
-      awaitingReply = false;
-      showConversation(true);
-      if (teaching && root.isConnected) void loadHistory(1);
+      if (activeRequest === request) {
+        activeRequest = undefined;
+        awaitingReply = false;
+        showConversation(true);
+        if (teaching && root.isConnected) void loadHistory(1);
+      }
     }
   }
 
@@ -325,6 +348,7 @@ export function createChatView(kind, api, userId) {
   }
 
   return function mount(container) {
+    const endConversation = () => newConversation(false);
     const panel = `<section class="panel chat-panel ${teaching ? "" : "consult-chat"}" aria-label="${content.title}对话">
       <header class="panel-header ${teaching ? "" : "consult-drag-handle"}">
         ${teaching ? `<button class="button secondary history-toggle" type="button" data-action="toggle-history" aria-expanded="false" aria-controls="teaching-history">${icon("history")} 会话历史</button>` : `<h2 id="consultation-heading">
@@ -334,7 +358,8 @@ export function createChatView(kind, api, userId) {
           <button class="button secondary" type="button" data-action="new">${icon("plus")} 新建会话</button>
           ${teaching ? "" : `
             <button class="button secondary" type="button" data-resize-consultation aria-label="展开窗口" title="展开窗口" aria-pressed="false">${icon("expand")}</button>
-            <button class="button secondary" type="button" data-close-consultation aria-label="关闭${content.title}">${icon("close")}</button>`}
+            <button class="button secondary" type="button" data-minimize-consultation aria-label="收起窗口" title="收起并保留当前会话">${icon("minimize")}</button>
+            <button class="button secondary" type="button" data-action="end-consultation" data-close-consultation aria-label="关闭${content.title}并结束本次会话" title="关闭并结束本次会话">${icon("close")}</button>`}
         </div>
       </header>
       <div class="chat-log" role="log" aria-label="对话消息"><div class="message-region"></div></div>
@@ -367,6 +392,9 @@ export function createChatView(kind, api, userId) {
       </div>`) : panel;
     root = container.firstElementChild;
     if (!teaching) {
+      root.addEventListener("error", ({ target }) => {
+        if (target.matches?.(".sales-cover-photo")) target.remove();
+      }, true);
       root.addEventListener("toggle", ({ target }) => {
         if (target.matches(".more-options[open]")) target.scrollIntoView({ block: "nearest" });
       }, true);
@@ -410,8 +438,43 @@ export function createChatView(kind, api, userId) {
       }
       switch (button?.dataset.action) {
         case "new": newConversation(); break;
-        case "retry-message": void send(undefined, true); break;
-        case "select-option": void send(Number(button.dataset.index)); break;
+        case "end-consultation": endConversation(); break;
+        case "show-choices": {
+          const first = root.querySelector('[data-action="select-option"]:enabled');
+          first?.focus({ preventScroll: true });
+          first?.closest("table").scrollIntoView({ block: "start" });
+          break;
+        }
+        case "open-lead": {
+          if (teaching || awaitingReply || !messages.at(-1)?.canLeaveContact) break;
+          const id = conversationId;
+          showLead(root, fields => {
+            if (conversationId === id) void send({ actionText: "提交联系方式", leadForm: fields });
+          }, pendingTurn?.leadForm);
+          break;
+        }
+        case "course-detail": {
+          if (teaching) break;
+          const index = Number(button.dataset.index);
+          const owner = button.closest?.("[data-chat-index]");
+          const reply = owner ? messages[Number(owner.dataset.chatIndex)] : messages.at(-1);
+          const table = reply?.table;
+          const row = table?.rows[index];
+          const course = row ? reply.courses?.find(item => item.courseId === row.itemId) : reply?.courses?.[index];
+          if (!course) break;
+          // 详情只读取该条消息的完整资料。旧表可以回顾，不允许向新表发送旧编号。
+          const id = conversationId;
+          const choose = row && table === activeTable() && !awaitingReply
+            ? () => {
+              if (id === conversationId && table === activeTable()) void send({ optionIndex: index });
+            }
+            : undefined;
+          showCourse(root, course, choose);
+          break;
+        }
+        case "request-human": void send({ actionText: "我要联系顾问" }); break;
+        case "retry-message": void send({ resend: true }); break;
+        case "select-option": void send({ optionIndex: Number(button.dataset.index) }); break;
         case "earlier": void loadMessages(conversationId, true); break;
         case "reload-history": void loadHistory(); break;
         case "history-prev": void loadHistory(historyPage - 1); break;
@@ -440,5 +503,6 @@ export function createChatView(kind, api, userId) {
       // 同一次页面访问复用检查结果，完整刷新后静默核实服务端状态。
       warmup ??= isWarmingUp();
     }
+    return { endConversation };
   };
 }

@@ -34,7 +34,7 @@ services:
       MBZ_TOKEN_TTL_MINUTES: ${MBZ_TOKEN_TTL_MINUTES:-30}
       MBZ_PAGE_SIZE: ${MBZ_PAGE_SIZE:-8}
       SALES_FAQ_MODE: ${SALES_FAQ_MODE:-markdown}
-      SALES_SUPPORT_PHONE: ${SALES_SUPPORT_PHONE:-}
+      FAQ_COLLECTION: ${FAQ_COLLECTION:-sales_faq}
     volumes:
       - backend_data:/data
     ports:

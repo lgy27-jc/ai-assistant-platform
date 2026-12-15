@@ -9,7 +9,8 @@ export function setupLogin(api, onSuccess, onCancel) {
   const submit = form.querySelector('[type="submit"]');
   const close = dialog.querySelector("[data-close]");
   const heading = dialog.querySelector("#login-heading");
-  const subtitle = dialog.querySelector("header p");
+  const restoreStatus = dialog.querySelector(".login-restore");
+  restoreStatus.innerHTML = loadingIndicator("inline");
   close.querySelector("[data-icon]").innerHTML = icon("close");
   let attempt = 0;
   let restoreTimer;
@@ -19,7 +20,7 @@ export function setupLogin(api, onSuccess, onCancel) {
     restoreTimer = undefined;
     form.hidden = restoring;
     heading.textContent = restoring ? "正在登录" : "登录个人中心";
-    subtitle.innerHTML = restoring ? loadingIndicator("inline") : "使用码帮主学院账号登录";
+    restoreStatus.hidden = !restoring;
     if (!dialog.open) dialog.showModal();
     if (restoring) heading.focus({ preventScroll: true });
   }
@@ -44,6 +45,7 @@ export function setupLogin(api, onSuccess, onCancel) {
   async function authenticate(existingToken) {
     const id = ++attempt;
     const mobile = form.elements.mobile.value.trim();
+    const remember = form.elements.remember.checked;
     let account;
     error.hidden = true;
     busy("登录中…");
@@ -57,8 +59,8 @@ export function setupLogin(api, onSuccess, onCancel) {
       const details = await profile(accessToken).catch(() => ({}));
       if (id !== attempt) return;
       const user = normalizeProfile({ nickname: identity.nickname, ...details }, mobile);
-      if (existingToken ? token() !== existingToken : !setToken(accessToken)) {
-        throw new UserFacingError("登录状态未能保存，请允许浏览器使用 Cookie 后重试。");
+      if (existingToken ? token() !== existingToken : !setToken(accessToken, remember)) {
+        throw new UserFacingError("登录状态未能保存，请允许浏览器使用网站存储后重试。");
       }
       account = { ...user, studentId: identity.studentId, accessToken };
     } catch (failure) {
@@ -85,6 +87,7 @@ export function setupLogin(api, onSuccess, onCancel) {
     dismiss();
     onCancel();
   }
+  enableBackdropClose(dialog, cancel);
   close.addEventListener("click", cancel);
   dialog.addEventListener("cancel", event => {
     event.preventDefault();

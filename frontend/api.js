@@ -33,9 +33,57 @@ function validReply(data) {
   if (/^(?:Error code:\s*[45]\d\d\b|(?:openai\.)?AuthenticationError:|Traceback \(most recent call last\)|\{\s*"error"\s*:)/i.test(text)) return false;
   if (/^(?:invalid[_ ]api[_ ]key|Incorrect API key|401 Unauthorized)\b/i.test(text)) return false;
   if (data.table != null && !Array.isArray(data.table.rows)) return false;
+  if (Array.isArray(data.courses) && data.courses.some(course =>
+    typeof course?.title !== "string" || (course.description != null && typeof course.description !== "string"))) return false;
   return [data.sources, data.courses, data.faqSources, data.table?.rows].every(
     items => items == null || (Array.isArray(items) && items.every(item => item != null)),
   );
+}
+
+// SSE 片段只在当前回复中预览。以 done.data 为准，收到完整回执后才展示表格和登记结果。
+async function salesStream(response, onText) {
+  const failure = new AssistantUnavailableError();
+  failure.traceId = response.headers.get("X-Trace-Id");
+  let reader;
+  try {
+    reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let buffer = "";
+    let answer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw failure; // 断流，重发时沿用原消息 ID 查回执。
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const lines = buffer.slice(0, boundary.index).split(/\r?\n/);
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        const event = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+        if (!["meta", "delta", "done", "error"].includes(event)) continue;
+        const payload = JSON.parse(lines.filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n"));
+        if (payload.traceId) failure.traceId = payload.traceId;
+        if (event === "error") throw failure;
+        if (event === "delta") {
+          if (typeof payload.text !== "string") throw failure;
+          answer += payload.text;
+          if (answer.trim() && !validReply({ answer })) throw failure;
+          onText?.(answer);
+        }
+        if (event === "done") {
+          if (payload.ok !== true || !payload.data || !validReply(payload.data)) throw failure;
+          return payload.data;
+        }
+      }
+    }
+  } catch {
+    throw failure;
+  } finally {
+    if (reader) {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
 }
 
 function failureTip(path, code, message) {
@@ -74,7 +122,7 @@ export function createClient(settings) {
   const { baseUrl, studentId, accessToken } = settings;
   const studentQuery = { studentId };
 
-  async function request(path, { method = "GET", data, query = {}, token = accessToken, timeout } = {}) {
+  async function request(path, { method = "GET", data, query = {}, token = accessToken, timeout, signal, onText } = {}) {
     // Drop unset filters: Pydantic Literal params reject the literal string "undefined".
     const activeQuery = Object.fromEntries(
       Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== ""),
@@ -83,15 +131,17 @@ export function createClient(settings) {
     const url = `${baseUrl}/api/v1${path}${params.size ? `?${params}` : ""}`;
     const chat = path === "/sales/chat" || path === "/teaching/ask";
     const headers = {};
+    if (path === "/sales/chat") headers.Accept = settings.salesTransport === "json" ? "application/json" : "text/event-stream";
     if (token) headers.Authorization = `Bearer ${token}`;
     if (data !== undefined) headers["Content-Type"] = "application/json";
     let response;
     try {
+      const deadline = AbortSignal.timeout(timeout ?? (method === "POST" ? 300_000 : 120_000));
       response = await fetch(url, {
         method,
         headers,
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-        signal: AbortSignal.timeout(timeout ?? (method === "POST" ? 300_000 : 120_000)),
+        signal: signal && AbortSignal.any ? AbortSignal.any([signal, deadline]) : deadline,
       });
     } catch (error) {
       if (chat) throw new AssistantUnavailableError();
@@ -99,6 +149,9 @@ export function createClient(settings) {
       throw new UserFacingError("网络连接失败，请稍后重试。");
     }
 
+    if (path === "/sales/chat" && response.ok && /^text\/event-stream\b/i.test(response.headers.get("Content-Type"))) {
+      return salesStream(response, onText);
+    }
     const envelope = await response.json().catch(() => null);
     if (response.ok && envelope?.code === 0 && envelope.data != null && !envelope.error
         && envelope.success !== false && (!chat || validReply(envelope.data))) {
@@ -110,6 +163,9 @@ export function createClient(settings) {
     if (chat) error = new AssistantUnavailableError();
     else if (path.startsWith("/practice/") && failureCode === 42900) error = new PracticeQuotaError(envelope?.message);
     else error = new UserFacingError(failureTip(path, failureCode, envelope?.message));
+    if (path === "/sales/chat" && data?.leadForm && [400, 422].includes(response.status)) {
+      error.invalidLeadForm = true;
+    }
     error.traceId = envelope?.traceId ?? response.headers.get("X-Trace-Id");
     // Sales is public. A provider's HTTP 401 alone does not invalidate a student's login.
     error.unauthorized = path !== "/sales/chat" && (code === 40100 || (!chat && response.status === 401));
@@ -125,8 +181,8 @@ export function createClient(settings) {
     ask: (conversationId, question) => request("/teaching/ask", {
       method: "POST", data: { conversationId, studentId, question },
     }),
-    consult: (conversationId, userId, { message, clientMessageId, selection }) => request("/sales/chat", {
-      method: "POST", data: { conversationId, userId, message, clientMessageId, selection },
+    consult: (conversationId, userId, { message, clientMessageId, selection, leadForm }, { onText, signal } = {}) => request("/sales/chat", {
+      method: "POST", data: { conversationId, userId, message, clientMessageId, selection, leadForm }, onText, signal, token: "",
     }),
     conversations: (page) => request("/teaching/conversations", {
       query: { ...studentQuery, page, pageSize: 20 },

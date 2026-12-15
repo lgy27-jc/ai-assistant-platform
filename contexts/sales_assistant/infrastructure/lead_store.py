@@ -1,10 +1,12 @@
-"""SQLite 演示专用，正式迁移由组长确认。线索仓储与消息共用一个事务。"""
+"""线索仓储与会话消息共用一个 SQLite 事务。"""
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.models import ChatTurn, Contact, Focus, LeadView, TouchView
+from contexts.sales_assistant.domain.rules import redact_remark
 from contexts.sales_assistant.infrastructure.demo_tables import (
+    DEMO_REP_IDS,
     LeadTouch,
     SalesAssignment,
     SalesContact,
@@ -28,7 +30,7 @@ class LeadStore:
         if contact:
             return self.db.get(Lead, contact.lead_id)
 
-        # 共享 demo seed 和旧数据只写过 Lead。按已知格式归档到最早的同一条线索。
+        # 旧数据只写过 Lead。按已知格式归档到最早的同一条线索。
         if kind == "phone":
             phone = func.replace(func.replace(Lead.phone, " ", ""), "-", "")
             same_contact = or_(phone == value, phone == f"+86{value}", phone == f"86{value}")
@@ -45,10 +47,15 @@ class LeadStore:
         if value and self.db.get(SalesContact, (kind, value)) is None:
             self.db.add(SalesContact(kind=kind, value=value, lead_id=lead_id))
 
+    @staticmethod
+    def _active_reps():
+        # 旧库可能仍有保留账号。没有可用员工时，线索留待分配。
+        return select(SalesRep).where(SalesRep.active, SalesRep.rep_id.not_in(DEMO_REP_IDS))
+
     def _round_robin(self) -> str | None:
         eligible = self.db.scalars(
-            select(SalesRep)
-            .where(SalesRep.active, SalesRep.available)
+            self._active_reps()
+            .where(SalesRep.available)
             .order_by(SalesRep.position, SalesRep.rep_id)
         ).all()
         if not eligible:
@@ -113,15 +120,17 @@ class LeadStore:
         elif lead.status in {"closed", "ended", "follow_up_ended"}:
             assignment = self.db.get(SalesAssignment, lead.leadId)
             rep = (
-                self.db.get(SalesRep, assignment.rep_id)
+                self.db.scalar(self._active_reps().where(SalesRep.rep_id == assignment.rep_id))
                 if assignment and assignment.rep_id
                 else None
             )
             lead.status = "new"
-            self._assign(lead.leadId, rep.rep_id if rep and rep.active else None, "reopened")
+            self._assign(lead.leadId, rep.rep_id if rep else None, "reopened")
 
         if contact.name and not lead.name and not conflict:
             lead.name = contact.name
+        if contact.remark:
+            lead.remark = contact.remark
         self._bind("phone", contact.phone, lead.leadId)
         if contact.phone and not lead.phone:
             lead.phone = contact.phone
@@ -139,6 +148,7 @@ class LeadStore:
                 direction=focus.direction,
                 job=focus.job,
                 course_id=focus.courseId,
+                remark=contact.remark,
                 wechat_conflict_lead_id=conflict,
             )
         )
@@ -161,6 +171,7 @@ class LeadStore:
             status=lead.status,
             assigneeId=assignee,
             maskedPhone=mask_phone(lead.phone) if lead.phone else lead.phone,
+            remark=redact_remark(lead.remark, lead.wechat) if lead.remark else None,
         )
 
     def touches(self, lead_id: str, actor_id: str, *, admin: bool = False) -> tuple[TouchView, ...]:
@@ -179,6 +190,7 @@ class LeadStore:
                 courseId=row.course_id,
                 direction=row.direction,
                 job=row.job,
+                remark=row.remark,
                 wechatConflict=row.wechat_conflict_lead_id is not None,
                 createdAt=row.created_at,
             )
@@ -195,8 +207,8 @@ class LeadStore:
         if not admin:
             raise ForbiddenError("需要管理员权限才能转派线索")
         _, previous = self.authorized(lead_id, actor_id, admin)
-        rep = self.db.get(SalesRep, assignee_id)
-        if not rep or not rep.active:
+        rep = self.db.scalar(self._active_reps().where(SalesRep.rep_id == assignee_id))
+        if not rep:
             raise BadRequestError("所选销售当前未启用")
         if previous != assignee_id:
             self._assign(lead_id, assignee_id, "transferred", actor_id)

@@ -9,8 +9,12 @@ const iconPaths = {
   previous: '<path d="m15 5-7 7 7 7"/>',
   next: '<path d="m9 5 7 7-7 7"/>',
   send: '<path d="m2 10 20-8-8 20-3-9zm9 3L22 2"/>',
+  back: '<path d="m9 4-6 6 6 6M3 10h12a6 6 0 0 1 6 6v4"/>',
+  headset: '<path d="M3 13v-2a9 9 0 0 1 18 0v6a4 4 0 0 1-4 4h-5"/><rect x="3" y="11" width="4" height="7" rx="2"/><rect x="17" y="11" width="4" height="7" rx="2"/>',
+  edit: '<path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M17.5 3.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/>',
   user: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3.3"/><path d="M5.5 19.5a6.8 5.4 0 0 1 13 0"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  minimize: '<path d="M4 16h16"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/>',
   expand: '<path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>',
   shrink: '<path d="M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6"/>',
@@ -38,7 +42,7 @@ export function loadingIndicator(mode = "center") {
   </span>`;
 }
 
-export function enableBackdropClose(dialog) {
+export function enableBackdropClose(dialog, dismiss = () => dialog.close()) {
   // Older Safari versions lack dialog light dismissal. Ignore drags starting inside.
   if (!("closedBy" in dialog)) {
     const outside = event => {
@@ -50,7 +54,7 @@ export function enableBackdropClose(dialog) {
     let pressedOutside = false;
     dialog.addEventListener("pointerdown", event => { pressedOutside = outside(event); });
     dialog.addEventListener("click", event => {
-      if (pressedOutside && outside(event)) dialog.close();
+      if (pressedOutside && outside(event)) dismiss();
       pressedOutside = false;
     });
   }

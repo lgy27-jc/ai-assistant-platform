@@ -102,6 +102,7 @@ export function setupConsultation() {
   let windowPosition;
   let draggedClick = false;
   let welcomeScrollY;
+  let chat;
   const chatView = projectedPanel(dialog, placeDialog);
   const greeting = projectedPanel(welcome, placeWelcome);
 
@@ -260,7 +261,7 @@ export function setupConsultation() {
     dismissWelcome();
     launcher.setAttribute("aria-expanded", "true");
     chatView.transition(true);
-    dialog.querySelector("[data-close-consultation]").focus({ preventScroll: true });
+    dialog.querySelector("[data-minimize-consultation]").focus({ preventScroll: true });
   }
 
   function close(restoreFocus = true) {
@@ -323,7 +324,7 @@ export function setupConsultation() {
     windowPosition = point;
   }, placeDialog);
   dialog.addEventListener("click", ({ target }) => {
-    if (target.closest("[data-close-consultation]")) close();
+    if (target.closest("[data-minimize-consultation], [data-close-consultation]")) close();
     const resize = target.closest("[data-resize-consultation]");
     if (resize) {
       const expanded = dialog.classList.toggle("is-expanded");
@@ -345,6 +346,8 @@ export function setupConsultation() {
   document.addEventListener("click", event => {
     const path = event.composedPath();
     if (chatView.visible && !path.includes(dialog) && !path.includes(launcher) && !path.includes(welcome)) {
+      // 点击页面其他区域与关闭按钮一样结束会话，同时保留外部点击的焦点。
+      chat?.endConversation();
       close(false);
     }
     if (greeting.visible && event.target.closest("main, .site-header")) dismissWelcome();
@@ -378,7 +381,7 @@ export function setupConsultation() {
     introduce,
     open,
     mount: (mountChat) => {
-      mountChat(dialog.firstElementChild);
+      chat = mountChat(dialog.firstElementChild);
       placeDialog();
     },
   };

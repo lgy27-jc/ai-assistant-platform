@@ -3,15 +3,17 @@ import test from "node:test";
 import { messageMarkup } from "./chat.js";
 import { dialogFrames } from "./consultation-flight.js";
 import { dialogPlacement, setupConsultation } from "./consultation.js";
+import { openCourseDialog } from "./sales-course-dialog.js";
 
-test("小聪的候选表只列课名和序号，旧接口返回的简介也不展开", () => {
+test("缺少课程 ID 的旧回复保留序号和点击，不按顺序猜测课程与简介的归属", () => {
   const courses = ["模型微调", "算法引擎"].map(title => ({ title, description: "课程长简介" }));
   const rows = courses.map(({ title, description }, i) => ({ number: i + 1, name: title, description }));
   const reply = { message: "请选择课程。", table: { kind: "course", rows }, courses };
   const html = messageMarkup(reply, "小聪", true);
   assert.equal(html.match(/data-action="select-option"/g).length, 2);
-  assert.match(html, /1\. 模型微调/);
-  assert.match(html, /2\. 算法引擎/);
+  const labels = html.replace(/<[^>]*>/g, "");
+  assert.match(labels, /1\s+模型微调/);
+  assert.match(labels, /2\s+算法引擎/);
   assert.doesNotMatch(html, /课程长简介|disabled/);
   assert.match(messageMarkup(reply, "小聪", false), /disabled/);
 });
@@ -26,7 +28,7 @@ test("小聪的方向、分类和课程都只折叠第六项起的选项，保�
     const [first, rest] = html.split('<details class="more-options">');
     assert.equal(first.match(/data-index=/g).length, 5);
     assert.doesNotMatch(first, /选项6/);
-    assert.match(rest, /展开剩余 2 项.*收起.*data-index="5".*6\. 选项6.*data-index="6".*7\. 选项7/s);
+    assert.match(rest, /展开剩余 2 项.*收起.*data-index="5".*>6<.*选项6.*data-index="6".*>7<.*选项7/s);
     assert.doesNotMatch(rest, /disabled/);
     assert.equal(messageMarkup(reply, "小聪", false).match(/disabled/g).length, 7);
   }
@@ -35,7 +37,21 @@ test("小聪的方向、分类和课程都只折叠第六项起的选项，保�
   assert.match(legacy, /选项5.*展开剩余 1 项.*选项6/s);
 });
 
-test("选课和内容追问只显示本轮答复，不重复追加单课卡片", () => {
+test("方向和分类的原始序号、名称及说明在同一按钮中，课程预览仍可单独打开", () => {
+  const rows = [{ number: 3, name: "人工智能", itemId: "1", description: "学习模型" }];
+  for (const kind of ["direction", "job"]) {
+    const html = messageMarkup({ table: { kind, rows } }, "小聪", true);
+    assert.match(html, /class="sales-options sales-categories"/);
+    const button = html.match(/<button [^>]*class="sales-browse" data-action="select-option" data-index="0"\s*>.*?<\/button>/s)?.[0];
+    assert.match(button, /class="sales-number">3<\/span>.*<strong>人工智能<\/strong>.*学习模型.*<svg/s);
+  }
+  const courses = [{ courseId: "1", title: "人工智能" }];
+  const html = messageMarkup({ table: { kind: "course", rows }, courses }, "小聪", true);
+  assert.doesNotMatch(html, /sales-categories|sales-browse/);
+  assert.match(html, /data-action="course-detail".*查看详情.*<\/button>.*data-action="select-option".*选择这门课<svg/s);
+});
+
+test("旧回复缺课程 ID 时保留本轮答复，不追加无法确认归属的单课卡片", () => {
   const courses = [{ title: "算力架构", durationMinutes: 543, description: "介绍 GPU 和 NPU。" }];
   const selection = messageMarkup({ message: "《算力架构》共 9 小时 3 分钟。", courses }, "小聪");
   assert.equal(selection.match(/算力架构/g).length, 1);
@@ -204,8 +220,10 @@ test("小屏只剩文字按钮时从按钮中心投影，移动后更新方向�
   assert.equal(opening.currentTime, 80);
 });
 
-test("点击面板内部和打开入口保持窗口，点击外部收起且不抢走焦点", t => {
+test("点击面板或入口保留对话，点击外部结束一次会话且不抢走焦点", t => {
   const { assistant, launcher, dialog, welcome, transitions } = scene(t);
+  const endConversation = t.mock.fn();
+  assistant.mount(() => ({ endConversation }));
   assistant.open();
   const opening = transitions[0];
   transitions[0].onfinish();
@@ -217,8 +235,12 @@ test("点击面板内部和打开入口保持窗口，点击外部收起且不�
     assert.equal(dialog.hidden, false);
     assert.equal(launcher["aria-expanded"], "true");
   }
+  assert.equal(endConversation.mock.callCount(), 0);
   const outside = new Event("click", { cancelable: true });
   document.dispatchEvent(outside);
+  assert.equal(endConversation.mock.callCount(), 1);
+  document.dispatchEvent(new Event("click"));
+  assert.equal(endConversation.mock.callCount(), 1);
   assert.equal(dialog.hidden, false);
   assert.equal(dialog.inert, true);
   assert.equal(launcher["aria-expanded"], "false");
@@ -230,6 +252,8 @@ test("点击面板内部和打开入口保持窗口，点击外部收起且不�
   launcher.dispatchEvent(new Event("click"));
   assert.equal(dialog.hidden, false);
   assert.equal(dialog.inert, false);
+  launcher.dispatchEvent(new Event("click"));
+  assert.equal(endConversation.mock.callCount(), 1);
 });
 
 test("快速开关咨询窗口时从当前进度反向播放，结束后保留最后的开关状态", t => {
@@ -403,4 +427,164 @@ test("离开公开页面或切换减少动态效果会清理欢迎框所有投�
   welcome.querySelector(".welcome-close").dispatchEvent(new Event("click"));
   assistant.setVisible(false);
   assert.ok(welcome.hidden && welcome.children.every(layer => layer.animations[1].cancelled));
+});
+
+test("同名课程按字符串 ID 对应封面、时长和简介，保留可点击的原始行号", () => {
+  const courses = [
+    { courseId: "6012345678912345679", title: "算法", description: "图遍历", coverUrl: "https://assets.test/graph.webp", durationMinutes: 89 },
+    { courseId: "6012345678912345678", title: "算法", description: "优先队列", coverUrl: "https://assets.test/queue.webp" },
+  ];
+  const rows = [...courses].reverse().map(({ courseId, title }, i) => ({ itemId: courseId, name: title, number: i + 1 }));
+  const html = messageMarkup({ courses, table: { kind: "course", rows } }, "小聪", true);
+  assert.match(html, /<table .*课程与简介.*意向课程/s);
+  const [, first, second] = html.split("</tr>");
+  assert.match(first, /course-detail" data-index="0".*queue.webp.*1\. 算法.*待确认.*优先队列.*select-option" data-index="0".*选择这门课/s);
+  assert.match(second, /course-detail" data-index="1".*graph.webp.*2\. 算法.*1 小时 29 分钟.*图遍历.*select-option" data-index="1".*选择这门课/s);
+  assert.doesNotMatch(html, /disabled/);
+  const details = messageMarkup({ courses: [courses[0]], message: "来看算法。" }, "小聪", true);
+  assert.match(details, /course-detail" data-index="0".*graph.webp.*1 小时 29 分钟.*图遍历/s);
+  assert.doesNotMatch(details, /select-option/);
+});
+
+test("单门课程必须先选择，历史消息仍能打开详情，展开后详情与选择对应原行", () => {
+  const courses = Array.from({ length: 6 }, (_, i) => ({ courseId: String(i), title: "算法 " + i }));
+  const rows = courses.map(({ courseId, title }, i) => ({ number: i + 1, name: title, itemId: courseId }));
+  const only = { courses: [courses[0]], table: { kind: "course", rows: [rows[0]] } };
+  const single = messageMarkup(only, "小聪", true);
+  assert.match(single, /course-detail" data-index="0".*暂无课程简介.*选择这门课/s);
+  const history = messageMarkup(only, "小聪", false);
+  assert.match(history, /course-detail" data-index="0">.*select-option" data-index="0"\s+disabled/s);
+  const list = messageMarkup({ courses, table: { kind: "course", rows } }, "小聪", true);
+  assert.match(list, /展开剩余 1 项.*course-detail" data-index="5".*6\. 算法 5.*select-option" data-index="5"/s);
+});
+
+test("缩略课程完整显示长课名，只截断简介，优先使用真实封面并保留本地配图", () => {
+  const course = {
+    courseId: "1947866074820304898", title: "深度学习".repeat(5), description: "模块练习".repeat(12),
+    coverUrl: "https://assets.test/remote.webp?size=full&v=1",
+  };
+  const html = messageMarkup({ courses: [course] }, "小聪", true);
+  assert.equal(html.match(/······/g).length, 1);
+  assert.ok(html.includes(`<strong>${course.title}</strong>`) && !html.includes(course.description));
+  const table = { kind: "course", rows: [{ itemId: course.courseId, name: course.title, number: 1 }] };
+  const listing = messageMarkup({ table, courses: [course] }, "小聪", true);
+  assert.ok(listing.includes(`<strong>1. ${course.title}</strong>`));
+  assert.match(listing, /class="sales-course-intro">[^<]+······<\/span>/);
+  assert.match(html, /course-objects\/1947866074820304898.webp.*sales-cover-photo" src="https:\/\/assets.test\/remote.webp\?size=full&amp;v=1"/s);
+  for (const coverUrl of [null, "javascript:alert(1)", "https://user:pw@assets.test/1.jpg", "bad"]) {
+    const fallback = messageMarkup({ courses: [{ ...course, coverUrl }] }, "小聪", true);
+    assert.match(fallback, /course-objects\/1947866074820304898.webp/);
+    assert.doesNotMatch(fallback, /sales-cover-photo/);
+  }
+});
+
+test("详情完整显示正文，关闭不选择，弹窗内确认仅回调一次，历史课程没有选择入口", t => {
+  const course = {
+    courseId: "1", title: "深度学习".repeat(5), description: "系列课".repeat(20) + "\n<示例>", durationMinutes: 90,
+  };
+  let selected = 0;
+  const choose = () => { selected++; };
+  const root = { append(child) { this.dialog = child; } };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "dialog");
+      const controls = {
+        "#sales-course-heading": { focus() { document.activeElement = this; } },
+        "[data-close-course]": new EventTarget(),
+        "[data-choose-course]": new EventTarget(),
+      };
+      return Object.assign(new EventTarget(), {
+        setAttribute(key, value) { this[key] = value; },
+        querySelector: selector => controls[selector],
+        showModal() { this.open = true; document.activeElement = controls["[data-close-course]"]; },
+        close() { this.open = false; this.dispatchEvent(new Event("close")); },
+        remove() { root.dialog = null; },
+      });
+    },
+  };
+  t.after(() => { delete globalThis.document; });
+  openCourseDialog(root, course, choose);
+  const { innerHTML } = root.dialog;
+  assert.equal(document.activeElement, root.dialog.querySelector("#sales-course-heading"));
+  assert.match(innerHTML, /<h2 id="sales-course-heading" tabindex="-1" autofocus>/);
+  assert.doesNotMatch(innerHTML, /<button[^>]*(?:tabindex="-1"|autofocus)/);
+  assert.ok(innerHTML.includes(course.title) && innerHTML.includes("系列课".repeat(20)));
+  assert.match(innerHTML, /1 小时 30 分钟.*\n&lt;示例&gt;.*data-choose-course>选择这门课/s);
+  assert.doesNotMatch(innerHTML, /······|<示例>/);
+  root.dialog.querySelector("[data-close-course]").dispatchEvent(new Event("click"));
+  assert.equal(root.dialog, null);
+  assert.equal(selected, 0);
+  openCourseDialog(root, course, choose);
+  const button = root.dialog.querySelector("[data-choose-course]");
+  button.dispatchEvent(new Event("click"));
+  button.dispatchEvent(new Event("click"));
+  assert.equal(selected, 1);
+  assert.equal(root.dialog, null);
+  openCourseDialog(root, course);
+  assert.doesNotMatch(root.dialog.innerHTML, /data-choose-course/);
+  root.dialog.close();
+  assert.equal(root.dialog, null);
+  assert.equal(selected, 1);
+});
+
+const previousChoices = { tableId: "list", kind: "course", rows: [
+  { number: 1, name: "基础", itemId: "basic" },
+  { number: 2, name: "进阶", itemId: "advanced" },
+] };
+
+test("返回和联系顾问为辅助按钮，填写联系方式打开弹窗，登记后不重复展示入口", () => {
+  const reply = { continueTableId: "list", handoffAvailable: true, canLeaveContact: true };
+  const offer = messageMarkup(reply, "小聪", true, previousChoices);
+  assert.match(offer, /class="button secondary" data-action="show-choices"><svg .*?<\/svg>返回选项<\/button>/);
+  assert.match(offer, /class="button secondary" data-action="request-human"><svg .*?<\/svg>联系顾问<\/button>/);
+  assert.match(offer, /class="button primary" data-action="open-lead" aria-haspopup="dialog"><svg .*?<\/svg>填写联系方式<\/button>/);
+  assert.doesNotMatch(offer, /联系人工|演示|leave-phone|leave-wechat|tel:/);
+  const recorded = messageMarkup({ ...reply, leadCaptured: true, handoffRecorded: true }, "小聪", true, previousChoices);
+  assert.match(recorded, /联系方式已登记/);
+  assert.doesNotMatch(recorded, /show-choices|request-human|open-lead|已接通|tel:/);
+  assert.doesNotMatch(messageMarkup(reply, "小聪", false, previousChoices), /show-choices|request-human|open-lead/);
+});
+
+test("联系顾问后完整展示顾问电话，即使旧接口带有留资标记也不再追问学员联系方式", () => {
+  const reply = {
+    message: "顾问的联系电话是 12345678901。",
+    continueTableId: "list",
+    handoffAvailable: true,
+    handoffRecorded: true,
+    canLeaveContact: true,
+  };
+  const html = messageMarkup(reply, "小聪", true, previousChoices);
+  assert.match(html, /顾问的联系电话是 12345678901。/);
+  assert.doesNotMatch(html, /已记录人工咨询意向|演示|class="sources"|request-human|show-choices|返回选项|open-lead|填写联系方式/);
+});
+
+test("仅在原表仍有其他选项可换时提示返回，登记成功或本轮已列出选项时不重复提示", () => {
+  const reply = { continueTableId: previousChoices.tableId };
+  for (const table of [
+    undefined,
+    { ...previousChoices, tableId: "other" },
+    { ...previousChoices, rows: [] },
+    { ...previousChoices, rows: previousChoices.rows.slice(0, 1) },
+    { ...previousChoices, rows: [previousChoices.rows[0], previousChoices.rows[0]] },
+  ]) {
+    assert.doesNotMatch(messageMarkup(reply, "小聪", true, table), /show-choices|返回选项/);
+  }
+  for (const extra of [{ leadCaptured: true }, { table: previousChoices }]) {
+    assert.doesNotMatch(messageMarkup({ ...reply, ...extra }, "小聪", true, previousChoices), /show-choices|返回选项/);
+  }
+});
+
+test("售前新旧消息都隐藏 FAQ、版本、通用出处及人工咨询提示，仍展示联系方式登记反馈", () => {
+  const reply = {
+    message: "已为您登记。",
+    faqSources: ["报名 FAQ · 报名方式 (v123)"],
+    sources: [{ headingPath: "来源小节" }, { chapterId: "chapter-v456" }],
+    handoffRecorded: true,
+    leadCaptured: true,
+  };
+  for (const active of [true, false]) {
+    const html = messageMarkup(reply, "小聪", active);
+    assert.match(html, /已为您登记。.*联系方式已登记/s);
+    assert.doesNotMatch(html, /参考资料|课件出处|FAQ|报名方式|v123|来源小节|v456|已记录人工咨询意向|仅作演示/);
+  }
 });

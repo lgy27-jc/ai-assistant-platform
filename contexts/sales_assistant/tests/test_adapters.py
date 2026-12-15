@@ -60,11 +60,49 @@ def test_redacts_contacts_with_frontend_examples(case):
 
 def test_markdown_faq_preserves_multiline_and_unknown_question():
     entries = load_faq()
-    assert len(entries) == 10 and len({item.version for item in entries}) == 1
+    assert len({item.version for item in entries}) == 1
+    assert len({item.question for item in entries}) == len(entries)
     assert "\n课程顾问" in entries[0].answer
     faq = MarkdownFaq()
     assert "3 天" in faq.search("我可以试听吗？")[0].answer
     assert faq.search("发票报销政策") == ()
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("我想学编程", "目标岗位"),
+        ("怎么报名？", "提交报名信息"),
+        ("怎么开通学习账号？", "缴费"),
+        ("是否可自学", "录播"),
+        ("能不能自己学？", "录播"),
+        ("学习周期", "业余班"),
+        ("包就业吗", "不承诺包就业"),
+        ("就业指导 简历修改 模拟面试", "模拟面试"),
+        ("没基础怎么办", "环境安装"),
+        ("你刚才说的试听怎么申请？", "3 天"),
+    ],
+)
+def test_local_faq_answers_the_specific_question(query, expected):
+    hits = MarkdownFaq().search(query)
+    assert expected in hits[0].answer
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "全额退款政策",
+        "报名后可以退费吗",
+        "试听免费吗？",
+        "请问课程的有效期是多久？",
+        "什么时候开班？",
+        "报名要带哪些材料？",
+        "课程可以开发票吗？",
+        "可以吗？",
+    ],
+)
+def test_unpublished_policies_are_not_matched_by_generic_words(query):
+    assert MarkdownFaq().search(query) == ()
 
 
 def test_reserved_bm25_rrf_and_rerank():

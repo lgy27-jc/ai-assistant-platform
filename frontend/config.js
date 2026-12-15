@@ -3,16 +3,16 @@ export function resolveSettings(saved, site = globalThis.location) {
   const settings = {
     mode: "live",
     baseUrl: preview ? `${site.protocol}//${site.hostname}:8000` : site?.origin ?? "http://127.0.0.1:8000",
-    // 身份只能来自真实登录，不提供演示假 studentId。
+    salesTransport: new URLSearchParams(site?.search).get("salesTransport") === "json" ? "json" : "sse",
+    // 学员身份由登录结果提供。
     studentId: "",
   };
-  if (settings.mode !== "live" || saved?.mode !== "live") return settings;
+  if (saved?.mode !== "live") return settings;
 
   // The local preview always uses the project's FastAPI port, even with old browser settings.
   if (!preview && typeof saved.baseUrl === "string") {
     settings.baseUrl = saved.baseUrl.trim().replace(/\/+$/, "") || settings.baseUrl;
   }
-  if (typeof saved.studentId === "string" && saved.studentId.trim()) settings.studentId = saved.studentId.trim();
   return settings;
 }
 

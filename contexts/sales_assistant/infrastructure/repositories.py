@@ -1,4 +1,4 @@
-"""复用共享会话与线索。事务扩展为 SQLite 演示专用，正式迁移由组长确认。"""
+"""复用共享会话与线索，在 SQLite 事务中保存售前咨询回执。"""
 
 import hashlib
 from collections.abc import Iterator
@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.models import (
+    CategoryInterest,
     ChatResult,
     ChatTurn,
     ChoiceTable,
@@ -18,7 +19,7 @@ from contexts.sales_assistant.domain.models import (
     Focus,
     HistoryMessage,
 )
-from contexts.sales_assistant.domain.rules import redact_contacts
+from contexts.sales_assistant.domain.rules import clean_saved_answer, redact_contacts
 from contexts.sales_assistant.infrastructure.demo_tables import LeadTouch, SalesTurn, SalesWindow
 from contexts.sales_assistant.infrastructure.lead_store import LeadStore
 from shared.common.exception import ConflictError, ForbiddenError, InternalError
@@ -37,7 +38,9 @@ def _messages(conversation_id: str):
 
 
 def _digest(turn: ChatTurn) -> str:
-    return hashlib.sha256(turn.model_dump_json().encode()).hexdigest()
+    # 老客户端没有 leadForm 字段，空表单不改变其历史请求摘要。
+    payload = turn.model_dump_json(exclude={"leadForm"} if turn.leadForm is None else None)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _message_table(row: ConversationMessage) -> ChoiceTable | None:
@@ -57,7 +60,9 @@ def _history(rows, *, include_tables: bool = False) -> tuple[HistoryMessage, ...
     return tuple(
         HistoryMessage(
             role=row.role,
-            text=redact_contacts(row.message),
+            text=redact_contacts(
+                clean_saved_answer(row.message) if row.role == "assistant" else row.message
+            ),
             table=_message_table(row) if include_tables else None,
         )
         for row in rows
@@ -76,7 +81,14 @@ def _restore_legacy_menu(focus: Focus, history: tuple[HistoryMessage, ...]) -> F
         and menu.directionId == focus.directionId
         and any(row.itemId == focus.jobId for row in menu.rows)
     ):
-        return focus.model_copy(update={"jobId": None, "job": None, "lastTableId": menu.tableId})
+        saved = focus.emptyInterest
+        if focus.directionId and focus.job:
+            saved = CategoryInterest(
+                directionId=focus.directionId, jobId=focus.jobId, job=focus.job
+            )
+        return focus.model_copy(
+            update={"jobId": None, "job": None, "lastTableId": menu.tableId, "emptyInterest": saved}
+        )
     return focus
 
 
@@ -160,7 +172,8 @@ class SalesRepository:
             return None
         if saved.request_digest != _digest(turn):
             raise ConflictError()
-        return ChatResult.model_validate(saved.response)
+        result = ChatResult.model_validate(saved.response)
+        return result.model_copy(update={"answer": clean_saved_answer(result.answer)})
 
     @contextmanager
     def _write(self) -> Iterator[None]:
@@ -203,7 +216,7 @@ class SalesRepository:
                 raise ConflictError()
             key = turn.clientMessageId or new_id("turn", length=24)
             if contact is not None:
-                lead_id = self.leads.capture(turn, key, contact, focus)
+                lead_id = self.leads.capture(turn, key, contact, focus.for_contact())
                 result = result.model_copy(
                     update={
                         "leadId": lead_id,

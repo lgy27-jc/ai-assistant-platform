@@ -150,7 +150,8 @@ jobs:
                   HF_ENDPOINT: "${HF_ENDPOINT}"
                   MILVUS_URI: /data/milvus.db
                   CORS_ORIGINS: "${CORS_ORIGINS}"
-                  SALES_FAQ_MODE: markdown
+                  SALES_FAQ_MODE: \${SALES_FAQ_MODE:-markdown}
+                  FAQ_COLLECTION: \${FAQ_COLLECTION:-sales_faq}
                   MBZ_TOKEN: "${MBZ_TOKEN}"
                 volumes:
                   - backend_data:/data
