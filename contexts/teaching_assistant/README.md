@@ -2,6 +2,16 @@
 
 课程答疑上下文。契约见 `docs/api-contract.md` §2，需求依据 §7.3（基于课件 RAG 检索、溯源定位、会话落库）。
 
+## 快速启动
+
+```bash
+uvicorn api.main:app --reload
+```
+
+启动后打开 `http://127.0.0.1:8000/api/v1/teaching/ui`，会自动跳到答疑页
+（`/api/v1/teaching/preview/#center/teaching`）。只起这一个进程即可，不需要另外起前端静态服务。
+首次提问前要等模型预热（页面会提示「正在准备课件…」）。
+
 ## 职责
 
 | 做 | 不做 |
