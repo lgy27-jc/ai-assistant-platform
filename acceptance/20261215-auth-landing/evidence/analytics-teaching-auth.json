@@ -1,0 +1,39 @@
+{
+  "recordedAt": "2026-12-15",
+  "purpose": "GAP-01 学情读侧归属校验已修复；学情与助教接入 shared 身份依赖后的 401/403/200 三态验收证据。历史基线 acceptance/20261213-implement/evidence/known-gaps.json 不改写。",
+  "authority": "day3/2026-12-14-学情接口鉴权与shared依赖提取-组长审批单.md §4/§5：known-gaps 不改写，另建当日验收记录",
+  "gapStatus": {
+    "GAP-01": {
+      "original": "学情与历史读侧无归属校验：GET /analytics/student/{studentId} 与 GET /practice/history?studentId=<任意> 均 200，不校验调用者身份",
+      "now": "已修复：学情读侧接入 shared get_identity/resolve_student_id，匿名 401、冒用他人 403、本人 200",
+      "basis": "tests/acceptance/test_p0_student_flow.py:245-249"
+    }
+  },
+  "triState": {
+    "anonymous": {
+      "expected": "401 / 40100",
+      "measured": "HTTP 401 code=40100 缺少登录凭证",
+      "endpoints": [
+        "GET /api/v1/analytics/student/{studentId}",
+        "GET /api/v1/teaching/conversations",
+        "GET /api/v1/teaching/conversations/{conversationId}",
+        "DELETE /api/v1/teaching/conversations/{conversationId}"
+      ],
+      "method": "TestClient 实测 2026-12-15（本地后端进程当时未运行，进程内实测口径一致）"
+    },
+    "other_student": {
+      "expected": "403 / 40300",
+      "basis": "tests/acceptance/test_p0_student_flow.py:248（学情）、tests/teaching_assistant/interface/test_routes_auth.py:89（助教四端点参数化）",
+      "note": "冒用他人 studentId 时不泄露业务数据（test_forbidden_body_does_not_leak_business_data）"
+    },
+    "owner": {
+      "expected": "200 / 0",
+      "basis": "tests/teaching_assistant/interface/test_routes_auth.py:68（助教四端点）、tests/acceptance/test_p0_student_flow.py（本人读侧）"
+    }
+  },
+  "testEvidence": {
+    "command": "python -m pytest -q tests/acceptance/test_p0_student_flow.py tests/shared/test_auth_dependencies.py tests/teaching_assistant/interface/test_routes_auth.py",
+    "sharedDependencyTest": "tests/shared/test_auth_dependencies.py 锁定各领域 re-export 与 shared 为同一函数对象（防止 wrapper 使 dependency_overrides 失效）"
+  },
+  "scopeNote": "售前 sales_assistant 仍为游客场景不接身份（auth-integration.md 既定），不在本记录范围。"
+}

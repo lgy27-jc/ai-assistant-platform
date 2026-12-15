@@ -95,8 +95,12 @@ def check_llm_configuration(settings: Settings) -> None:
                 "请在 .env 或系统环境变量中配置 DEEPSEEK_API_KEY 后重启。"
             )
         else:
+            # Pydantic 的环境变量优先于 .env：若系统变量里留着已轮换的旧 key，
+            # 会静默覆盖 .env 的新 key，表现为 LLM 接口 401/503 却看不出原因。
+            # 打印脱敏前缀让人能识别当前进程用的是哪把 key（不输出完整内容）。
+            hint = settings.deepseek_api_key[:8]
             logger.info(
-                f"LLM_PROVIDER=deepseek 已就绪（model={settings.llm_model}）"
+                f"LLM_PROVIDER=deepseek 已就绪（model={settings.llm_model}，key={hint}…）"
             )
     elif provider == "fake":
         if settings.environment.strip().lower() == "prod":

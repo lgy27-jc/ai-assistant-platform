@@ -1,7 +1,7 @@
-# 身份与资源授权 ADR（一期草案）
+# 身份与资源授权 ADR
 
-- 状态：待组长评审
-- 日期：2026-12-13
+- 状态：已批准并落地（2026-12-14）
+- 日期：2026-12-13（初稿）
 - 背景：2026-12-13 首轮验收确认 `GET /api/v1/practice/history` 与
   `GET /api/v1/analytics/student/{studentId}` 按路径/查询参数直接取数，**不校验调用者归属**；
   `POST /api/v1/practice/grade` 仅校验会话所属学生与请求 `studentId` 一致，属于「自报身份」而非认证。
@@ -64,8 +64,9 @@
 | --- | --- |
 | `POST /auth/login`、`GET /auth/me` | 已上线 |
 | 练习/考试 7 个接口 | 已接入 token 校验（401/403/200） |
-| `GET /analytics/student/{studentId}` | 组长已批准接入，待学情领域落地 |
-| 助教会话 4 个接口 | 待承丞接入（复用同一 shared 依赖） |
+| `GET /analytics/student/{studentId}` | 已接入 token 校验（401/403/200） |
+| 助教会话 4 个接口 | 已接入 token 校验（401/403/200，复用同一 shared 依赖） |
 
-历史 GAP-01 证据不改写；学情接入后另建当日验收记录标注 401/403/200 三态结果。
+历史 GAP-01 证据不改写；学情/助教接入后的 401/403/200 三态结果另建当日验收记录
+（`acceptance/20261215-auth-landing/evidence/analytics-teaching-auth.json`）。
 缓存策略：本次不做 token 缓存（先保证语义），TTL/撤销/降级另行评估。
