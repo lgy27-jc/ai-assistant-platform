@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # 绝对阈值之上再按最高分比例筛选；仅助教使用，换语料/embedding 需重测
     teaching_relative_score_floor: float = 0.84
     faq_score_threshold: float = 0.5
+    # 服务启动即在后台预热助教模型（把首次加载从「第一问」挪到启动时）。
+    # 默认关闭：测试/部署/只看接口的启动不该无条件占约 0.75GB 内存；
+    # 本地想「服务一起来模型就在加载」就在 .env 里设 TEACHING_WARMUP_ON_STARTUP=true
+    teaching_warmup_on_startup: bool = False
 
     # ---- 业务规则（需求 9.1.3 / FR-040 / FR-024）----
     practice_daily_limit: int = 2
