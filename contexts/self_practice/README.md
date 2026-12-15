@@ -63,7 +63,8 @@ application 只依赖 `self_practice.domain`（含端口与仓储 DTO），infra
    超限直接抛 `QuotaExceededError`（HTTP 429 / 42900），不调用 LLM。
    只有出题成功才落库，失败不占次数。
 3. **题目重编号**：落库前统一改为 `{practiceId}-{两位序号}`。
-4. **固定 100 分制**：用 `shared.common.util.scoring.allocate_points_for_types` 赋分；
+4. **固定 100 分制**：`self_practice.domain.points.assign_points` 按题型权重分配**整数**分值，
+   题型小计用最大余数法取整，题型内余数从前往后每题 +1，总分仍精确等于 100；
    章节考试 20/5/1/1 → 2/8/10/10；缺代码题型时权重自动重分配。
 5. **提交幂等**：`in_progress → submitting` 原子抢占提交锁（lease 默认 600 秒）；
    成功置 `submitted`，失败/异常释放回 `in_progress`；活跃锁内重复提交、

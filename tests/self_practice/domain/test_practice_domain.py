@@ -88,6 +88,27 @@ def test_assign_points_keeps_total_100_with_and_without_code():
     assert total_points(no_code) == pytest.approx(100.0)
 
 
+@pytest.mark.parametrize(
+    "types",
+    [
+        ["indefinite"] * 10 + ["essay"] * 3 + ["code"] + ["scenario"],
+        ["indefinite"] * 10 + ["essay"] * 3 + ["scenario"],
+        ["indefinite"] * 12 + ["essay"] * 4 + ["code"] + ["scenario"],
+        ["indefinite"] * 12 + ["essay"] * 4 + ["scenario"],
+        ["indefinite"] * 15 + ["essay"] * 5 + ["code"] + ["scenario"],
+        ["indefinite"] * 15 + ["essay"] * 5 + ["scenario"],
+        ["indefinite"] * 20 + ["essay"] * 5 + ["code"] + ["scenario"],
+        ["indefinite"] * 20 + ["essay"] * 5 + ["scenario"],
+    ],
+)
+def test_assign_points_are_integers_and_sum_to_100(types):
+    questions = [_question(QuestionType(name)) for name in types]
+    assign_points(questions, total=100.0)
+
+    assert all(q.points > 0 and float(q.points).is_integer() for q in questions)
+    assert total_points(questions) == pytest.approx(100.0)
+
+
 def test_reference_text_for_each_type():
     indefinite = _question(
         QuestionType.INDEFINITE,
