@@ -234,7 +234,7 @@ class ToolSession:
             }
         self.table = choice_table(
             "course",
-            ((c.courseId, c.title, c.description) for c in listing.items),
+            ((c.courseId, c.title, None) for c in listing.items),
             direction_id=self.focus.directionId,
             job_id=self.focus.jobId,
         )

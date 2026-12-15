@@ -133,6 +133,7 @@ class Conversation(Value):
 
 
 class Contact(Value):
+    name: str | None = Field(default=None, repr=False)
     phone: str | None = Field(default=None, repr=False)
     wechat: str | None = Field(default=None, repr=False)
 

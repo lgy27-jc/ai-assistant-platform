@@ -27,13 +27,13 @@ function salesOptions(table, active) {
     ${table.rows.map((row, index) => `<li>
       <button type="button" data-action="select-option" data-index="${index}" ${active ? "" : "disabled"}>
         <strong>${escape(row.number)}. ${escape(row.name)}</strong>
-        ${row.description ? `<small>${escape(row.description)}</small>` : ""}
+        ${table.kind !== "course" && row.description ? `<small>${escape(row.description)}</small>` : ""}
       </button>
     </li>`).join("")}
   </ul>`;
 }
 
-function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded, retryable }, assistantAuthor, active) {
+export function messageMarkup({ role, message, sources, courses, table, faqSources, leadCaptured, handoffRecorded, retryable }, assistantAuthor, active) {
   const isUser = role === "user";
   return `<li class="message ${isUser ? "message-user" : ""}">
     <span class="message-author">${isUser ? "你" : assistantAuthor}</span>
@@ -43,11 +43,8 @@ function messageMarkup({ role, message, sources, courses, table, faqSources, lea
         <ul>${sources.map((source) => `<li>${escape(source.headingPath || source.chapterTitle || source.chapterId)}</li>`).join("")}</ul>
       </div>` : ""}
       ${salesOptions(table, active)}
-      ${courses?.length && table?.kind !== "course" ? `<ul class="course-suggestions">
-        ${courses.map((course) => `<li><strong>${escape(course.title)}</strong>
-          ${course.description ? `<p>${escape(course.description)}</p>` : ""}
-          ${course.durationMinutes ? `<p>${escape(course.durationMinutes)} 分钟</p>` : ""}
-        </li>`).join("")}
+      ${courses?.length > 1 && !table ? `<ul class="course-suggestions">
+        ${courses.map((course) => `<li><strong>${escape(course.title)}</strong></li>`).join("")}
       </ul>` : ""}
       ${faqSources?.length ? `<p class="sources">参考资料 · ${escape(faqSources.join("、"))}</p>` : ""}
       ${leadCaptured ? '<p class="sources">联系方式已登记</p>' : ""}

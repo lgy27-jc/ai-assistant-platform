@@ -9,12 +9,15 @@ from contexts.sales_assistant.application.agent import (
     Plan,
     agent_policy,
 )
+from contexts.sales_assistant.application.choices import choice_rows
 from contexts.sales_assistant.application.tools import ToolSession
-from contexts.sales_assistant.domain.models import ChatResult, ChatTurn
+from contexts.sales_assistant.domain.models import ChatResult, ChatTurn, CourseInfo
 from contexts.sales_assistant.domain.ports import Catalog, ConversationRepository, FaqSearch
 from contexts.sales_assistant.domain.rules import (
+    CONTACT_EXAMPLE_PHONE,
     confirms_registration,
     contact_from,
+    name_key,
     redact_contacts,
     registration_contact,
     requests_human_support,
@@ -24,6 +27,21 @@ from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
 COURSE_SYNC_NOTICE = "课程信息稍后同步"
+CONTACT_INVITATION = (
+    "如需顾问帮您选课，可以留下姓氏和手机号或微信号。\n"
+    f"例如「刘先生/女士，{CONTACT_EXAMPLE_PHONE}」。"
+)
+
+
+def _course_selection(course: CourseInfo) -> str:
+    title = f"《{course.title}》"
+    if course.durationMinutes is None or course.durationMinutes <= 0:
+        return f"您选的是{title}。您想先了解这门课的哪些内容？"
+    hours, minutes = divmod(course.durationMinutes, 60)
+    duration = f"{hours} 小时" if hours else ""
+    if minutes:
+        duration = f"{duration} {minutes} 分钟".strip()
+    return f"{title}共 {duration}。\n您想先了解课程内容，还是估算一下多久能学完？"
 
 
 class SalesService:
@@ -79,10 +97,10 @@ class SalesService:
             # 只降级已经执行并核实的工具结果。没有登记决定时不凭手机号补办留资。
             if tools.handoff_recorded and not tools.support_provided:
                 tools.call(Plan(action="human"))
-            if tools.table:
+            if len(tools.courses) == 1:
+                response = Answer(answer=_course_selection(tools.courses[0]))
+            elif tools.table:
                 response = Answer(answer="请从下表选择您想了解的项目。")
-            elif tools.courses:
-                response = Answer(answer="已查到课程，您可以查看课程详情。")
             elif tools.pending_contact or tools.support_provided:
                 response = Answer(answer="")
             elif tools.faq_unavailable or tools.course_not_found or tools.selection_expired:
@@ -107,7 +125,7 @@ class SalesService:
 
     @staticmethod
     def _course_answer(tools: ToolSession, observations: list[dict]) -> Answer | None:
-        """用同一组已核实的课程生成文字和卡片，课时估算等问题继续由模型答复。"""
+        """列表和选课只做引导，内容追问交给模型根据本轮核实的详情回答。"""
         if not observations or tools.pending_contact:
             return None
         last = observations[-1]
@@ -124,19 +142,20 @@ class SalesService:
             "course_detail",
         }:
             return None
-        answer = f"为您找到 {len(courses)} 门课程"
-        # 长列表在表格中展示，给课时、操作提示和邀约预留字数。
-        titles = "、".join(f"《{course.title}》" for course in courses)
-        if len(titles) <= 400:
-            answer += titles if len(courses) == 1 else f"，分别是{titles}"
-        if len(courses) == 1 and courses[0].durationMinutes:
-            answer += f"，共 {courses[0].durationMinutes} 分钟"
-        answer += "。"
-        if tools.table:
-            answer += "请从下表选择您想了解的课程。"
+        if len(courses) > 1:
+            answer = f"共找到 {len(courses)} 门课程。请点击下表中的课名，或直接回复序号。"
+        else:
+            course = courses[0]
+            text = name_key(tools.turn.message).strip("《》")
+            if (
+                last["tool"] in {"course_detail", "choose"}
+                and not tools.turn.selection
+                and not text.isdecimal()
+                and text not in {name_key(course.title), name_key(course.courseId)}
+            ):
+                return None
+            answer = _course_selection(course)
         invite = tools.can_invite_contact and not tools.catalog_degraded
-        if invite:
-            answer += "如果想让顾问帮您推荐，也可以留下您的手机号或微信哦。"
         return Answer(answer=answer, invited_contact=invite)
 
     def _reply_text(self, tools: ToolSession, response: Answer) -> tuple[str, bool]:
@@ -156,8 +175,6 @@ class SalesService:
                 else "暂时没有找到匹配的课程。"
             )
             invited_contact = tools.can_invite_contact
-            if invited_contact:
-                answer += "您可以留下手机号或微信，方便顾问帮您查找。"
         elif tools.faq_unavailable:
             answer = "暂时无法核实这项信息，请稍后重试或联系人工顾问。"
             invited_contact = False
@@ -176,6 +193,9 @@ class SalesService:
             raise LLMUnavailableError()
         if tools.catalog_degraded and COURSE_SYNC_NOTICE not in answer:
             answer = f"{COURSE_SYNC_NOTICE}。{answer}"
+        # 只在模型输出通过联系方式校验后追加固定示例，不给模型生成的号码放行。
+        if invited_contact:
+            answer += f"\n{CONTACT_INVITATION}"
         return answer, invited_contact
 
     def _act(self, tools: ToolSession, dialog: dict) -> tuple[Plan, list[dict]]:
@@ -185,6 +205,13 @@ class SalesService:
         text = dialog["question"]
         if text.isdecimal() and len(text) <= 4 and tools.option_table:
             return Plan(action="respond"), [tools.call(Plan(action="choose", number=int(text)))]
+        if tools.option_table and tools.option_table.kind == "course":
+            rows = choice_rows(
+                tools.option_table, item_id=None, number=None, name=text.strip("《》")
+            )
+            if len(rows) == 1:
+                choice = Plan(action="choose", item_id=rows[0].itemId)
+                return Plan(action="respond"), [tools.call(choice)]
         if text.isascii() and text.isdecimal() and 16 <= len(text) <= 64:
             return Plan(action="respond"), [tools.call(Plan(action="course_detail", course=text))]
         observations: list[dict] = []
