@@ -247,8 +247,8 @@ export function mountAnalytics(container, api) {
         if (target.closest('[data-action="reload-paper"]')) switchView("paper");
       });
       switchView(hasChapters ? "chapters" : "paper");
-    } catch (failure) {
-      if (content.isConnected) content.innerHTML = notice(failure.message, "error") + retry("reload");
+    } catch {
+      if (content.isConnected) content.innerHTML = notice("暂时无法加载学情分析，请稍后重试。") + retry("reload");
     }
   }
 

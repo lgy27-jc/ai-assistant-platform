@@ -63,6 +63,7 @@ for (const mode of ["practice", "chapter_exam"]) {
       purchasedCourses: async () => ({ courses: [{ courseId: "c1", title: "测试课程" }] }),
       availableVideos: async () => ({ videos: [{ videoId: "v1", chapterId: "ch1", durationSeconds: 3000 }] }),
       unfinished: async () => ({ sessions: [] }),
+      resume: async practiceId => ({ practiceId, sessionType: mode, questions: [question] }),
       [mode === "practice" ? "generatePractice" : "generateExam"]: async () =>
         ({ practiceId: "p" + ++generated, questions: [question] }),
       grade: async () => ({ totalScore: 85, results: [item] }),
@@ -88,14 +89,27 @@ for (const mode of ["practice", "chapter_exam"]) {
       await ui.submit(".answer-form");
       assert.equal(ui.focused, true);
       assert.match(ui.content.innerHTML, /题干.*我的解法.*解析内容.*查看作答历史/s);
+      assert.match(ui.content.innerHTML, /data-action="back">返回/);
+      assert.doesNotMatch(ui.content.innerHTML, /查看学情|#center\/analytics/);
     }
     await ui.open();
     await ui.click("choose-course", { index: "0" });
     if (mode === "practice") ui.select();
     await finish();
+    await ui.click("back");
+    checkStart();
+    assert.equal(generated, 1);
+    await finish();
     await ui.click("history");
     checkTabs("history");
     assert.match(ui.content.innerHTML, /history-list/);
+    await ui.click("resume", { id: "unfinished" });
+    ui.answer();
+    await ui.submit(".answer-form");
+    await ui.click("back");
+    checkTabs("history");
+    assert.match(ui.content.innerHTML, /history-list/);
+    assert.equal(generated, 2);
     await ui.click("review", { id: "p1" });
     checkTabs("history");
     assert.match(ui.content.innerHTML, /返回作答历史.*上次作答/s);
@@ -108,6 +122,6 @@ for (const mode of ["practice", "chapter_exam"]) {
     await finish();
     await ui.open();
     checkStart();
-    assert.equal(generated, 3);
+    assert.equal(generated, 4);
   });
 }

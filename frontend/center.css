@@ -425,8 +425,15 @@
 .history-body h2 { margin-bottom: 14px; }
 .history-body h2 .icon, .analytics-panel h2 .icon { color: var(--accent); }
 .history-body .empty-state { line-height: 1.8; padding-top: 3px; }
-.conversation-choice { border-radius: 4px 10px 10px 4px; }
+.conversation-list li { display: grid; grid-template-columns: minmax(0, 1fr) 40px; border-radius: 4px 10px 10px 4px; background: white; }
+.conversation-choice { border-radius: 4px 0 0 4px; }
 .conversation-choice small { font-size: 12px; }
+.conversation-remove { display: grid; place-items: center; border: none; border-radius: 0 10px 10px 0; color: var(--muted); background: transparent; }
+.conversation-remove .icon { width: 17px; height: 17px; }
+.conversation-choice:is(:hover, [aria-pressed="true"]) + .conversation-remove { background: #eef3fd; }
+.conversation-list .conversation-remove:is(:hover, :focus-visible) { color: var(--danger); background: var(--danger-tint); }
+.remove-dialog .remove-title { font-weight: 700; overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
+.remove-dialog [role="status"]:empty { display: none; }
 .pagination .button { padding-inline: 7px; }
 
 .choice { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; overflow-wrap: anywhere; }

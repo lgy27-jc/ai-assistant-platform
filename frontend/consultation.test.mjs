@@ -15,6 +15,25 @@ test("小聪的候选表只列课名和序号，旧接口返回的简介也不�
   assert.match(messageMarkup(reply, "小聪助手", false), /disabled/);
 });
 
+test("小聪的方向、分类和课程都只折叠第六项起的选项，保留原表索引", () => {
+  const rows = Array.from({ length: 7 }, (_, i) => ({ number: i + 1, name: "选项" + (i + 1) }));
+  for (const kind of ["direction", "job", "course"]) {
+    const reply = { message: "请选择", table: { kind, rows: rows.slice(0, 5) } };
+    assert.doesNotMatch(messageMarkup(reply, "小聪", true), /<details/);
+    reply.table.rows = rows;
+    const html = messageMarkup(reply, "小聪", true);
+    const [first, rest] = html.split('<details class="more-options">');
+    assert.equal(first.match(/data-index=/g).length, 5);
+    assert.doesNotMatch(first, /选项6/);
+    assert.match(rest, /展开剩余 2 项.*收起.*data-index="5".*6\. 选项6.*data-index="6".*7\. 选项7/s);
+    assert.doesNotMatch(rest, /disabled/);
+    assert.equal(messageMarkup(reply, "小聪", false).match(/disabled/g).length, 7);
+  }
+  const courses = rows.slice(0, 6).map(row => ({ title: row.name }));
+  const legacy = messageMarkup({ courses }, "小聪", true);
+  assert.match(legacy, /选项5.*展开剩余 1 项.*选项6/s);
+});
+
 test("选课和内容追问只显示本轮答复，不重复追加单课卡片", () => {
   const courses = [{ title: "算力架构", durationMinutes: 543, description: "介绍 GPU 和 NPU。" }];
   const selection = messageMarkup({ message: "《算力架构》共 9 小时 3 分钟。", courses }, "小聪助手");

@@ -19,7 +19,7 @@ from contexts.sales_assistant.domain.models import (
     Job,
 )
 from contexts.sales_assistant.domain.ports import Catalog, FaqSearch
-from contexts.sales_assistant.domain.rules import name_key, redact_contacts
+from contexts.sales_assistant.domain.rules import name_key, redact_contacts, requests_all_courses
 from shared.common.exception import ExternalServiceError
 
 
@@ -202,8 +202,23 @@ class ToolSession:
         return {"status": status, "degraded": self.catalog_degraded, "courses": []}
 
     def list_courses(self, _plan: Plan) -> dict:
-        self._select_category()
-        return self._present(self.catalog.lookup(None))
+        if requests_all_courses(self.turn.message):
+            self._select_category()
+            return self._present(self.catalog.lookup(None))
+
+        if self.turn.direction or self.turn.job:
+            return self.list_catalog(
+                Plan(action="catalog", direction=self.turn.direction, job=self.turn.job)
+            )
+        # 按当前目录重新校验会话中的选择。分类下架后退回仍然有效的上一级。
+        tree, degraded = self._load_tree()
+        direction = tree.direction(self.focus.directionId)
+        if direction is None:
+            return self.list_catalog(Plan(action="catalog"))
+        job = next((job for job in direction.jobs if job.id == self.focus.jobId), None)
+        if job is None:
+            return self._list_jobs(direction, degraded=degraded)
+        return self._list_courses(direction, job, degraded=degraded)
 
     def _present(
         self, listing: CatalogCourses, *, degraded: bool = False, search: bool = False

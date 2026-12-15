@@ -42,7 +42,9 @@ async function request(path, { body, accessToken } = {}) {
     const unauthorized = response.status === 401 || (accessToken &&
       ([20003, 20081].includes(Number(payload?.code)) ||
        /未登[录陆]|请(重新|先)?登[录陆]|登[录陆].{0,5}(过期|失效)|token.{0,12}(过期|无效|失效)/i.test(message)));
-    const reason = response.status >= 500 || !message ? "课程服务暂时不可用，请稍后重试。" : message;
+    const reason = unauthorized ? "登录已过期，请重新登录。"
+      : body && response.status < 500 ? "未能登录，请检查账号和密码或稍后重试。"
+        : "课程服务暂时不可用，请稍后重试。";
     throw Object.assign(new Error(reason), { unauthorized });
   }
   return payload;
@@ -52,7 +54,7 @@ export async function login(mobile, password) {
   const result = await request("/educenter/member/login", { body: { mobile, password } });
   const value = result.data?.token ?? result.token ??
     (typeof result.data === "string" ? result.data : "");
-  if (typeof value !== "string" || !value.trim()) throw new Error("登录接口未返回有效令牌。");
+  if (typeof value !== "string" || !value.trim()) throw new Error("未能登录，请稍后重试。");
   return value.trim();
 }
 

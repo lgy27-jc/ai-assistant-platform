@@ -99,6 +99,29 @@ def turn(message, *, window="w1", key=None, selection=None):
     )
 
 
+def test_browsing_rechecks_previous_job_and_direction(demo_db):
+    app = service(demo_db)
+    app.chat(turn("Python 后端工程师"))
+    updated = Direction(id="backend", name="后端开发", jobs=(Job(id="new", name="新分类"),))
+    app.catalog.tree = CourseTree(directions=(updated,))
+    jobs = app.chat(turn("有什么课程？"))
+    assert jobs.direction == "后端开发" and jobs.job is None and jobs.courses == ()
+    assert jobs.table.kind == "job" and [row.name for row in jobs.table.rows] == ["新分类"]
+    app.catalog.tree = CourseTree(directions=(Direction(id="other", name="新方向"),))
+    fresh = app.chat(turn("有哪些课？"))
+    assert fresh.direction is fresh.job is None
+    assert fresh.table.kind == "direction" and fresh.table.rows[0].name == "新方向"
+
+
+def test_model_list_request_for_current_direction_does_not_reset_it(demo_db):
+    app = service(demo_db)
+    app.chat(turn("后端开发"))
+    app.agent.llm = FakeLLMAdapter(['{"action":"list_courses"}', '{"action":"respond"}'])
+    reply = app.chat(turn("这个方向的所有课程都能给我看看吗？"))
+    assert reply.direction == "后端开发" and reply.job is None
+    assert reply.courses == () and reply.table.kind == "job"
+
+
 @pytest.mark.parametrize("method", ("number", "name", "click"))
 def test_fifth_course_selection_uses_displayed_snapshot(demo_db, method):
     app = service(demo_db)

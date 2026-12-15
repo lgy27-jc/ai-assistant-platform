@@ -1,3 +1,4 @@
+import { userMessage } from "./api.js";
 import { purchasedCourseCover } from "./course-cover.js";
 import { practiceDrafts } from "./practice-draft.js";
 import { durationText, practiceChapters, practiceSelection } from "./practice-selection.js";
@@ -181,7 +182,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
 
   function startAnswering(attempt, answers = new Map(), activeQuestion = 0) {
     historyRequest++;
-    view = { kind: "answer", attempt, answers, activeQuestion };
+    view = { kind: "answer", attempt, answers, activeQuestion, returnTo: view.kind };
     taskError = "";
     saveProgress();
   }
@@ -206,7 +207,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         Math.min(draft.activeQuestion, paper.questions.length - 1),
       );
     } catch (failure) {
-      unfinishedError = failure.message;
+      unfinishedError = userMessage(failure, "未能恢复原试卷，请重试。");
     } finally {
       busy = "";
       render();
@@ -397,7 +398,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     <div class="button-row result-actions">
       <button type="button" class="button primary" data-action="reset">再做一套</button>
       <button type="button" class="button secondary" data-action="history">查看作答历史</button>
-      <a href="#center/analytics" class="button secondary">查看学情</a>
+      <button type="button" class="button secondary" data-action="back">返回</button>
     </div>`;
   }
 
@@ -407,7 +408,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       <h2 tabindex="-1">${escape(attempt.courseTitle)} · ${title}</h2>
       <button type="button" class="button secondary" data-action="pause" ${busy ? "disabled" : ""}>保存并退出</button>
     </div>
-      ${attempt.warnings?.length ? notice(attempt.warnings.join(" ")) : ""}
+      ${attempt.warnings?.length ? notice("部分视频的课件不完整，已用其余视频生成题目。") : ""}
       <form class="answer-form">
         <div class="question-deck">
           ${questionNav(attempt.questions, activeQuestion, answers)}
@@ -553,7 +554,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     } catch (failure) {
       if (request !== loadRequest) return;
       loadStatus = "error";
-      loadError = failure.message;
+      loadError = userMessage(failure, "暂时无法加载课程，请稍后重试。");
     }
     render();
   }
@@ -569,10 +570,13 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       const result = byChapter
         ? await api.generateExam(courseId, courseTitle, course.chapterId, selected)
         : await api.generatePractice(courseId, selected);
-      if (!result.questions?.length) throw new Error("后端未生成可用题目，请检查课件后重试。");
+      if (!Array.isArray(result.questions) || !result.questions.length) {
+        taskError = "暂时无法生成题目，请稍后重试。";
+        return;
+      }
       startAnswering({ ...result, courseTitle });
     } catch (failure) {
-      taskError = failure.message;
+      taskError = userMessage(failure, "暂时无法生成题目，请稍后重试。");
     } finally {
       busy = "";
       render();
@@ -599,12 +603,15 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       const items = results.map(item => ({
         ...questions.get(item.questionId), ...item, answer: answers.get(item.questionId),
       }));
-      view = { kind: "result", result: { ...summary, courseTitle: attempt.courseTitle, items }, activeQuestion: 0 };
+      view = {
+        kind: "result", result: { ...summary, courseTitle: attempt.courseTitle, items },
+        activeQuestion: 0, returnTo: view.returnTo,
+      };
       drafts.remove(attempt.practiceId);
       unfinishedRequest++;
       unfinished = unfinished.filter(item => item.practiceId !== attempt.practiceId);
     } catch (failure) {
-      taskError = failure.message;
+      taskError = userMessage(failure, "暂时无法提交答案，请稍后重试。");
     } finally {
       busy = "";
       render();
@@ -624,7 +631,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     } catch (failure) {
       if (request !== historyRequest) return;
       historyStatus = "error";
-      historyError = failure.message;
+      historyError = userMessage(failure, "暂时无法加载作答历史，请稍后重试。");
     }
     render();
   }
@@ -657,7 +664,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       reviewError = "";
     } catch (failure) {
       if (request !== reviewRequest) return;
-      reviewError = notice(failure.message, "error");
+      reviewError = notice(userMessage(failure, "暂时无法读取批改详情，请稍后重试。"));
     }
     render();
   }
@@ -760,8 +767,13 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         case "reload-unfinished": void loadUnfinished(); break;
         case "practice":
         case "pause":
+        case "back":
         case "reset":
           if (busy) break;
+          if (button.dataset.action === "back" && view.returnTo === "history") {
+            showHistory();
+            break;
+          }
           saveProgress();
           returnToPractice();
           render();

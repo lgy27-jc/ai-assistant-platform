@@ -1,5 +1,5 @@
 import { purchasedCourseCover } from "./course-cover.js";
-import { courseDuration, empty, escape, icon, notice, retry, workspace } from "./ui.js";
+import { courseDuration, empty, enableBackdropClose, escape, icon, notice, retry, workspace } from "./ui.js";
 
 function courseCard(course, index, baseUrl) {
   const details = [
@@ -51,7 +51,7 @@ export function mountMyCourses(container, api, baseUrl) {
       <a href="#courses">购买课程 ${icon("arrow")}</a>
     </div>
     <div class="owned-list"></div>
-    <dialog class="owned-dialog" aria-labelledby="owned-title">
+    <dialog class="owned-dialog" aria-labelledby="owned-title" closedby="any">
       <header>
         <h2 id="owned-title"></h2>
         <form method="dialog"><button class="button secondary" aria-label="关闭课程目录">${icon("close")}</button></form>
@@ -61,6 +61,7 @@ export function mountMyCourses(container, api, baseUrl) {
   const list = container.querySelector(".owned-list");
   const count = container.querySelector(".owned-count");
   const dialog = container.querySelector(".owned-dialog");
+  enableBackdropClose(dialog);
   const lessons = dialog.querySelector(".owned-lessons");
   let purchased = [];
   let current;
@@ -77,8 +78,8 @@ export function mountMyCourses(container, api, baseUrl) {
         ? `<ul class="owned-grid">${purchased.map((course, index) => courseCard(course, index, baseUrl)).join("")}</ul>`
         : `<div class="owned-empty">${icon("library")}<p>还没有购买课程</p>
             <a class="button primary" href="#courses">去选课 ${icon("arrow")}</a></div>`;
-    } catch (error) {
-      if (list.isConnected) list.innerHTML = notice(error.message, "error") + retry("reload-courses");
+    } catch {
+      if (list.isConnected) list.innerHTML = notice("暂时无法加载已购课程，请稍后重试。") + retry("reload-courses");
     }
   }
 
@@ -94,8 +95,8 @@ export function mountMyCourses(container, api, baseUrl) {
       if (id !== request || !dialog.open) return;
       const description = course.description ? `<p class="subtle">${escape(course.description)}</p>` : "";
       lessons.innerHTML = description + lessonList(result.videos ?? []);
-    } catch (error) {
-      if (id === request && dialog.open) lessons.innerHTML = notice(error.message, "error") + retry("reload-lessons");
+    } catch {
+      if (id === request && dialog.open) lessons.innerHTML = notice("暂时无法加载课时，请稍后重试。") + retry("reload-lessons");
     }
   }
 
