@@ -14,7 +14,6 @@ __all__ = ["app", "client", "db_engine", "db_session", "fake_llm", "isolated_run
 @pytest.fixture(autouse=True)
 def sales_runtime(isolated_runtime, monkeypatch):
     monkeypatch.setenv("COURSE_API_BASE_URL", "")
-    monkeypatch.setenv("SALES_SUPPORT_PHONE", "123456789")
     monkeypatch.setenv("SALES_FAQ_MODE", "markdown")
     monkeypatch.setenv("DOMAIN_AUTO_MOUNT", "true")
     agent_policy.cache_clear()

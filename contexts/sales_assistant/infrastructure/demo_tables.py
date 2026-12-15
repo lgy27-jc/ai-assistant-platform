@@ -1,4 +1,4 @@
-"""SQLite 演示专用，正式迁移由组长确认。
+"""售前咨询 SQLite 表。沿用已部署的表名以保留历史记录。
 
 单独维护元数据，避免更改共享模型、启动建表或生产 Alembic 的表集。
 """
@@ -6,10 +6,12 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from shared.infrastructure.db.base import utcnow
+
+DEMO_REP_IDS = ("sales_demo_a", "sales_demo_b")
 
 
 class DemoBase(DeclarativeBase):
@@ -26,7 +28,7 @@ class SalesWindow(DemoBase):
 
 
 class SalesTurn(DemoBase):
-    # SQLite 演示专用，正式迁移由组长确认。复合主键约束同一窗口的消息重发。
+    # 复合主键约束同一窗口的消息重发。
     __tablename__ = "sales_demo_turn"
 
     conversation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -55,6 +57,7 @@ class LeadTouch(DemoBase):
     direction: Mapped[str | None] = mapped_column(String(64))
     job: Mapped[str | None] = mapped_column(String(64))
     course_id: Mapped[str | None] = mapped_column(String(64))
+    remark: Mapped[str | None] = mapped_column(Text)
     wechat_conflict_lead_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

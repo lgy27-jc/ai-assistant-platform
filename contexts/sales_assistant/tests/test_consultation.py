@@ -199,11 +199,13 @@ def test_switch_uses_displayed_job_ids_even_when_catalog_changes(demo_db, legacy
 
 def test_history_is_bounded_redacted_and_shared_by_planner_and_responder(demo_db, monkeypatch):
     from contexts.sales_assistant.infrastructure import repositories
+    from contexts.sales_assistant.infrastructure.faq import MarkdownFaq
 
     # 模拟多次提交落在同一数据库时间精度内，问答仍须按轮次配对。
     now = repositories.utcnow()
     monkeypatch.setattr(repositories, "utcnow", lambda: now)
     app = service(demo_db)
+    app.faq = MarkdownFaq()
     app.agent.policy = app.agent.policy.model_copy(update={"history_turns": 2})
     app.chat(turn("你好"))
     app.chat(turn("我的手机号是13800008123"))
@@ -251,9 +253,9 @@ def test_unmatched_lookup_replaces_previous_course_results(demo_db, no_match, de
 
     assert result.courses == () and result.table is None
     assert "暂时没有找到匹配的课程" in result.answer
-    assert ("姓氏" in result.answer) is not declined
+    assert ("填写联系方式" in result.answer) is not declined
     assert ("手机号或微信号" in result.answer) is not declined
-    assert ("刘先生/女士，17700000000" in result.answer) is not declined
+    assert "17700000000" not in result.answer
     assert SalesRepository(demo_db).load("w1", "visitor").focus.lastTableId is None
 
 
@@ -268,10 +270,12 @@ def test_single_course_includes_intro_and_its_own_invitation(demo_db, method):
     )
     app.catalog.items = (*app.catalog.items[:4], course)
     listing = app.chat(turn("Python 后端工程师"))
-    assert "5 门" in listing.answer and course.title not in listing.answer
+    assert "「Python 后端工程师」有 5 门课程" in listing.answer
+    assert course.title not in listing.answer and course.description not in listing.answer
+    assert listing.courses[-1] == course
     assert listing.table.rows[-1].name == course.title
     assert all(row.description is None for row in listing.table.rows)
-    assert "刘先生/女士，17700000000" in listing.answer
+    assert "填写联系方式" in listing.answer and "17700000000" not in listing.answer
 
     selection = Selection(tableId=listing.table.tableId, itemId=course.courseId)
     app.agent.llm.calls.clear()
@@ -283,11 +287,13 @@ def test_single_course_includes_intro_and_its_own_invitation(demo_db, method):
     )
     assert app.agent.llm.calls == []
     assert selected.table is None and selected.courses == (course,)
+    assert selected.answer.startswith(f"好呀，我们来看看《{course.title}》。")
     assert selected.answer.count(course.title) == 1
     assert "1 门课程" not in selected.answer
-    assert "9 小时 3 分钟" in selected.answer and course.description in selected.answer
+    assert "9 小时 3 分钟" not in selected.answer and course.description in selected.answer
+    assert selected.courses[0].durationMinutes == 543
     assert selected.answer.count("手机号或微信号") == 1 and not selected.leadCaptured
-    assert "17700000000" not in selected.answer  # 上一条已给填写示例
+    assert "17700000000" not in selected.answer  # 邀请使用表单，无示例号码
     reply = app.chat(turn("课程内容"))
     assert reply.courses == (course,) and reply.answer == course.description
 
@@ -303,7 +309,7 @@ def test_single_course_without_duration_and_direct_query(demo_db):
     assert app.chat(message) == selected
     assert course.title in selected.answer and course.description in selected.answer
     assert "分钟" not in selected.answer and "小时" not in selected.answer
-    assert "手机号或微信号" in selected.answer and not selected.leadCaptured
+    assert "手机号或微信号" not in selected.answer and not selected.leadCaptured
     assert "手机号" not in app.chat(turn("查课 数据建模")).answer
     assert app.chat(turn("刘先生，13800008811")).leadCaptured
     assert demo_db.scalars(select(LeadTouch)).one().course_id == course.courseId
@@ -324,6 +330,14 @@ def test_course_invitation_is_per_course_and_respects_decline(demo_db):
     declined = app.chat(turn("3"))
     assert "实战课程 3" in declined.answer and "手机号" not in declined.answer
     assert not demo_db.scalars(select(Lead)).all()
+
+
+def test_missing_advisor_phone_does_not_request_visitor_contact(demo_db):
+    app = service(demo_db)
+    app.agent.policy = app.agent.policy.model_copy(update={"support_phone": None})
+    reply = app.chat(turn("我要联系顾问"))
+    assert reply.answer == "暂时无法提供顾问电话，您可以继续在这里咨询。"
+    assert not reply.canLeaveContact and not reply.leadCaptured
 
 
 def test_decline_uses_configured_advisor_phone_without_requesting_a_callback(demo_db):
@@ -355,25 +369,47 @@ def test_decline_with_a_separate_question_still_answers_it(demo_db):
     assert app.repository.load("w1", "visitor").focus.declinedContact
 
 
+def test_multiple_courses_point_to_all_materials_without_recommending_one(demo_db):
+    app = service(demo_db)
+    app.catalog.items = tuple(
+        CourseInfo(courseId=f"c_{i}", title=f"Java 第 {i} 讲", description=f"第 {i} 讲的内容。")
+        for i in range(1, 7)
+    )
+    result = app.chat(turn("全部课程"))
+    assert result.answer.startswith("一共有 6 门课程，我帮您整理好啦。")
+    assert "选择这门课" in result.answer
+    assert result.courses == app.catalog.items and len(result.table.rows) == 6
+    assert all(
+        c.title not in result.answer and c.description not in result.answer for c in result.courses
+    )
+    assert all(
+        json.loads(call["prompt"])["phase"] != "recommendation" for call in app.agent.llm.calls
+    )
+
+
 def test_long_course_intro_is_bounded_and_preserves_verified_content(demo_db):
     app = service(demo_db)
     limit = app.agent.policy.course_guide.intro_chars
     description = "掌握数据库基础。" + "模块练习，" * limit + "最后完成项目。学习索引与查询优化。"
     course = CourseInfo(courseId="c_2", title="数据库设计", description=description)
     app.catalog.items = (course,)
+    # 推荐服务超时仍按长度限制保留简介首尾。
+    app.agent.llm = FakeLLMAdapter(
+        ['{"action":"course_detail","course":"数据库设计"}', '{"action":"respond"}']
+    )
     selected = app.chat(turn("查课 数据库设计"))
     intro = selected.answer.split("\n", 1)[1].split("\n\n")[0]
     assert "掌握数据库基础。" in intro and "学习索引与查询优化。" in intro
     assert len(intro) <= limit and selected.courses[0].description == description
-    assert selected.answer.count("手机号或微信号") == 1
+    assert not selected.canLeaveContact
 
 
-def test_missing_intro_still_invites_without_inventing_course_details(demo_db):
+def test_missing_intro_does_not_invent_course_details_or_request_contact(demo_db):
     app = service(demo_db)
     app.catalog.items = (CourseInfo(courseId="c_2", title="数据库设计"),)
     result = app.chat(turn("查课 数据库设计"))
     assert app.agent.policy.course_guide.missing_intro in result.answer
-    assert "手机号或微信号" in result.answer and "分钟" not in result.answer
+    assert "手机号或微信号" not in result.answer and "分钟" not in result.answer
 
 
 def test_specific_course_question_preserves_targeted_answer(demo_db):
@@ -640,4 +676,28 @@ def test_timeout_preserves_only_verified_actions_and_replay(demo_db, lead, phase
         assert len(demo_db.scalars(select(LeadTouch)).all()) == 1
     else:
         assert len(result.table.rows) == len(result.courses) == 5
-        assert "下表" in result.answer
+        assert "点开课名就能看详情" in result.answer and "选择这门课" in result.answer
+
+
+@pytest.mark.parametrize("excerpt", ["毕业后一定能找到工作。", "这门课共 9 小时，售价 100 元。"])
+def test_recommendation_drops_unverified_or_price_and_time_excerpts(demo_db, excerpt):
+    app = service(demo_db)
+    app.catalog.items = (
+        CourseInfo(
+            courseId="c_1",
+            title="数据分析",
+            description="学习数据透视表。这门课共 9 小时，售价 100 元。",
+            durationMinutes=540,
+        ),
+    )
+    app.agent.llm = FakeLLMAdapter(
+        [
+            '{"action":"course_detail","course":"数据分析"}',
+            '{"action":"respond"}',
+            json.dumps({"courseId": "c_1", "excerpt": excerpt}, ensure_ascii=False),
+        ]
+    )
+    result = app.chat(turn("查课 数据分析"))
+    assert result.answer == "我帮您找到了《数据分析》。\n学习数据透视表。"
+    assert result.courses[0].durationMinutes == 540
+    assert json.loads(app.agent.llm.calls[-1]["prompt"])["phase"] == "recommendation"

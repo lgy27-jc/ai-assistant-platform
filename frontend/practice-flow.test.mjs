@@ -8,11 +8,13 @@ import { createPracticeView } from "./practice.js";
 function workspace(t, mount) {
   const events = {};
   const content = { classList: { toggle() {} }, querySelector: () => null };
-  const quota = {
+  const dialog = () => ({
     open: false, addEventListener() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
-  };
+  });
+  const quota = dialog();
+  const confirmation = dialog();
   const tabs = [];
   const root = {
     isConnected: true,
@@ -21,6 +23,7 @@ function workspace(t, mount) {
     querySelector(selector) {
       if (selector === ".practice-content") return content;
       if (selector === ".quota-dialog") return quota;
+      if (selector === ".submit-dialog") return confirmation;
       if (selector === '.workspace-tabs [data-action="history"]') return tabs[1];
       if (selector === ".unfinished") return { replaceChildren() {} };
       if (selector === ".choice-list") return { scrollTop: 0 };
@@ -44,14 +47,16 @@ function workspace(t, mount) {
     },
   };
   const state = {
-    content, tabs, quota,
+    content, tabs, quota, confirmation,
     open() { mount(container); return settle(); },
     click(action, { detail = 1, ...props } = {}) {
       events.click({ detail, target: { closest: () => ({ dataset: { action, ...props } }) } });
       return settle();
     },
     select() { events.change({ target: { name: "videoId", checked: true, value: "v1" } }); },
-    answer() { events.input({ target: { hasAttribute: () => true, dataset: { question: "0" }, value: "我的解法" } }); },
+    answer(question = "0", value = "我的解法") {
+      events.input({ target: { hasAttribute: () => true, dataset: { question }, value } });
+    },
     submit(form) {
       events.submit({ preventDefault() {}, target: { matches: selector => selector === form } });
       return settle();
@@ -140,6 +145,45 @@ for (const mode of ["practice", "chapter_exam"]) {
     assert.doesNotMatch(ui.content.innerHTML, /internal/);
   });
 
+  test(mode + " 提交前确认进度，取消保留答案，失败重试需要再次确认", async t => {
+    const questions = ["q1", "q2"].map(id => ({ id, type: "essay", stem: id, points: 50 }));
+    const grade = t.mock.fn(async () => { throw new Error("offline"); });
+    const ui = practiceView(t, mode, {
+      resume: async practiceId => ({ practiceId, sessionType: mode, questions }),
+      grade,
+    });
+    await ui.open();
+    await ui.click("resume", { id: "p1" });
+    await ui.submit(".answer-form");
+    assert.equal(ui.confirmation.open, false);
+    assert.match(ui.content.innerHTML, /请至少完成一道题/);
+    ui.answer();
+    await ui.submit(".answer-form");
+    assert.equal(ui.confirmation.open, true);
+    assert.match(ui.confirmation.innerHTML, /确认提交答案吗？.*1 题未答.*继续作答.*确认提交/s);
+    await ui.click("cancel-submit");
+    assert.equal(ui.confirmation.open, false);
+    assert.equal(grade.mock.callCount(), 0);
+    ui.answer("1", "补答");
+    await ui.submit(".answer-form");
+    assert.match(ui.confirmation.innerHTML, /已完成全部 2 题/);
+    assert.equal(grade.mock.callCount(), 0);
+    await ui.click("confirm-submit");
+    assert.equal(ui.confirmation.open, false);
+    assert.equal(grade.mock.callCount(), 1);
+    assert.deepEqual(grade.mock.calls[0].arguments, ["p1", [
+      { questionId: "q1", answer: "我的解法" }, { questionId: "q2", answer: "补答" },
+    ]]);
+    assert.match(ui.content.innerHTML, /暂时无法提交答案/);
+    await ui.submit(".answer-form");
+    assert.equal(ui.confirmation.open, true);
+    assert.equal(grade.mock.callCount(), 1);
+    grade.mock.mockImplementation(async () => ({ results: [] }));
+    await Promise.all([ui.click("confirm-submit"), ui.click("confirm-submit")]);
+    assert.equal(grade.mock.callCount(), 2);
+    assert.match(ui.content.innerHTML, /批改结果/);
+  });
+
   test(mode + " 交卷后保留开始练习，回顾归作答历史，再练和重新进入都回到选择页", async t => {
     const question = { id: "q1", type: "essay", stem: "题干", points: 100 };
     const item = { questionId: "q1", score: 85, feedback: "解析内容" };
@@ -168,6 +212,8 @@ for (const mode of ["practice", "chapter_exam"]) {
       assert.match(ui.content.innerHTML, /answer-form/);
       ui.answer();
       await ui.submit(".answer-form");
+      assert.equal(ui.confirmation.open, true);
+      await ui.click("confirm-submit");
       assert.equal(ui.focused, true);
       assert.match(ui.content.innerHTML, /题干.*我的解法.*解析内容.*查看作答历史/s);
       assert.match(ui.content.innerHTML, /data-action="back">返回/);
@@ -187,6 +233,7 @@ for (const mode of ["practice", "chapter_exam"]) {
     await ui.click("resume", { id: "unfinished" });
     ui.answer();
     await ui.submit(".answer-form");
+    await ui.click("confirm-submit");
     await ui.click("back");
     checkTabs("history");
     assert.match(ui.content.innerHTML, /history-list/);

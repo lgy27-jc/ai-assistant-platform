@@ -1,4 +1,4 @@
-"""FAQ 的稀疏检索复用 BM25。RRF 和本地重排为保留方案，未接入接口。"""
+"""保留方案，未接入接口。独立验证售前 FAQ 的 BM25、RRF 与本地精排。"""
 
 import math
 import re
@@ -13,6 +13,7 @@ def _tokens(text: str) -> list[str]:
 
 
 def bm25(query: str, entries: Sequence[FaqEntry], *, limit: int = 5) -> list[int]:
+    """保留方案，未接入接口。稀疏召回返回条目下标。"""
     corpus = [_tokens(f"{entry.question} {entry.answer}") for entry in entries]
     if not corpus:
         return []
@@ -38,6 +39,7 @@ def bm25(query: str, entries: Sequence[FaqEntry], *, limit: int = 5) -> list[int
 
 
 def reciprocal_rank_fusion(*rankings: Sequence[int], k: int = 60) -> list[int]:
+    """保留方案，未接入接口。按相同 FAQ 条目标识合并各路排名。"""
     scores: dict[int, float] = defaultdict(float)
     for ranking in rankings:
         for rank, index in enumerate(dict.fromkeys(ranking), 1):
@@ -52,6 +54,7 @@ def rerank(
     *,
     limit: int = 5,
 ) -> list[FaqEntry]:
+    """保留方案，未接入接口。对合并后的候选问答进行精排。"""
     if not entries:
         return []
     scores = score(query, [f"{entry.question}\n{entry.answer}" for entry in entries])

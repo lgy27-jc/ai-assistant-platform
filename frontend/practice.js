@@ -423,7 +423,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
           <div><span class="subtle" id="answered-count"></span>
             <small class="draft-status ${saved ? "" : "unsaved"}" role="status">${saveStatus()}</small>
           </div>
-          <button class="button primary" type="submit" ${busy ? "disabled" : ""}>${busy === "grading" ? "正在批改…" : "提交作答"}</button>
+          <button class="button primary" type="submit" aria-haspopup="dialog" ${busy ? "disabled" : ""}>${busy === "grading" ? "正在批改…" : "提交作答"}</button>
         </div>
       </form>
     `;
@@ -517,10 +517,13 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     number.focus({ preventScroll: true });
   }
 
+  function answeredCount() {
+    return [...view.answers.values()].filter(answered).length;
+  }
+
   function showAnsweredCount() {
-    const { attempt, answers } = view;
     const node = root?.querySelector("#answered-count");
-    if (node) node.textContent = `已答 ${[...answers.values()].filter(answered).length} / ${attempt.questions.length} 题`;
+    if (node) node.textContent = `已答 ${answeredCount()} / ${view.attempt.questions.length} 题`;
   }
 
   async function loadOptions() {
@@ -565,13 +568,13 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     const dialog = root.querySelector(".quota-dialog");
     const usage = used && limit ? `<span>已用 <strong>${escape(used)} / ${escape(limit)}</strong> 次</span>` : "";
     dialog.innerHTML = `
-      <button class="quota-close" type="button" data-action="dismiss-quota" aria-label="关闭提示">${icon("close")}</button>
+      <button class="dialog-close" type="button" data-action="dismiss-quota" aria-label="关闭提示">${icon("close")}</button>
       <svg class="quota-calendar" viewBox="0 0 240 128" aria-hidden="true"><use href="./assets/practice-calendar.svg#calendar"/></svg>
       <h2 id="quota-title" tabindex="-1" autofocus>今日${title}次数已用完</h2>
       <p id="quota-detail">${usage}<span>明天 <strong>00:00</strong> 恢复</span></p>
-      <div class="quota-actions">
+      <div class="dialog-actions">
         <button type="button" class="button secondary" data-action="dismiss-quota">我知道了</button>
-        <button type="button" class="button quota-history" data-action="quota-history">${icon("history")}查看作答历史</button>
+        <button type="button" class="button dialog-primary" data-action="quota-history">${icon("history")}查看作答历史</button>
       </div>`;
     dialog.showModal();
   }
@@ -604,16 +607,38 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     }
   }
 
-  async function submitAnswers() {
+  function requestSubmission() {
     if (busy || view.kind !== "answer") return;
-    const { attempt, answers } = view;
-    const submitted = [...answers].filter(([, answer]) => answered(answer)).map(([questionId, answer]) => ({ questionId, answer }));
-    if (!submitted.length) {
+    const count = answeredCount();
+    if (!count) {
       taskError = "请至少完成一道题再提交。";
       render();
       root?.querySelector(".question:not([hidden]) [data-question]")?.focus();
       return;
     }
+    const dialog = root.querySelector(".submit-dialog");
+    const total = view.attempt.questions.length;
+    const progress = count === total
+      ? `已完成全部 ${total} 题`
+      : `已答 ${count} / ${total} 题，还有 <strong>${total - count} 题未答</strong>`;
+    dialog.innerHTML = `
+      <button class="dialog-close" type="button" data-action="cancel-submit" aria-label="关闭提示">${icon("close")}</button>
+      <img src="./assets/${byChapter ? "chapter" : "practice"}.svg" width="90" height="76" alt="">
+      <h2 id="submit-title" tabindex="-1" autofocus>确认提交答案吗？</h2>
+      <p id="submit-detail">${progress}<br>提交后将无法修改答案。</p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-action="cancel-submit">继续作答</button>
+        <button type="button" class="button dialog-primary" data-action="confirm-submit">${icon("send")}确认提交</button>
+      </div>`;
+    dialog.showModal();
+  }
+
+  async function submitAnswers() {
+    const dialog = root.querySelector(".submit-dialog");
+    if (!dialog.open || busy || view.kind !== "answer") return;
+    dialog.close();
+    const { attempt, answers } = view;
+    const submitted = [...answers].filter(([, answer]) => answered(answer)).map(([questionId, answer]) => ({ questionId, answer }));
     busy = "grading";
     taskError = "";
     render();
@@ -732,9 +757,11 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       </div>
       <section class="unfinished" aria-label="未提交的练习" hidden></section>
       <div class="practice-content"></div>
-      <dialog class="quota-dialog" aria-labelledby="quota-title" aria-describedby="quota-detail" closedby="any"></dialog>`);
+      <dialog class="practice-dialog quota-dialog" aria-labelledby="quota-title" aria-describedby="quota-detail" closedby="any"></dialog>
+      <dialog class="practice-dialog submit-dialog" aria-labelledby="submit-title" aria-describedby="submit-detail" closedby="any"></dialog>`);
     root = container.firstElementChild;
     enableBackdropClose(root.querySelector(".quota-dialog"));
+    enableBackdropClose(root.querySelector(".submit-dialog"));
     root.addEventListener("input", ({ target }) => {
       if (target.hasAttribute("data-question")) updateAnswer(target);
       if (target.name === "courseSearch") filterCourses(target.value);
@@ -760,7 +787,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     root.addEventListener("submit", (event) => {
       event.preventDefault();
       if (event.target.matches(".practice-options")) void generate();
-      if (event.target.matches(".answer-form")) void submitAnswers();
+      if (event.target.matches(".answer-form")) requestSubmission();
     });
     root.addEventListener("click", ({ target, detail }) => {
       const button = target.closest("button");
@@ -781,6 +808,8 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
           button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
           break;
         case "jump": goToQuestion(Number(button.dataset.index)); break;
+        case "cancel-submit": root.querySelector(".submit-dialog").close(); break;
+        case "confirm-submit": void submitAnswers(); break;
         case "dismiss-quota": root.querySelector(".quota-dialog").close(); break;
         case "quota-history":
           root.querySelector(".quota-dialog").close();

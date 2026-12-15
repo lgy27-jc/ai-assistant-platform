@@ -8,6 +8,14 @@ from shared.infrastructure.llm.fake import FakeLLMAdapter
 def planning_model() -> FakeLLMAdapter:
     def respond(prompt, **_):
         request, _ = json.JSONDecoder().raw_decode(prompt)
+        if request["phase"] == "recommendation":
+            course = request["choices"][0]
+            excerpt = course["intro"].split("。", 1)[0]
+            if "。" in course["intro"]:
+                excerpt += "。"
+            return json.dumps(
+                {"courseId": course["courseId"], "excerpt": excerpt}, ensure_ascii=False
+            )
         output = _decide(request) if request["phase"] == "decision" else _answer(request)
         return json.dumps(output, ensure_ascii=False)
 
@@ -82,9 +90,6 @@ def _answer(req):
         answer = "小聪可以帮您了解课程和报名。您想了解哪个学习方向呢？"
     elif "ready_to_commit" in statuses:
         answer = ""
-    elif "policy_found" in statuses:
-        assert any(item.get("employment_guaranteed") is False for item in observations)
-        answer = "小聪可以帮您了解学习课程，平台不包就业哦。"
     elif "daily_time_required" in statuses:
         answer = "您每天大概能安排多长时间学习呢？"
     elif "course_required" in statuses:
@@ -102,11 +107,9 @@ def _answer(req):
             answer = f"按课程课时估算需要 {item['estimated_days']} 天，不含额外练习。"
         elif item.get("course_minutes") and item["status"] == "found":
             answer = f"这门课共 {item['course_minutes']} 分钟。"
-        if item["tool"] == "faq" and item.get("entries"):
+        if item["tool"] in {"faq", "employment"} and item.get("entries"):
             first = item["entries"][0]["answer"]
             answer = f"小聪帮您查到啦。{first}"
-        if item.get("support_phone"):
-            answer += f"您可以拨打 {item['support_phone']} 联系人工顾问。"
         if item["tool"] == "course_detail" and item.get("course"):
             answer = item["course"].get("description") or "暂时没有查到这门课的简介。"
     return {"answer": answer, "invited_contact": req["can_invite_contact"]}

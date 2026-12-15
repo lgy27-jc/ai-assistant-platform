@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Intent = Literal["direction_guide", "course_intro", "enrollment_faq", "study_faq", "lead_capture"]
 ItemKind = Literal["direction", "job", "course"]
@@ -79,6 +79,50 @@ class ChoiceTable(Value):
     jobId: str | None = None
 
 
+class LeadForm(Value):
+    """访客主动填写的联系方式，仅用于留资，不进入问答上下文。"""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: str | None = Field(None, max_length=64, pattern=r"^\p{L}[\p{L} ·.'’-]*$", repr=False)
+    phone: str | None = Field(None, max_length=32, repr=False)
+    wechat: str | None = Field(None, pattern=r"^[A-Za-z][A-Za-z0-9_-]{5,19}$", repr=False)
+    remark: str | None = Field(None, max_length=2000, repr=False)
+
+    @field_validator("name", "phone", "wechat", "remark", mode="before")
+    @classmethod
+    def clean_fields(cls, value: object) -> object:
+        from contexts.sales_assistant.domain.rules import clean_text
+
+        return (clean_text(value) or None) if isinstance(value, str) else value
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str | None) -> str | None:
+        from contexts.sales_assistant.domain.rules import form_phone
+
+        return form_phone(value) if value else None
+
+    @field_validator("wechat")
+    @classmethod
+    def normalize_wechat(cls, value: str | None) -> str | None:
+        return value.lower() if value else None
+
+    @model_validator(mode="after")
+    def require_contact(self):
+        if not self.phone and not self.wechat:
+            raise ValueError("请至少填写手机号或微信号中的一项")
+        return self
+
+    def to_contact(self) -> "Contact":
+        from contexts.sales_assistant.domain.rules import redact_remark
+
+        remark = redact_remark(self.remark, self.wechat) if self.remark else None
+        if remark and self.name:
+            remark = remark.replace(self.name, "[称呼已隐藏]")
+        return Contact(name=self.name, phone=self.phone, wechat=self.wechat, remark=remark)
+
+
 class ChatTurn(Value):
     conversationId: str
     userId: str
@@ -88,6 +132,7 @@ class ChatTurn(Value):
     # 本地联调扩展，正式接口字段由组长确认。
     clientMessageId: str | None = None
     selection: Selection | None = None
+    leadForm: LeadForm | None = Field(None, repr=False)
 
 
 class ChatResult(Value):
@@ -103,7 +148,18 @@ class ChatResult(Value):
     table: ChoiceTable | None = None
     handoffAvailable: bool = False
     handoffRecorded: bool = False
+    retryable: bool = False
+    canLeaveContact: bool = False
+    continueTableId: str | None = None
     faqSources: tuple[str, ...] = ()
+
+
+class CategoryInterest(Value):
+    """已确认无课的咨询意向。仅供留资或交接使用，不参与选课解析。"""
+
+    directionId: str
+    jobId: str
+    job: str
 
 
 class Focus(Value):
@@ -115,12 +171,20 @@ class Focus(Value):
     courseTitle: str | None = None
     goal: str | None = None
     lastTableId: str | None = None
+    emptyInterest: CategoryInterest | None = None
     invitedJobId: str | None = None
     invitedCourseIds: tuple[str, ...] = ()
+    awaitingContact: bool = False
     contactCaptured: bool = False
     declinedContact: bool = False
     faqTopic: str | None = None
     unresolved: tuple[str, ...] = ()
+
+    def for_contact(self) -> "Focus":
+        saved = self.emptyInterest
+        if saved and self.directionId == saved.directionId and not (self.jobId or self.courseId):
+            return self.model_copy(update={"jobId": saved.jobId, "job": saved.job})
+        return self
 
 
 class HistoryMessage(Value):
@@ -139,6 +203,7 @@ class Contact(Value):
     name: str | None = Field(default=None, repr=False)
     phone: str | None = Field(default=None, repr=False)
     wechat: str | None = Field(default=None, repr=False)
+    remark: str | None = Field(default=None, repr=False)
 
 
 class LeadView(Value):
@@ -146,6 +211,7 @@ class LeadView(Value):
     status: str
     assigneeId: str | None
     maskedPhone: str | None
+    remark: str | None = None
 
 
 class TouchView(Value):
@@ -157,4 +223,5 @@ class TouchView(Value):
     job: str | None
     courseId: str | None
     wechatConflict: bool
+    remark: str | None = None
     createdAt: datetime

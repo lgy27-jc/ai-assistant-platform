@@ -1,6 +1,68 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { login, normalizeProfile, profile, studyTimes } from "./mbz-session.js";
+import { login, logout, normalizeProfile, profile, setToken, studyTimes, token } from "./mbz-session.js";
+
+function browser(t) {
+  let cookie = "";
+  const writes = [];
+  const tab = new Map();
+  const globals = {
+    document: {
+      get cookie() { return cookie; },
+      set cookie(value) {
+        writes.push(value);
+        cookie = value.includes("Max-Age=0") ? "" : value.split(";")[0];
+      },
+    },
+    location: { protocol: "https:" },
+    sessionStorage: {
+      getItem: key => tab.get(key) ?? null,
+      setItem: (key, value) => tab.set(key, value),
+      removeItem: key => tab.delete(key),
+    },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    });
+  }
+  return { tab, writes };
+}
+
+test("默认登录仅当前标签页有效，关闭后不自动登录", t => {
+  const { tab, writes } = browser(t);
+  assert.equal(setToken("temporary"), true);
+  assert.equal(token(), "temporary");
+  assert.deepEqual(writes, []);
+  tab.clear();
+  assert.equal(token(), "");
+});
+
+test("记住我最多七天，恢复登录不续期，退出后清除", t => {
+  const { tab, writes } = browser(t);
+  assert.equal(setToken("temporary"), true);
+  assert.equal(setToken("remembered+test", true), true);
+  assert.equal(tab.size, 0);
+  assert.match(writes[0], /SameSite=Lax; Secure; Max-Age=604800$/);
+  assert.equal(token(), "remembered+test");
+  assert.equal(writes.length, 1);
+  assert.equal(logout(), true);
+  assert.equal(token(), "");
+});
+
+test("改为不记住时清除旧登录，退出后也不再恢复临时登录", t => {
+  const { tab } = browser(t);
+  assert.equal(setToken("old", true), true);
+  assert.equal(setToken("new", false), true);
+  assert.equal(document.cookie, "");
+  assert.equal(token(), "new");
+  assert.equal(logout(), true);
+  assert.equal(tab.size, 0);
+  assert.equal(token(), "");
+});
 
 test("登录时发送学院要求的两个字段，读取资料时仅使用令牌", async t => {
   const mobile = "13800000000";

@@ -1,22 +1,46 @@
-// Browser-side MBZ session, ported from the previous frontend for the new SPA.
-// Token lives in the gj_token cookie (same name as the upstream site).
 const ORIGIN = "https://www.mbz-edu.cn";
 const COOKIE = "gj_token";
+const TAB_TOKEN = "mabangzhi:tab-token";
+const REMEMBER_SECONDS = 7 * 24 * 60 * 60;
 
-export function token() {
-  const entry = document.cookie.split("; ").find(item => item.startsWith(`${COOKIE}=`));
+function rememberedToken() {
   try {
+    const entry = document.cookie.split("; ").find(item => item.startsWith(`${COOKIE}=`));
     return entry ? decodeURIComponent(entry.slice(COOKIE.length + 1)) : "";
   } catch {
     return "";
   }
 }
 
-export function setToken(value) {
-  const expiration = value ? "" : "; Max-Age=0";
+export function token() {
+  try {
+    return sessionStorage.getItem(TAB_TOKEN) || rememberedToken();
+  } catch {
+    return rememberedToken();
+  }
+}
+
+function writeCookie(value) {
   const secure = location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${COOKIE}=${encodeURIComponent(value)}; Path=/; SameSite=Lax${secure}${expiration}`;
-  return token() === value;
+  const maxAge = value ? REMEMBER_SECONDS : 0;
+  document.cookie = `${COOKIE}=${encodeURIComponent(value)}; Path=/; SameSite=Lax${secure}; Max-Age=${maxAge}`;
+}
+
+// Only an explicit login can start the remember period. Restoring a login never renews it.
+export function setToken(value, remember = false) {
+  try {
+    if (value && remember) {
+      sessionStorage.removeItem(TAB_TOKEN);
+      writeCookie(value);
+    } else {
+      if (rememberedToken()) writeCookie("");
+      if (value) sessionStorage.setItem(TAB_TOKEN, value);
+      else sessionStorage.removeItem(TAB_TOKEN);
+    }
+    return token() === value;
+  } catch {
+    return false;
+  }
 }
 
 async function request(path, { body, accessToken } = {}) {
@@ -79,8 +103,7 @@ export async function studyTimes(accessToken) {
 }
 
 export function logout() {
-  setToken("");
-  return !token();
+  return setToken("");
 }
 
 function avatarUrl(profile) {

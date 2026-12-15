@@ -8,11 +8,12 @@ const studentId = "学员 + 1";
 const courseId = "1947866074820304898";
 const api = createClient({ ...defaultSettings, baseUrl: "https://app.test", studentId });
 
-test("5173 预览忽略缓存的旧接口地址，保留学员并请求同主机 8000 端口", async (t) => {
+test("5173 预览忽略缓存的旧地址和学员身份，使用登录结果请求同主机 8000 端口", async (t) => {
   const saved = { mode: "live", baseUrl: "http://127.0.0.1:8080", studentId };
   const requests = capture(t);
   const settings = resolveSettings(saved, new URL("http://127.0.0.1:5173"));
-  await createClient(settings).analytics();
+  assert.equal(settings.studentId, "");
+  await createClient({ ...settings, studentId }).analytics();
   assert.equal(requests[0].url.href, "http://127.0.0.1:8000/api/v1/analytics/student/" + encodeURIComponent(studentId));
   assert.equal(resolveSettings(saved, new URL("http://192.168.1.10:5173")).baseUrl, "http://192.168.1.10:8000");
 });
@@ -20,7 +21,9 @@ test("5173 预览忽略缓存的旧接口地址，保留学员并请求同主机
 test("部署站点保留同源代理和自定义接口设置", () => {
   const site = new URL("https://learn.test");
   assert.equal(resolveSettings(null, site).baseUrl, site.origin);
-  assert.equal(resolveSettings({ mode: "live", baseUrl: "https://api.test/" }, site).baseUrl, "https://api.test");
+  const settings = resolveSettings({ mode: "live", baseUrl: "https://api.test/", studentId }, site);
+  assert.equal(settings.baseUrl, "https://api.test");
+  assert.equal(settings.studentId, "");
 });
 
 function capture(t, data = {}) {
@@ -278,5 +281,56 @@ test("非对话页面只显示可识别的业务提示，隐藏异常、配置�
     await assert.rejects(call(), e => !/HTTP|后端|Gateway/.test(e.message));
     fetchStub.mock.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
     await assert.rejects(call(), /网络连接失败，请稍后重试/);
+  }
+});
+
+function eventStream(frames) {
+  const bytes = new TextEncoder().encode(frames);
+  return new Response(new ReadableStream({
+    start(controller) {
+      // 刻意把中文、多行 JSON 和 CRLF 的边界拆开。
+      for (let i = 0; i < bytes.length; i += 2) controller.enqueue(bytes.slice(i, i + 2));
+      controller.close();
+    },
+  }), { headers: { "Content-Type": "text/event-stream; charset=utf-8", "X-Trace-Id": "header" } });
+}
+
+test("售前默认请求 SSE，按段预览中文，最终回执和 JSON 模式结果一致", async t => {
+  const request = { clientMessageId: "msg-5", message: "5" };
+  const reply = { conversationId: "window", answer: "您好", courses: [{ courseId, title: "大模型" }] };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_, { headers, body }) => {
+    requests.push([headers.Accept, JSON.parse(body)]);
+    if (headers.Accept === "application/json") return Response.json({ code: 0, data: reply });
+    return eventStream([
+      ": 心跳", 'event: meta\ndata: {"traceId":"metadata"}',
+      'event: delta\ndata: {"text":"您"}', 'event: delta\ndata: {"text":"好"}',
+      'event: done\ndata: {"ok":true,\ndata: "data":' + JSON.stringify(reply) + '}', "",
+    ].join("\n\n").replaceAll("\n", "\r\n"));
+  });
+  const partial = [];
+  const streamed = await api.consult("window", "guest", request, { onText: answer => partial.push(answer) });
+  const direct = await createClient(resolveSettings(null, new URL("https://app.test/?salesTransport=json")))
+    .consult("window", "guest", request, { onText: () => assert.fail("JSON 无增量消息") });
+  assert.deepEqual(partial, ["您", "您好"]);
+  assert.deepEqual(streamed, reply);
+  assert.deepEqual(streamed, direct);
+  assert.deepEqual(requests.map(([accept]) => accept), ["text/event-stream", "application/json"]);
+  assert.deepEqual(requests[0][1], requests[1][1]);
+  assert.equal(requests[0][1].clientMessageId, "msg-5");
+});
+
+test("售前 SSE 断流、错误事件及非法回执统一允许重试，仅保留可用的追踪编号", async t => {
+  const stub = t.mock.method(globalThis, "fetch");
+  for (const [frames, traceId] of [
+    ['event: meta\ndata: {"traceId":"meta"}\n\nevent: delta\ndata: {"text":"未完成"}\n\n', "meta"],
+    ['event: error\ndata: {"code":50000,"message":"内部原因","traceId":"error"}\n\n', "error"],
+    ['event: done\ndata: {"ok":false,"data":{"answer":"不可用"}}\n\n', "header"],
+    ["event: delta\ndata: {not-a-json}\n\n", "header"],
+    ['event: done\ndata: {"ok":true,"data":{"answer":"Error code: 401 - Unauthorized"}}\n\n', "header"],
+  ]) {
+    stub.mock.mockImplementation(() => eventStream(frames));
+    await assert.rejects(api.consult("window", "guest", { message: "报名" }),
+      { message: "小聪正在维修中，请稍后重试", traceId });
   }
 });
