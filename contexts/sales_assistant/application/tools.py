@@ -1,6 +1,7 @@
 """执行已声明的咨询动作，向模型返回可核实的业务数据。"""
 
 from dataclasses import dataclass
+from functools import cached_property
 from math import ceil
 
 from contexts.sales_assistant.application.agent import AgentPolicy, Plan
@@ -19,7 +20,7 @@ from contexts.sales_assistant.domain.models import (
     Job,
 )
 from contexts.sales_assistant.domain.ports import Catalog, FaqSearch
-from contexts.sales_assistant.domain.rules import name_key, redact_contacts
+from contexts.sales_assistant.domain.rules import mentioned_job, name_key, redact_contacts
 from shared.common.exception import ExternalServiceError
 
 
@@ -74,6 +75,42 @@ class ToolSession:
             self._tree = self.catalog.load_tree()
             self.catalog_degraded |= self._tree[1]
         return self._tree
+
+    @cached_property
+    def category_hint(self) -> dict[str, str] | None:
+        placement = mentioned_job(self.catalog.known_tree(), self.turn.message)
+        if placement is None:
+            return None
+        direction, job = placement
+        return {"direction": direction.name, "job": job.name}
+
+    def browse_mentioned_job(self, plan: Plan) -> dict | None:
+        """模型决定是否查课，实际查询范围由本轮问题和已核实的父子分类确定。"""
+        if plan.action not in {"catalog", "list_courses", "course_detail"} or (
+            plan.scope == "direction" and self.focus.directionId
+        ):
+            return None
+        if plan.action == "course_detail":
+            query = plan.course or plan.query or ""
+            if not self.category_hint or query.isdecimal():
+                return None
+            keyword = name_key(query)
+            category = name_key(self.category_hint["job"])
+            if plan.detail_mode == "question" and keyword != category:
+                return None
+            if keyword not in category and category not in keyword:
+                return None
+            # 检索词含分类名和其他文字时，先核对是否点名了更具体的课程。
+            if keyword not in category:
+                listing = self.catalog.lookup(query)
+                if listing.items or listing.degraded:
+                    return {"tool": plan.action, **self._present_detail(plan, listing)}
+
+        tree, degraded = self._load_tree()
+        placement = mentioned_job(tree, self.turn.message)
+        if not placement:
+            return None
+        return {"tool": "list_courses", **self._list_courses(*placement, degraded=degraded)}
 
     @property
     def active_table(self) -> ChoiceTable | None:
@@ -359,13 +396,17 @@ class ToolSession:
         key = request or self.focus.courseId or self.focus.courseTitle
         if not key:
             return {"status": "course_required"}
-        by_id = key == self.focus.courseId
-        listing = self.catalog.lookup(key, by_id=by_id)
+        listing = self.catalog.lookup(key, by_id=key == self.focus.courseId)
+        return self._present_detail(plan, listing)
+
+    def _present_detail(self, plan: Plan, listing: CatalogCourses) -> dict:
         # 新课、重名和查无结果都不能继承之前的方向、邀约和留资归属。
         if len(listing.items) != 1 or listing.items[0].courseId != self.focus.courseId:
             self._select_category()
         result = self._present(listing, search=True)
-        result["detail_mode"] = plan.detail_mode or ("intro" if request else "question")
+        result["detail_mode"] = plan.detail_mode or (
+            "intro" if plan.course or plan.query else "question"
+        )
         return result
 
     def duration(self, plan: Plan) -> dict:

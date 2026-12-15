@@ -17,6 +17,7 @@ from contexts.sales_assistant.domain.models import (
     Job,
     Selection,
 )
+from contexts.sales_assistant.domain.rules import mentioned_job
 from contexts.sales_assistant.infrastructure.demo_tables import (
     DemoBase,
     LeadTouch,
@@ -47,6 +48,9 @@ class FiveCourseCatalog:
             ),
         ),
     )
+
+    def known_tree(self):
+        return self.tree
 
     def load_tree(self):
         return self.tree, False
@@ -93,6 +97,15 @@ def service(db):
         EmptyFaq(),
         planning_model(),
     )
+
+
+def test_category_matching_requires_unambiguous_names_and_respects_word_boundaries():
+    first = Direction(id="a", name="基础", jobs=(Job(id="j1", name="Go"),))
+    second = Direction(id="b", name="进阶", jobs=(Job(id="j2", name="Go"),))
+    tree = CourseTree(directions=(first, second))
+    assert mentioned_job(tree, "有哪些 Go 课程？") is None
+    assert mentioned_job(tree, "进阶方向有 Google 相关课程吗？") is None
+    assert mentioned_job(tree, "进阶方向有哪些 GO 课程？") == (second, second.jobs[0])
 
 
 def turn(message, *, window="w1", key=None, selection=None):

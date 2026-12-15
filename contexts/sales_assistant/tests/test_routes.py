@@ -95,6 +95,100 @@ def _click(client, table, name, **kwargs):
 
 
 @pytest.mark.parametrize(
+    "plan",
+    [
+        {"action": "course_detail", "course": "Java 基础"},
+        {"action": "course_detail", "course": "Java基础", "detail_mode": "question"},
+        {"action": "course_detail", "query": "Java"},
+        {"action": "course_detail", "course": "Java基础课程"},
+        {"action": "list_courses", "scope": "all"},
+        {"action": "list_courses", "scope": "direction"},
+        {"action": "list_courses", "scope": "current"},
+        {"action": "catalog", "direction": "Java基础"},
+        {"action": "catalog", "job": "Java基础"},
+    ],
+)
+def test_named_category_keeps_the_same_courses_across_plans(runtime, plan):
+    client, engine = runtime
+    direction, job = local_tree().job("1934275036285415426")
+    with Session(engine) as db:
+        synced = utcnow()
+        db.get(Course, JAVA_SE).syncedAt = synced
+        db.add_all(
+            Course(courseId=course_id, title=f"JavaSE 第 {i} 部分", syncedAt=synced)
+            for i, course_id in enumerate(job.courseIds[1:], 2)
+        )
+        db.add(Course(courseId="unrelated", title="JavaScript 入门", syncedAt=synced))
+        db.commit()
+    model = FakeLLMAdapter([json.dumps(plan), '{"action":"respond"}', '{"answer":"查询完成。"}'])
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+
+    result = body(send(client, "有哪些 Java基础 课程？", key="browse"))
+    assert json.loads(model.calls[0]["prompt"])["category_hint"] == {
+        "direction": direction.name,
+        "job": job.name,
+    }
+    assert [course["courseId"] for course in result["courses"]] == list(job.courseIds)
+    assert (result["direction"], result["job"]) == (direction.name, job.name)
+    assert [row["itemId"] for row in result["table"]["rows"]] == list(job.courseIds)
+    assert f"{len(job.courseIds)} 门" in result["answer"]
+    assert "暂时没有找到" not in result["answer"]
+    assert body(send(client, "2"))["courses"][0]["courseId"] == job.courseIds[1]
+
+
+def test_category_hint_does_not_override_specific_course(runtime):
+    client, engine = runtime
+    with Session(engine) as db:
+        db.add(Course(courseId="specific", title="Java基础实战", syncedAt=utcnow()))
+        db.commit()
+    result = body(send(client, "查课 Java基础实战"))
+    assert [course["courseId"] for course in result["courses"]] == ["specific"]
+    assert result["job"] is None and result["table"] is None
+
+
+def test_browse_revalidates_category_ids_and_uses_new_catalog_names(runtime, monkeypatch):
+    client, _ = runtime
+    settings = Settings(
+        course_api_base_url="http://courses.test", mbz_public_catalog_cache_minutes=5
+    )
+    client.app.dependency_overrides[settings_dep] = lambda: settings
+    model = FakeLLMAdapter(
+        [
+            '{"action":"list_courses","scope":"all"}',
+            '{"action":"course_detail","course":"交互原型"}',
+        ]
+    )
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+    requests = []
+
+    def respond(request):
+        if request.url.path == "/getAllSubject":
+            jobs = [{"id": "js", "name": "JavaScript"}, {"id": "ux", "name": "交互原型"}]
+            tree = {"directions": [{"id": "web", "name": "网页开发", "jobs": jobs}]}
+            return httpx.Response(200, json=tree)
+        requests.append(dict(request.url.params))
+        course = {"courseId": "live", "title": "第一讲"}
+        return httpx.Response(200, json={"courses": [course]})
+
+    monkeypatch.setattr(
+        CourseCatalog,
+        "_client",
+        lambda self: HttpClient(self.remote_url, transport=httpx.MockTransport(respond)),
+    )
+    for question, job in [
+        ("有哪些 ＪａｖａＳｃｒｉｐｔ 课程？", "JavaScript"),
+        ("交互原型有哪些课", "交互原型"),
+    ]:
+        result = stream_events(send(client, question, sse=True))[-1][1]["data"]
+        assert result["direction"] == "网页开发" and result["job"] == job
+        assert result["courses"][0]["courseId"] == "live"
+    assert requests == [
+        {"directionId": "web", "jobId": "js"},
+        {"directionId": "web", "jobId": "ux"},
+    ]
+
+
+@pytest.mark.parametrize(
     ("direction", "job", "expected"),
     [
         ("前端开发", "jquery", ["VueJS深度讲解"]),

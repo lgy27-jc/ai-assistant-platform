@@ -89,6 +89,7 @@ class CourseCatalog:
             self.remote_url = ""
         self.ttl = settings.mbz_public_catalog_cache_minutes * 60
         self.public_key = f"sales:public:{self.remote_url}"
+        self.tree_key = f"sales:subjects:v5:{self.remote_url}"
 
     def _client(self) -> HttpClient:
         return HttpClient(
@@ -134,16 +135,30 @@ class CourseCatalog:
             )
         )
 
+    def _cached_tree(self) -> CourseTree | None:
+        if not self.memory or self.ttl <= 0 or not self.remote_url:
+            return None
+        cached = self.memory.get(self.tree_key)
+        if cached:
+            try:
+                return CourseTree.model_validate_json(cached)
+            except ValidationError:
+                pass
+        return None
+
+    def known_tree(self) -> CourseTree:
+        # 提示信息缺失时，仍允许直查公开课和处理其他咨询。
+        try:
+            return self._cached_tree() or local_tree()
+        except (OSError, ValidationError):
+            return CourseTree(directions=())
+
     def load_tree(self) -> tuple[CourseTree, bool]:
         if not self.remote_url:
             return local_tree(), False
-        key = f"sales:subjects:v5:{self.remote_url}"
-        cached = self.memory.get(key) if self.memory and self.ttl > 0 else None
-        if cached:
-            try:
-                return CourseTree.model_validate_json(cached), False
-            except ValidationError:
-                pass
+        cached = self._cached_tree()
+        if cached is not None:
+            return cached, False
         try:
             tree = self._remote_tree()
         except (ExternalServiceError, ValidationError):
@@ -151,7 +166,7 @@ class CourseCatalog:
             return local_tree(), True
         outcomes.record("course_categories", True)
         if self.memory and self.ttl > 0:
-            self.memory.set(key, tree.model_dump_json(), ttl=self.ttl)
+            self.memory.set(self.tree_key, tree.model_dump_json(), ttl=self.ttl)
         return tree, False
 
     def _local(self, *, ids: tuple[str, ...] | None = None, degraded: bool) -> CatalogCourses:
