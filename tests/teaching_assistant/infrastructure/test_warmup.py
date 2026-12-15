@@ -76,7 +76,7 @@ def test_warm_up_swallows_errors(monkeypatch):
 
 
 def test_status_moves_idle_running_done(monkeypatch):
-    """页面靠 `status()` 判断能不能放开输入框，四态必须真的走到。"""
+    """页面靠 `status()` 判断是否仍需等待预热，四态必须真的走到。"""
     warmup.reset_warm_up_state()
     assert warmup.status()["status"] == "idle"
     assert warmup.status()["elapsedSeconds"] is None
@@ -86,13 +86,13 @@ def test_status_moves_idle_running_done(monkeypatch):
 
     state = warmup.status()
     assert state["status"] == "done"
-    # 跑完之后要给一个确定的耗时，页面的"已 N 秒"才不会继续涨
+    # 跑完之后要给一个确定的耗时，页面的"已等 N 秒"才不会继续涨
     assert isinstance(state["elapsedSeconds"], float)
     assert state["error"] is None
 
 
 def test_status_reports_failure_instead_of_hanging(monkeypatch):
-    """失败要能看出来：页面据此放开输入框并提示"第一问会当场加载"。"""
+    """失败要能看出来：页面据此不再等待，直接走正常问答接口。"""
     warmup.reset_warm_up_state()
     monkeypatch.setattr(
         warmup,
