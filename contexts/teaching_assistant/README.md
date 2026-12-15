@@ -133,6 +133,9 @@ dify 自定义工具 0.526，几乎打平）、前端装依赖（输给 MCP 的�
 `/api/v1/teaching/preview/` —— 那里由后端**同源托管**平台前端（`frontend/`，免构建的静态 SPA）。
 
 - 地址：`http://127.0.0.1:8000/api/v1/teaching/ui?sid=stu_1`
+- **模型预热时机可配**：`.env` 里 `TEACHING_WARMUP_ON_STARTUP=false`（默认，看接口/测试不吃内存）时，
+  预热在打开试用页、登录恢复后触发；改成 `true` 则服务启动即在后台预热（`api/main.py` 的 lifespan
+  调 `start_warm_up()`，非阻塞线程、失败不影响启动），用户登录后直接能问，不再等“课件模型正在加载”；
 - 只需要后端一个进程：**不用**另起 `python -m http.server`，也不用 5173 端口；
 - 跳转用相对路径，不写死端口。换了 `--port` 页面自动跟到新端口，
   前端 `config.js` 的 `site.origin` 就是真实端口，接口不会连到旧端口去；

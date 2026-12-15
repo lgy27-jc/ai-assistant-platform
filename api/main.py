@@ -59,7 +59,30 @@ def prepare_database(settings: Settings | None = None) -> bool:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 放在 lifespan 而不是 import 期：测试导入 api.main 不会污染本地数据库。
     prepare_database()
+    start_teaching_warmup()
     yield
+
+
+def start_teaching_warmup(settings: Settings | None = None) -> bool:
+    """按配置开关在服务启动时后台预热助教模型；默认关闭。
+
+    预热只是把「第一次提问才加载模型」挪到启动时（非阻塞后台线程、失败不影响启动），
+    让用户登录后即可直接提问。默认关闭是因为测试、部署与只看接口的本地启动不该
+    无条件占内存；需要时在 .env 里设 TEACHING_WARMUP_ON_STARTUP=true。
+    助教模块未交付（路由自动挂载会跳过）时静默跳过，不让启动失败。
+    """
+    settings = settings or get_settings()
+    if not settings.teaching_warmup_on_startup:
+        return False
+    try:
+        from contexts.teaching_assistant.infrastructure.warmup import start_warm_up
+    except ModuleNotFoundError:
+        logger.warning("未找到助教预热模块，跳过启动预热")
+        return False
+    started = start_warm_up(settings)
+    if started:
+        logger.info("助教模型启动预热已在后台开始，完成后登录即可直接提问")
+    return started
 
 
 def check_llm_configuration(settings: Settings) -> None:
