@@ -36,6 +36,7 @@ jobs:
             --exclude=.git --exclude=.github --exclude=.tmpsec \
             --exclude=frontend/node_modules --exclude='*.db' --exclude='__pycache__' \
             --exclude='wheels/*.whl' --exclude=scripts/seed_demo.py --exclude=frontend/demo.js \
+            --exclude=output \
             .
           mv "$RUNNER_TEMP/source.tar.gz" source.tar.gz
           ls -lh source.tar.gz
