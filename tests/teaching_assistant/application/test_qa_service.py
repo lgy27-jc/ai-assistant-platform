@@ -113,6 +113,53 @@ def _service(
     )
 
 
+def test_stream_yields_before_completion_and_saves_only_the_full_answer():
+    repository = StubRepository()
+    consumed = []
+
+    class Model:
+        def stream(self, prompt, **kwargs):
+            assert kwargs["temperature"] == 0.0
+            for part in ["  同一接口\n", " 不同实现  "]:
+                consumed.append(part)
+                yield part
+
+    service = _service(StubRetriever([_hit()]), repository, Model())
+    reply = service.ask_stream(student_id="member", question="什么是多态？")
+    assert next(reply) == "同一接口"
+    assert len(consumed) == 1 and not repository.appended
+    assert next(reply) == "\n 不同实现"
+    assert not repository.appended
+    with pytest.raises(StopIteration) as end:
+        next(reply)
+    result = end.value.value
+    assert result.answer == "同一接口\n 不同实现"
+    assert len(repository.appended) == 2
+    assert repository.appended[1].message == result.answer
+    assert repository.appended[1].sources == [x.to_dict() for x in result.sources]
+
+
+def test_stream_retries_before_first_token_only_and_discards_interrupted_turn():
+    repository = StubRepository()
+    calls = []
+
+    class Model:
+        def stream(self, prompt, **kwargs):
+            calls.append(prompt)
+            if len(calls) == 1:
+                yield " "
+                return
+            yield "同一接口"
+            raise RuntimeError("upstream disconnected")
+
+    service = _service(StubRetriever([_hit()]), repository, Model())
+    reply = service.ask_stream(student_id="member", question="什么是多态？")
+    assert next(reply) == "同一接口"
+    with pytest.raises(LLMUnavailableError):
+        next(reply)
+    assert len(calls) == 2 and not repository.appended
+
+
 def test_hit_generates_answer_with_sources():
     llm = FakeLLMAdapter(["多态指同一接口在不同类型上有不同实现，例如同一方法在子类中重写。"])
     retriever = StubRetriever([_hit()])

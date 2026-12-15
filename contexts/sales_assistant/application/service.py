@@ -1,6 +1,7 @@
 """受限 ReAct 对话和 SQLite 回执提交。"""
 
 import re
+from collections.abc import Generator
 
 from contexts.sales_assistant.application.agent import (
     FINAL_ACTIONS,
@@ -31,6 +32,7 @@ from contexts.sales_assistant.domain.rules import (
     requests_human_support,
 )
 from shared.common.exception import ExternalServiceError, LLMUnavailableError
+from shared.common.util.reply import final_reply
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -48,6 +50,11 @@ class SalesService:
         self.agent = ConsultingAgent(llm, agent_policy())
 
     def chat(self, turn: ChatTurn) -> ChatResult:
+        return final_reply(self.chat_stream(turn, stream=False))
+
+    def chat_stream(
+        self, turn: ChatTurn, *, stream: bool = True
+    ) -> Generator[str, None, ChatResult]:
         replayed = self.repository.replay(turn)
         if replayed is not None:
             logger.info(
@@ -100,10 +107,9 @@ class SalesService:
             final_plan, observations = self._act(tools, dialog)
             if tools.handoff_recorded and not tools.support_provided:
                 observations.append(tools.call(Plan(action="human")))
-            response = self._guided_answer(
-                tools, final_plan, observations, dialog
-            ) or self.agent.respond(
-                {
+            response = self._guided_answer(tools, final_plan, observations, dialog)
+            if response is None:
+                payload = {
                     **dialog,
                     "final_action": final_plan.action,
                     "note": redact_contacts(final_plan.note or ""),
@@ -112,7 +118,21 @@ class SalesService:
                     "current_course": tools.focus.courseTitle,
                     "can_invite_contact": tools.can_invite_contact,
                 }
-            )
+                # 留资确认由事务生成，顾问电话和异常提示由服务端替换，均不可提前输出。
+                if stream and not (
+                    tools.contact
+                    or tools.pending_contact
+                    or tools.support_provided
+                    or tools.handoff_recorded
+                    or tools.catalog_degraded
+                    or tools.selection_expired
+                    or tools.course_not_found
+                    or tools.faq_missed
+                    or tools.faq_unavailable
+                ):
+                    response = yield from self.agent.respond_stream(payload)
+                else:
+                    response = self.agent.respond(payload)
         except ModelCallFailed:
             response = self._fallback(tools, dialog)
         answer, invited_contact = self._reply_text(tools, response)

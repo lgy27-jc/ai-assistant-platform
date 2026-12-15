@@ -332,5 +332,27 @@ test("售前 SSE 断流、错误事件及非法回执统一允许重试，仅保
     stub.mock.mockImplementation(() => eventStream(frames));
     await assert.rejects(api.consult("window", "guest", { message: "报名" }),
       { message: "小聪正在维修中，请稍后重试", traceId });
+    await assert.rejects(api.ask("window", "什么是多态？"),
+      { message: "小聪正在维修中，请稍后重试", traceId });
   }
+});
+
+test("助教携带登录身份请求 SSE，支持跨字节的中文和最终课件出处", async t => {
+  const reply = { conversationId: "session", answer: "同一接口\n不同实现", sources: [{ chapterId: "chapter" }] };
+  const stub = t.mock.method(globalThis, "fetch", () => eventStream([
+    'event: meta\ndata: {"traceId":"trace"}',
+    'event: delta\ndata: {"text":"同一接口"}',
+    'event: delta\ndata: {"text":"\\n不同实现"}',
+    "event: done\ndata: " + JSON.stringify({ ok: true, data: reply }), "",
+  ].join("\r\n\r\n")));
+  const client = createClient({ baseUrl: "https://app.test", studentId, accessToken: "session-token" });
+  const partial = [];
+  const result = await client.ask("session", "什么是多态？", { onText: text => partial.push(text) });
+  const [url, { headers, body }] = stub.mock.calls[0].arguments;
+  assert.equal(url, "https://app.test/api/v1/teaching/ask");
+  assert.equal(headers.Authorization, "Bearer session-token");
+  assert.equal(headers.Accept, "text/event-stream");
+  assert.deepEqual(JSON.parse(body), { conversationId: "session", studentId, question: "什么是多态？" });
+  assert.deepEqual(partial, ["同一接口", reply.answer]);
+  assert.deepEqual(result, reply);
 });

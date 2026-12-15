@@ -26,15 +26,15 @@ _OPTION = {"tableId": "table-1", "itemId": "job-1"}
     ],
 )
 def test_form_contact_normalization(fields, expected_phone, expected_wechat):
-    turn = ChatRequest.model_validate({**_SUBMIT, "leadForm": fields}).to_turn()
+    turn = ChatRequest.model_validate({**_SUBMIT, "leadForm": {"name": "小李", **fields}}).to_turn()
     assert turn.message == "提交联系方式" and turn.selection is None
     contact = turn.leadForm.to_contact()
-    assert contact.name is None and contact.remark is None
+    assert contact.name == "小李" and contact.remark is None
     assert (contact.phone, contact.wechat) == (expected_phone, expected_wechat)
 
 
 @pytest.mark.parametrize("name", ["李 明", "欧阳女士", "阿布·巴", "Anne-Marie O’Neil", "王" * 64])
-def test_form_optional_name_and_remark_keep_only_redacted_callback_details(name):
+def test_form_name_and_remark_keep_only_redacted_callback_details(name):
     fields = {
         "name": f"  {name}  ",
         "phone": "13800008123",
@@ -74,7 +74,7 @@ def test_form_optional_name_and_remark_keep_only_redacted_callback_details(name)
 )
 def test_invalid_form_rejects_all_fields_even_when_one_contact_is_valid(fields):
     with pytest.raises(ValidationError) as error:
-        LeadForm.model_validate(fields)
+        LeadForm.model_validate({"name": "小李", **fields})
     assert "13800008123" not in str(error.value)
 
 
@@ -89,10 +89,17 @@ def test_legacy_chat_and_selection_still_convert_without_lead_form():
 @pytest.mark.parametrize(
     "payload",
     [
-        {**_WINDOW, "leadForm": {"phone": "13800008123"}},
-        {**_WINDOW, "message": "我的手机号是13800008123", "leadForm": {"phone": "13800008123"}},
-        {**_SUBMIT, "leadForm": {"phone": "13800008123"}, "selection": _OPTION},
-        {**_SUBMIT, "leadForm": {"phone": "13800008123", "wechat": "错误微信号"}},
+        {**_SUBMIT, "leadForm": {"phone": "13800008123"}},
+        {**_SUBMIT, "leadForm": {"name": None, "wechat": "Wechat_123"}},
+        {**_SUBMIT, "leadForm": {"name": " 　", "phone": "13800008123"}},
+        {**_WINDOW, "leadForm": {"name": "小王", "phone": "13800008123"}},
+        {
+            **_WINDOW,
+            "message": "我的手机号是13800008123",
+            "leadForm": {"name": "小王", "phone": "13800008123"},
+        },
+        {**_SUBMIT, "leadForm": {"name": "小王", "phone": "13800008123"}, "selection": _OPTION},
+        {**_SUBMIT, "leadForm": {"name": "小王", "phone": "13800008123", "wechat": "错误微信号"}},
         {**_SUBMIT, "leadForm": {"name": "小王", "remark": "请下午联系"}},
     ],
 )
@@ -102,6 +109,7 @@ def test_invalid_submission_uses_standard_error_before_streaming(client, fake_ll
     assert response.json()["code"] == 40000
     assert response.json()["traceId"] == response.headers["x-trace-id"]
     assert not any(
-        secret in response.text for secret in ("13800008123", "错误微信号", "小王", "请下午联系")
+        secret in response.text
+        for secret in ("13800008123", "Wechat_123", "错误微信号", "小王", "请下午联系")
     )
     assert not fake_llm.calls

@@ -23,18 +23,21 @@ return sse_response(stream())
 """
 
 import logging
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Callable, Generator, Iterable, Iterator
+from typing import Any, TypeVar
 
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
+from shared.common.exception import AppException, InternalError
 from shared.common.util.json_util import dumps
 from shared.infrastructure.observability.tracing import trace_id
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 _SSE_HEADERS = {
-    "Cache-Control": "no-cache",
+    "Cache-Control": "no-cache, no-transform",
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",  # Nginx 关闭缓冲
 }
@@ -48,7 +51,7 @@ def sse_event(data: Any, *, event: str | None = None, event_id: str | None = Non
     if event_id:
         lines.append(f"id: {event_id}")
     payload = data if isinstance(data, str) else dumps(data)
-    for line in str(payload).splitlines() or [""]:
+    for line in str(payload).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         lines.append(f"data: {line}")
     return "\n".join(lines) + "\n\n"
 
@@ -72,3 +75,44 @@ def sse_response(
             )
 
     return StreamingResponse(_wrapped(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+def wants_sse(accept: str) -> bool:
+    for item in accept.lower().split(","):
+        mime, *parameters = (part.strip() for part in item.split(";"))
+        if mime == "text/event-stream" and not any(
+            part in {"q=0", "q=0.0", "q=0.00", "q=0.000"} for part in parameters
+        ):
+            return True
+    return False
+
+
+def chat_events(
+    reply: Generator[str, None, T], serialize: Callable[[T], BaseModel], trace: str
+) -> Iterator[str]:
+    """即时转发正文。回执提交后补齐固定话术、表单确认等非模型生成的部分。"""
+    yield sse_event({"traceId": trace}, event="meta")
+    sent = ""
+    try:
+        while True:
+            try:
+                text = next(reply)
+            except StopIteration as end:
+                data = serialize(end.value).model_dump(mode="json")
+                break
+            if text:
+                sent += text
+                yield sse_event({"text": text}, event="delta")
+        answer = data["answer"]
+        if not answer.startswith(sent):
+            raise InternalError()
+        for offset in range(len(sent), len(answer), 8):
+            yield sse_event({"text": answer[offset : offset + 8]}, event="delta")
+        yield sse_event({"ok": True, "data": data}, event="done")
+    except Exception as exc:
+        if not isinstance(exc, AppException):
+            logger.error("chat stream failed: %s", type(exc).__name__)
+            exc = InternalError()
+        yield sse_event({"code": exc.code, "message": exc.message, "traceId": trace}, event="error")
+    finally:
+        reply.close()

@@ -9,6 +9,7 @@ from typing import Any
 
 from openai import OpenAI
 
+from shared.common.exception import LLMUnavailableError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm.port import LLMResult
 
@@ -74,18 +75,26 @@ class DeepSeekAdapter:
         prompt: str,
         *,
         system: str | None = None,
+        temperature: float | None = None,
         **kwargs: Any,
     ) -> Iterator[str]:
         stream = self._client.chat.completions.create(
             model=self._model_name,
             messages=_messages(prompt, system),
-            temperature=self._default_temperature,
+            temperature=self._default_temperature if temperature is None else temperature,
             stream=True,
             **kwargs,
         )
-        for chunk in stream:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta.content
-            if delta:
-                yield delta
+        finished = False
+        with stream:
+            for chunk in stream:
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                if choice.delta.content:
+                    yield choice.delta.content
+                if choice.finish_reason == "stop":
+                    finished = True
+        # 连接提前关闭或触及生成上限时，不能把半截回复写成成功的历史消息。
+        if not finished:
+            raise LLMUnavailableError()

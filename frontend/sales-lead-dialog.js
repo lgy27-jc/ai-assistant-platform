@@ -6,7 +6,9 @@ const mobile = /^(?:\+?86[ -]?)?(1[3-9]\d[ -]?\d{4}[ -]?\d{4})$/;
 function validate(values) {
   const { name, phone, wechat, remark } = values;
   const errors = {};
-  if (name && ([...name].length > 64 || !/^\p{L}[\p{L} ·.'’-]*$/u.test(name))) {
+  if (!name) {
+    errors.name = "请填写姓名。";
+  } else if ([...name].length > 64 || !/^\p{L}[\p{L} ·.'’-]*$/u.test(name)) {
     errors.name = "请填写有效姓名，最多 64 个字。";
   }
   if (!phone && !wechat) {
@@ -38,8 +40,8 @@ export function openLeadDialog(root, onSubmit, initial = {}) {
     </header>
     <p class="subtle">填写后，课程顾问可就本次咨询与您联系。</p>
     <label class="field">
-      <span>姓名 <span class="subtle">（选填）</span></span>
-      <input name="name" autocomplete="name" maxlength="64" autofocus aria-describedby="lead-name-error">
+      <span>姓名<span class="lead-required">（必填）</span></span>
+      <input name="name" autocomplete="name" maxlength="64" required autofocus aria-describedby="lead-name-error">
       <span id="lead-name-error" role="alert"></span>
     </label>
     <fieldset>

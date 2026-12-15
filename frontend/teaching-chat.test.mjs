@@ -121,6 +121,35 @@ for (const salesTransport of ["json", "sse"]) {
   });
 }
 
+for (const kind of ["teaching", "sales"]) {
+  test(kind + " 在 done 前预览增量，断流后撤掉半截回答并可重发", async t => {
+    let sender;
+    t.mock.method(globalThis, "fetch", () => new Response(new ReadableStream({
+      start(controller) { sender = controller; },
+    }), { headers: { "Content-Type": "text/event-stream" } }));
+    const client = createClient({ baseUrl: "https://app.test" });
+    const page = chatView(kind, {
+      ask: client.ask, consult: client.consult, warmup: async () => ({ status: "done" }),
+    }).open();
+    page.type("什么是多态？");
+    page.submit();
+    await settle();
+    for (const text of ["同一接口", "<不同实现>"]) {
+      sender.enqueue(new TextEncoder().encode("event: delta\ndata: " + JSON.stringify({ text }) + "\n\n"));
+      await settle();
+      assert.match(page.status.innerHTML, /同一接口/);
+      assert.doesNotMatch(page.status.innerHTML, /课件出处|填写联系方式|xc-loader/);
+      assert.equal(page.input.readOnly, true);
+    }
+    assert.match(page.status.innerHTML, /同一接口&lt;不同实现&gt;/);
+    sender.close();
+    await settle();
+    assert.doesNotMatch(page.updates.at(-1), /同一接口|chat-thinking/);
+    assert.match(page.updates.at(-1), /什么是多态？.*重新发送/s);
+    assert.equal(page.input.readOnly, false);
+  });
+}
+
 test("助教即时答疑和历史会话均保留课件出处", async () => {
   const page = teachingView(async () => ({ status: "done" }), {
     ask: async () => ({ answer: "答复", sources: [{ headingPath: "类与对象 > 继承" }] }),

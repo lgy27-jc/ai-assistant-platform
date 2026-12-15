@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.main import create_app
-from contexts.sales_assistant.application.agent import agent_policy
+from contexts.sales_assistant.application.agent import ConsultingAgent, agent_policy
 from contexts.sales_assistant.domain.models import CourseTree
 from contexts.sales_assistant.domain.rules import redact_contacts
 from contexts.sales_assistant.infrastructure import faq
@@ -95,6 +95,59 @@ def stream_events(response):
         for frame in response.text.strip().split("\n\n")
         for event, data in [frame.split("\n")]
     ]
+
+
+def test_consultation_stream_releases_only_decoded_answer_before_completion():
+    consumed = []
+
+    class Model:
+        def stream(self, prompt, **kwargs):
+            assert json.loads(prompt)["phase"] == "answer"
+            for part in [
+                '{"answer":"先了解\\u',
+                "57fa础，",
+                '再做\\"练习\\"。',
+                '","invited_contact":true}',
+            ]:
+                consumed.append(part)
+                yield part
+
+    agent = ConsultingAgent(Model(), agent_policy())
+    reply = agent.respond_stream({"question": "如何入门？"})
+    assert next(reply) == "先了解基础，"
+    assert len(consumed) == 2
+    assert next(reply) == '再做"练习"。'
+    assert len(consumed) == 3
+    with pytest.raises(StopIteration) as end:
+        next(reply)
+    assert end.value.value.invited_contact
+
+
+@pytest.mark.parametrize("ending", ["interrupted", "phone", "registration"])
+def test_partial_sales_stream_never_exposes_sensitive_suffix_or_persists_failure(runtime, ending):
+    client, engine = runtime
+
+    class Model(FakeLLMAdapter):
+        def stream(self, prompt, **kwargs):
+            yield '{"answer":"先了解基础。'
+            if ending == "interrupted":
+                raise RuntimeError("provider failure")
+            if ending == "phone":
+                yield "请拨打 13800"
+                yield "008230。"
+            else:
+                yield "已为您登记。"
+            yield '"}'
+
+    model = Model(['{"action":"respond"}'])
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+    events = stream_events(send(client, "继续咨询", key="partial", sse=True))
+    assert [name for name, _ in events] == ["meta", "delta", "error"]
+    assert events[1][1] == {"text": "先了解基础。"}
+    assert events[-1][1]["code"] == 50001
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0
+        assert db.scalar(select(func.count()).select_from(SalesTurn)) == 0
 
 
 def _click(client, table, name, **kwargs):
@@ -1065,10 +1118,10 @@ def test_internal_server_error_prompts_retry_without_details(runtime, monkeypatc
 
     client, engine = runtime
 
-    def fail(self, turn):
+    def fail(self, tools, dialog):
         raise RuntimeError("internal-diagnostic-do-not-display")
 
-    monkeypatch.setattr(SalesService, "chat", fail)
+    monkeypatch.setattr(SalesService, "_act", fail)
     response = send(client, "你好", sse=sse)
     if sse:
         event, problem = stream_events(response)[-1]
@@ -1559,7 +1612,7 @@ def test_single_course_category_still_requires_active_selection_before_attaching
         picked = body(_click(client, result["table"], "JavaSE 第一部分"))
         assert picked["canLeaveContact"] and "填写联系方式" in picked["answer"]
     _model_outage(client)
-    assert body(submit_contact(client, {"wechat": "Hello_001"}))["leadCaptured"]
+    assert body(submit_contact(client, {"name": "林小雨", "wechat": "Hello_001"}))["leadCaptured"]
     with Session(db_engine) as db:
         touch = db.scalars(select(LeadTouch)).one()
         assert touch.course_id == (JAVA_SE if choose else None)
@@ -1568,7 +1621,7 @@ def test_single_course_category_still_requires_active_selection_before_attaching
 
 def test_empty_category_form_leaves_original_menu_selectable(empty_category_window, db_engine):
     client, direction, jobs, _ = empty_category_window
-    result = body(submit_contact(client, {"phone": "13800008123"}))
+    result = body(submit_contact(client, {"name": "林小雨", "phone": "13800008123"}))
     assert result["continueTableId"] == jobs["tableId"]
     assert body(send(client, "2"))["job"] == direction.jobs[1].name
     with Session(db_engine) as db:

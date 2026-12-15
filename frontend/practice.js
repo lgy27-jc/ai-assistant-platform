@@ -3,7 +3,7 @@ import { purchasedCourseCover } from "./course-cover.js";
 import { practiceDrafts } from "./practice-draft.js";
 import { durationText, practiceChapters, practiceSelection } from "./practice-selection.js";
 import { isPending, questionTypes, summarizeResult } from "./result-summary.js";
-import { empty, enableBackdropClose, escape, formatDate, formatScore, icon, loadingIndicator, notice, retry, workspace } from "./ui.js";
+import { empty, enableBackdropClose, escape, formatDate, formatScore, icon, loadingIndicator, notice, retry, workspace, xiaocongAvatar } from "./ui.js";
 
 const draftTime = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -65,6 +65,48 @@ function questionNav(items, active, answers) {
   </nav>`;
 }
 
+function reviewVerdict(item) {
+  if (isPending(item)) return '<span class="subtle">待批改</span>';
+  if (!answered(item.answer)) return "";
+  if (item.isCorrect === true) return `<span class="review-verdict correct">${icon("check")}回答正确</span>`;
+  if (item.isCorrect === false) return `<span class="review-verdict incorrect">${icon("close")}回答错误</span>`;
+  return "";
+}
+
+function referenceChoices(options, reference) {
+  // 交卷和回顾均返回从 0 开始的选项下标，旧记录可能只有选项标签。
+  const keys = typeof reference === "string" ? reference.trim().split(/[、,，\s]+/) : reference;
+  const correct = Array.isArray(keys) ? keys.map(key =>
+    Number.isInteger(key) ? key : options.findIndex(option => option.label === key)) : [];
+  const known = correct.length > 0 && correct.every(index => options[index]);
+  return `<ul class="review-options question-inputs" aria-label="参考答案">
+    ${options.map(({ label, text }, index) => {
+      const checked = known && correct.includes(index);
+      return `<li class="choice${checked ? " correct" : ""}">
+        ${checked ? `<span class="review-mark" role="img" aria-label="正确选项">${icon("check")}</span>`
+          : '<span class="review-mark" aria-hidden="true"></span>'}
+        <strong>${escape(label)}</strong><span>${escape(text)}</span>
+      </li>`;
+    }).join("")}
+  </ul>`;
+}
+
+function reviewAnswer(item) {
+  const choices = item.options?.length > 0;
+  const reference = item.reference || item.referenceAnswer;
+  const referenceMarkup = choices
+    ? referenceChoices(item.options, item.referenceAnswer ?? item.reference)
+    : reference != null ? `<span class="preserve-lines">${escape(answerText(reference))}</span>` : "";
+  return `${referenceMarkup ? `<div class="review-reference"><dt>参考答案</dt><dd>${referenceMarkup}</dd></div>` : ""}
+  <div class="review-answer">
+    <dt>我的答案</dt>
+    <dd>
+      <span class="submitted-answer preserve-lines">${escape(answerText(item.answer, item.options))}</span>
+      ${reviewVerdict(item)}
+    </dd>
+  </div>`;
+}
+
 function resultMarkup(result, active) {
   const items = result.items ?? result.results ?? [];
   const summary = summarizeResult({ ...result, items });
@@ -81,11 +123,8 @@ function resultMarkup(result, active) {
         <p class="question-stem">${escape(item.stem)}</p>
         ${item.scenario ? `<p class="preserve-lines question-context">${escape(item.scenario)}</p>` : ""}
         ${item.code ? `<pre><code>${escape(item.code)}</code></pre>` : ""}
-        ${item.options?.length ? `<ul class="review-options">${item.options.map(({ label, text }) => `<li>${escape(label)}. ${escape(text)}</li>`).join("")}</ul>` : ""}
         <dl>
-          <div><dt>你的作答</dt><dd class="preserve-lines">${escape(answerText(item.answer, item.options))}</dd></div>
-          ${item.reference || item.referenceAnswer != null
-            ? `<div><dt>参考答案</dt><dd class="preserve-lines">${escape(item.reference || answerText(item.referenceAnswer, item.options))}</dd></div>` : ""}
+          ${reviewAnswer(item)}
           ${item.feedback ? `<div><dt>批改反馈</dt><dd class="preserve-lines">${escape(item.feedback)}</dd></div>` : ""}
           ${item.explanation ? `<div><dt>解析</dt><dd class="preserve-lines">${escape(item.explanation)}</dd></div>` : ""}
         </dl>
@@ -119,6 +158,8 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
   let reviewRequest = 0;
   let reviewNotice = "";
   let busy = "";
+  let generationStartedAt;
+  let generationTimer;
   let taskError = "";
   let unfinished = [];
   let unfinishedRequest = 0;
@@ -382,9 +423,16 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
       </div>
       ${taskError ? notice(taskError, "error") : ""}
       <div class="practice-actions">
-        <p class="selection-status subtle" role="status"></p>
-        ${hasVideos ? '<span class="duration-limit" role="status"></span>' : ""}
-        <button type="submit" class="button primary" disabled>${busy === "generating" ? "正在出题…" : "生成题目"}</button>
+        <div class="selection-summary">
+          <p class="selection-status subtle" role="status"></p>
+          ${hasVideos ? '<span class="duration-limit" role="status"></span>' : ""}
+        </div>
+        ${busy === "generating" ? `<div class="generation-wait xc-pending">
+          ${xiaocongAvatar}
+          <span role="status">生成题目中…</span>
+          <span role="timer">已等待 <b class="generation-seconds">0</b> 秒</span>
+        </div>` : ""}
+        <button type="submit" class="button primary" disabled>生成题目</button>
       </div>
     </form>`;
   }
@@ -406,7 +454,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     const { attempt, answers, activeQuestion } = view;
     return `<div class="paper-heading">
       <h2 tabindex="-1">${escape(attempt.courseTitle)} · ${title}</h2>
-      <button type="button" class="button secondary" data-action="pause" ${busy ? "disabled" : ""}>保存并退出</button>
+      ${byChapter ? "" : `<button type="button" class="button secondary" data-action="pause" ${busy ? "disabled" : ""}>保存并退出</button>`}
     </div>
       ${attempt.warnings?.length ? notice("部分视频的课件不完整，已用其余视频生成题目。") : ""}
       <form class="answer-form">
@@ -421,7 +469,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         ${taskError ? notice(taskError, "error") : ""}
         <div class="practice-actions">
           <div><span class="subtle" id="answered-count"></span>
-            <small class="draft-status ${saved ? "" : "unsaved"}" role="status">${saveStatus()}</small>
+            ${byChapter ? "" : `<small class="draft-status ${saved ? "" : "unsaved"}" role="status">${saveStatus()}</small>`}
           </div>
           <button class="button primary" type="submit" aria-haspopup="dialog" ${busy ? "disabled" : ""}>${busy === "grading" ? "正在批改…" : "提交作答"}</button>
         </div>
@@ -446,7 +494,16 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     </section>`;
   }
 
+  function updateGenerationTime(node) {
+    if (!node?.isConnected) return;
+    // 用请求起点计算时间，切回标签页或重新进入练习时仍能显示实际等待秒数。
+    const elapsed = performance.now() - generationStartedAt;
+    node.textContent = String(Math.floor(elapsed / 1000));
+    generationTimer = setTimeout(() => updateGenerationTime(node), Math.ceil(1000 - elapsed % 1000));
+  }
+
   function render() {
+    clearTimeout(generationTimer);
     if (!root?.isConnected) return;
     // 出题/交卷后占用整页，避免侧栏等无关信息干扰作答。
     const focused = view.kind === "answer" || view.kind === "result";
@@ -475,6 +532,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
         content.querySelector(".choice-list").scrollTop = directoryScroll;
       } else if (course) {
         refreshSelection();
+        if (busy === "generating") updateGenerationTime(content.querySelector(".generation-seconds"));
         watchVideoRows();
         if (keepFocus) content.querySelector('[data-action="back-to-courses"]').focus({ preventScroll: true });
       }
@@ -584,6 +642,7 @@ export function createPracticeView(api, sessionType, owner, baseUrl) {
     if (busy || view.kind !== "practice" || !valid) return;
     let quota;
     busy = "generating";
+    generationStartedAt = performance.now();
     taskError = "";
     render();
     try {

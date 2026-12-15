@@ -41,7 +41,7 @@ function validReply(data) {
 }
 
 // SSE 片段只在当前回复中预览。以 done.data 为准，收到完整回执后才展示表格和登记结果。
-async function salesStream(response, onText) {
+async function chatStream(response, onText) {
   const failure = new AssistantUnavailableError();
   failure.traceId = response.headers.get("X-Trace-Id");
   let reader;
@@ -52,7 +52,7 @@ async function salesStream(response, onText) {
     let answer = "";
     while (true) {
       const { done, value } = await reader.read();
-      if (done) throw failure; // 断流，重发时沿用原消息 ID 查回执。
+      if (done) throw failure; // 未收到 done 的半截回复不算成功。
       buffer += decoder.decode(value, { stream: true });
       let boundary;
       while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
@@ -131,7 +131,10 @@ export function createClient(settings) {
     const url = `${baseUrl}/api/v1${path}${params.size ? `?${params}` : ""}`;
     const chat = path === "/sales/chat" || path === "/teaching/ask";
     const headers = {};
-    if (path === "/sales/chat") headers.Accept = settings.salesTransport === "json" ? "application/json" : "text/event-stream";
+    if (chat) {
+      const json = path === "/sales/chat" && settings.salesTransport === "json";
+      headers.Accept = json ? "application/json" : "text/event-stream";
+    }
     if (token) headers.Authorization = `Bearer ${token}`;
     if (data !== undefined) headers["Content-Type"] = "application/json";
     let response;
@@ -149,8 +152,8 @@ export function createClient(settings) {
       throw new UserFacingError("网络连接失败，请稍后重试。");
     }
 
-    if (path === "/sales/chat" && response.ok && /^text\/event-stream\b/i.test(response.headers.get("Content-Type"))) {
-      return salesStream(response, onText);
+    if (chat && response.ok && /^text\/event-stream\b/i.test(response.headers.get("Content-Type"))) {
+      return chatStream(response, onText);
     }
     const envelope = await response.json().catch(() => null);
     if (response.ok && envelope?.code === 0 && envelope.data != null && !envelope.error
@@ -178,8 +181,8 @@ export function createClient(settings) {
       method: "POST", data: { mobile, password }, token: "",
     }),
     me: (token) => request("/auth/me", { token }),
-    ask: (conversationId, question) => request("/teaching/ask", {
-      method: "POST", data: { conversationId, studentId, question },
+    ask: (conversationId, question, { onText, signal } = {}) => request("/teaching/ask", {
+      method: "POST", data: { conversationId, studentId, question }, onText, signal,
     }),
     consult: (conversationId, userId, { message, clientMessageId, selection, leadForm }, { onText, signal } = {}) => request("/sales/chat", {
       method: "POST", data: { conversationId, userId, message, clientMessageId, selection, leadForm }, onText, signal, token: "",

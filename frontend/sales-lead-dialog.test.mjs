@@ -47,8 +47,23 @@ test("留资窗口不显示示例，重复点击不会重开或清空表单", ()
   assert.equal(inputs.name.value, "张女士");
 });
 
+test("姓名必填，空白姓名不能提交，补填后保留联系方式", () => {
+  const page = leadWindow({ name: " 　", wechat: "Wechat_123" });
+  assert.match(page.dialog.innerHTML, /姓名.*（必填）.*<input name="name"[^>]+ required\b/s);
+  assert.match(page.dialog.innerHTML, /备注.*（选填）/);
+  page.submit();
+  assert.equal(page.form.focused, "name");
+  assert.equal(page.form.querySelector("#lead-name-error").textContent, "请填写姓名。");
+  assert.equal(page.submissions.length, 0);
+  page.inputs.name.value = "刘女士";
+  page.form.dispatchEvent(new Event("input"));
+  assert.equal(page.inputs.name["aria-invalid"], "false");
+  page.submit();
+  assert.deepEqual(page.submissions, [{ name: "刘女士", phone: "", wechat: "Wechat_123", remark: "" }]);
+});
+
 test("联系方式至少填一项，改填微信号后可提交且只回调一次", () => {
-  const page = leadWindow({ phone: "  " });
+  const page = leadWindow({ name: "刘女士", phone: "  " });
   page.submit();
   assert.equal(page.form.focused, "phone");
   assert.equal(page.inputs.phone["aria-invalid"], "true");
@@ -58,7 +73,7 @@ test("联系方式至少填一项，改填微信号后可提交且只回调一�
   assert.equal(page.inputs.phone["aria-invalid"], "false");
   page.submit();
   page.submit();
-  assert.deepEqual(page.submissions, [{ name: "", phone: "", wechat: "Wechat_123", remark: "" }]);
+  assert.deepEqual(page.submissions, [{ name: "刘女士", phone: "", wechat: "Wechat_123", remark: "" }]);
   assert.equal(page.dialog.removed, true);
 });
 
@@ -80,7 +95,7 @@ test("两种联系方式都要校验格式，无效输入保留内容并聚焦�
     ["wechat", "123abc"], ["wechat", "short"], ["wechat", "ab_123!"], ["wechat", "w".repeat(21)],
     ["name", "·小明"], ["name", "张".repeat(65)], ["remark", "a".repeat(2001)],
   ]) {
-    const page = leadWindow({ phone: "13800008123", wechat: "WeChat123", [key]: badValue });
+    const page = leadWindow({ name: "刘女士", phone: "13800008123", wechat: "WeChat123", [key]: badValue });
     page.submit();
     assert.equal(page.submissions.length, 0);
     assert.equal(page.dialog.open, true);

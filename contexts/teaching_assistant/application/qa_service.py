@@ -10,11 +10,13 @@
 
 import logging
 import re
+from collections.abc import Generator
 from datetime import timedelta
 
 from shared.common.exception import BadRequestError, LLMUnavailableError, NotFoundError
 from shared.common.util.date_util import utcnow
 from shared.common.util.id_util import new_id
+from shared.common.util.reply import final_reply
 from shared.infrastructure.llm.port import LLMPort
 
 from ..domain.models import (
@@ -370,6 +372,24 @@ class TeachingQaService:
         question: str,
         conversation_id: str | None = None,
     ) -> AnswerResult:
+        return final_reply(
+            self.ask_stream(
+                student_id=student_id,
+                question=question,
+                conversation_id=conversation_id,
+                stream=False,
+            )
+        )
+
+    def ask_stream(
+        self,
+        *,
+        student_id: str,
+        question: str,
+        conversation_id: str | None = None,
+        stream: bool = True,
+    ) -> Generator[str, None, AnswerResult]:
+        """先同步校验，确保会话归属错误仍在发送流式响应头之前返回。"""
         student_id = _require_student_id(student_id)
         text = (question or "").strip()
         if not text:
@@ -387,6 +407,11 @@ class TeachingQaService:
             owner = self._repository.owner_of(requested)
             if owner is not None and owner != student_id:
                 raise NotFoundError("会话不存在或无权访问")
+        return self._answer(student_id, text, requested, conversation, stream)
+
+    def _answer(
+        self, student_id: str, text: str, requested: str, conversation: str, stream: bool
+    ) -> Generator[str, None, AnswerResult]:
         # 新会话不需要查历史（查了也一定是空），少一次数据库往返
         history = self._load_history(requested, student_id)
         prev_question = next(
@@ -416,7 +441,7 @@ class TeachingQaService:
             # 历史总是带着——干扰已经靠"放在资料之后"解决（见 `_ANSWER_TEMPLATE`）。
             # 试过更省事的「不是追问就不带」，NO_CONTENT 确实没了，但「再举个例子」
             # 这类漏判的短追问会直接照着跑偏的检索结果编答案，比兜底更危险。
-            answer = self._generate(text, hits, history)
+            answer = yield from self._generate(text, hits, history, stream)
             if _declares_no_content(answer):
                 # 模型判定资料完全答不了 → 检索到的切片就是噪音，退回契约固定文案
                 answer = FALLBACK_ANSWER
@@ -473,42 +498,59 @@ class TeachingQaService:
         )
 
     def _generate(
-        self, question: str, hits: list[RetrievedChunk], history: list[MessageRecord]
-    ) -> str:
+        self, question: str, hits: list[RetrievedChunk], history: list[MessageRecord], stream: bool
+    ) -> Generator[str, None, str]:
         prompt = _ANSWER_TEMPLATE.format(
             history=_render_history(history),
             contexts=_build_contexts(hits),
             question=question,
         )
-        try:
-            return self._chat_once(prompt)
-        except Exception as first:  # noqa: BLE001 - 上游实现各异，重试后统一转 503
-            logger.warning(
-                "teaching llm call failed, retrying once",
-                extra={"error": type(first).__name__, "question": question[:50]},
-            )
-        try:
-            return self._chat_once(prompt)
-        except Exception as second:  # noqa: BLE001
-            logger.exception(
-                "teaching llm retry failed", extra={"question": question[:50]}
-            )
-            raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from second
+        for attempt in range(2):
+            emitted = False
+            try:
+                if stream:
+                    parts = []
+                    for part in self._stream_text(prompt):
+                        emitted = True
+                        parts.append(part)
+                        yield part
+                    answer = "".join(parts)
+                    if not emitted:
+                        # _stream_text 只在识别到机器标记时正常结束且无正文。
+                        return NO_CONTENT_MARKER
+                else:
+                    result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
+                    answer = (result.content or "").strip()
+                if not answer:
+                    raise ValueError("empty completion")
+                return answer
+            except Exception as exc:
+                # 发出首段后再重试会把两次回答拼接在一起，改由客户端整条重试。
+                if attempt or emitted:
+                    raise LLMUnavailableError("智能助教暂时不可用，请稍后重试或转人工") from exc
+                logger.warning("teaching llm call failed, retrying once: %s", type(exc).__name__)
 
-    def _chat_once(self, prompt: str) -> str:
-        """单次调用并取非空正文；空回复也算失败，让外层重试。
-
-        需求 §11.1 要求「尝试备用方案（重试一次）」。**只重试、不做降级**：
-        契约没有定义助教模型失败时的响应文案，自己编一句降级话术，会让
-        「服务暂时不可用」和「课件里没写」在用户眼里变成同一件事。
-        """
-        # 温度 0：答疑要的是同一问题同一答案，0.2 会让「能不能答」的判定在两次调用间摇摆
-        result = self._llm.chat(prompt, system=_SYSTEM_PROMPT, temperature=0.0)
-        answer = (result.content or "").strip()
-        if not answer:
-            raise ValueError("empty completion")
-        return answer
-
+    def _stream_text(self, prompt: str) -> Generator[str, None, None]:
+        """保留可能跨片段的 NO_CONTENT 前缀和尾部空白，确保增量与入库正文一致。"""
+        pending = ""
+        started = False
+        for chunk in self._llm.stream(prompt, system=_SYSTEM_PROMPT, temperature=0.0):
+            pending += chunk
+            if not started:
+                pending = pending.lstrip()
+                if _declares_no_content(pending):
+                    return
+                if NO_CONTENT_MARKER.startswith(pending.upper()):
+                    continue
+                started = True
+            text = pending.rstrip()
+            if text:
+                yield text
+                pending = pending[len(text) :]
+        if not started:
+            if not pending.strip():
+                raise ValueError("empty completion")
+            yield pending.rstrip()
 
     def _save(
         self,

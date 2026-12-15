@@ -1,10 +1,36 @@
 """LLM 端口/工厂/Fake 适配器单测。"""
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 
 from shared.common.exception import LLMUnavailableError
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm import FakeLLMAdapter, LLMPort, LLMResult, get_llm
+from shared.infrastructure.llm.deepseek import DeepSeekAdapter
+
+
+@pytest.mark.parametrize("reason", ["stop", "length", None])
+def test_deepseek_stream_closes_and_requires_complete_answer(monkeypatch, reason):
+    client = MagicMock()
+    monkeypatch.setattr("shared.infrastructure.llm.deepseek.OpenAI", lambda **kwargs: client)
+    create = client.chat.completions.create
+    create.return_value.__iter__.return_value = [SimpleNamespace(choices=[])] + [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content=part), finish_reason=end)]
+        )
+        for part, end in [("第一段", None), ("第二段", reason)]
+    ]
+    adapter = DeepSeekAdapter(Settings(deepseek_api_key="unused"))
+    reply = adapter.stream("问题", temperature=0.0)
+    assert next(reply) == "第一段"
+    assert create.call_args.kwargs["temperature"] == 0.0
+    assert create.call_args.kwargs["stream"] is True
+    assert next(reply) == "第二段"
+    with pytest.raises(StopIteration if reason == "stop" else LLMUnavailableError):
+        next(reply)
+    create.return_value.__exit__.assert_called_once()
 
 
 def test_default_provider_is_deepseek_and_requires_key():

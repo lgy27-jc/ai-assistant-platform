@@ -22,6 +22,34 @@ const chatContent = {
   },
 };
 
+// 网络可能把多个增量合并送达。首段立即显示，积压越多每次显示越多，隐藏页直接跟上。
+function progressiveReply(signal, render) {
+  const animate = globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
+  let text = "";
+  let shown = 0;
+  let flushing;
+  async function flush() {
+    while (shown < text.length && !signal.aborted) {
+      if (document.hidden) shown = text.length;
+      else shown += Math.ceil((text.length - shown) / 6);
+      // 避免从一个 emoji 的代理对中间切开。
+      if (/[\uD800-\uDBFF]/.test(text[shown - 1]) && shown < text.length) shown++;
+      render(text.slice(0, shown));
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    flushing = undefined;
+  }
+  return {
+    onText(value) {
+      if (signal.aborted || !value || value === text) return;
+      if (!animate) return render(value);
+      text = value;
+      flushing ??= flush();
+    },
+    finish: () => flushing,
+  };
+}
+
 export function messageMarkup(reply, assistantAuthor, active, table = active ? reply.table : null, index = -1, kind = "sales") {
   const { role, message, sources, retryable } = reply;
   const isUser = role === "user";
@@ -56,6 +84,7 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
   let awaitingReply = false;
   let pendingTurn;
   let activeRequest;
+  let previewText = "";
   let loadingMessages = false;
   let messagePage = 1;
   let moreMessages = false;
@@ -99,6 +128,25 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
     if (last?.continueTableId) return messages.find(item => item.table?.tableId === last.continueTableId)?.table;
   }
 
+  function previewMarkup(text) {
+    return `<ol class="message-list">${messageMarkup({ role: "assistant", message: text }, assistantAuthor, false, null, -1, kind)}</ol>`;
+  }
+
+  function nearBottom(log) {
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+  }
+
+  function previewReply(text) {
+    previewText = text;
+    if (!root.isConnected) return;
+    const log = root.querySelector(".chat-log");
+    const follow = nearBottom(log);
+    const body = root.querySelector(".chat-thinking .preserve-lines");
+    if (body) body.textContent = text;
+    else root.querySelector(".chat-thinking").innerHTML = previewMarkup(text);
+    if (follow) log.scrollTop = log.scrollHeight;
+  }
+
   function showConversation(scrollBottom = false) {
     if (!root?.isConnected) return;
     const log = root.querySelector(".chat-log");
@@ -117,7 +165,7 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
           <div class="prompts">${content.prompts.map((prompt) => `<button class="button secondary" type="button" data-prompt="${escape(prompt)}">${escape(prompt)}${teaching ? icon("arrow") : ""}</button>`).join("")}</div>
         </div>` : ""}
       ${loadingMessages ? loadingIndicator("inline") : ""}
-      ${awaitingReply ? `<div class="chat-thinking">${loadingIndicator(warmup ? "inline" : "thinking")}</div>` : ""}
+      ${awaitingReply ? `<div class="chat-thinking">${previewText ? previewMarkup(previewText) : loadingIndicator(warmup ? "inline" : "thinking")}</div>` : ""}
     `;
     root.querySelector(".chat-error").innerHTML = error ? notice(error) : "";
     const form = root.querySelector(".chat-form");
@@ -189,6 +237,7 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
     root?.querySelector(".sales-lead-dialog[open], .sales-course-dialog[open]")?.close();
     activeRequest?.abort();
     activeRequest = undefined;
+    previewText = "";
     awaitingReply = false;
     conversationId = newId();
     messages = [];
@@ -271,6 +320,7 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
     const id = conversationId;
     const request = new AbortController();
     activeRequest = request;
+    const preview = progressiveReply(request.signal, previewReply);
     error = "";
     awaitingReply = true;
     showConversation(true);
@@ -285,14 +335,11 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
         }
         return;
       }
-      const result = await (teaching ? api.ask(id, pendingTurn.message) : api.consult(id, userId, pendingTurn, {
-        signal: request.signal,
-        onText(text) {
-          if (request.signal.aborted || !root.isConnected) return;
-          const preview = root.querySelector(".chat-thinking");
-          preview.innerHTML = `<ol class="message-list">${messageMarkup({ role: "assistant", message: text }, assistantAuthor, false)}</ol>`;
-        },
-      }));
+      const hooks = { signal: request.signal, onText: preview.onText };
+      const result = await (teaching
+        ? api.ask(id, pendingTurn.message, hooks)
+        : api.consult(id, userId, pendingTurn, hooks));
+      await preview.finish();
       if (request.signal.aborted) return;
       if (!teaching && result.conversationId && result.conversationId !== id) throw new Error();
       if (pendingTurn.leadForm) {
@@ -306,6 +353,7 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
       messages.push({ ...result, role: "assistant", message: result.answer });
     } catch (failure) {
       if (!request.signal.aborted) {
+        request.abort(); // 停止显示尚未绘制的片段。
         messages.push(failure?.invalidLeadForm
           ? { role: "assistant", message: "这次没能提交成功。麻烦您核对一下姓名、联系电话和微信号，再试一次。", canLeaveContact: true }
           : unavailable);
@@ -314,7 +362,13 @@ export function createChatView(kind, api, userId, { showCourse = openCourseDialo
       if (activeRequest === request) {
         activeRequest = undefined;
         awaitingReply = false;
-        showConversation(true);
+        const log = root.querySelector(".chat-log");
+        const streamed = Boolean(previewText);
+        const follow = streamed && nearBottom(log);
+        const hasOptions = !teaching && (messages.at(-1)?.table || messages.at(-1)?.courses?.length);
+        previewText = "";
+        showConversation(!streamed || (follow && hasOptions));
+        if (follow && !hasOptions) log.scrollTop = log.scrollHeight;
         if (teaching && root.isConnected) void loadHistory(1);
       }
     }

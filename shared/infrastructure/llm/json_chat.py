@@ -19,7 +19,7 @@ if data is None:
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -41,6 +41,38 @@ def _compose_system(system: str | None) -> str:
     if not system:
         return _JSON_INSTRUCTION
     return f"{system}\n\n{_JSON_INSTRUCTION}"
+
+
+def stream_json(
+    llm: LLMPort,
+    prompt: str,
+    *,
+    system: str,
+    schema: type[T],
+    preview: Callable[[str], str],
+) -> Generator[str, None, T | None]:
+    """只放行调用方核准的正文前缀。完整对象仍需通过 schema 校验。"""
+    raw = ""
+    sent = ""
+    for chunk in llm.stream(prompt, system=_compose_system(system)):
+        raw += chunk
+        prefix = preview(raw)
+        if len(prefix) > len(sent) and prefix.startswith(sent):
+            yield prefix[len(sent):]
+            sent = prefix
+    try:
+        return schema.model_validate(extract_json(raw))
+    except ValidationError:
+        if sent:
+            raise LLMUnavailableError() from None
+        # 与 chat_json 共用一次格式纠正预算。已经发出正文时不可拼接新的回答。
+        return chat_json(
+            llm,
+            prompt + "\n\n【纠正】上一次输出格式错误。请严格按约定输出一个合法 JSON 对象。",
+            system=system,
+            schema=schema,
+            retries=0,
+        )
 
 
 def chat_json(

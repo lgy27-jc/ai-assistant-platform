@@ -1,10 +1,12 @@
 """接口层：四个端点的契约形状、错误码、参数校验。"""
 
+import json
+
 import pytest
 from fastapi.routing import APIRoute
 from starlette.routing import Mount
 
-from contexts.teaching_assistant.domain.models import Chunk, RetrievedChunk
+from contexts.teaching_assistant.domain.models import FALLBACK_ANSWER, Chunk, RetrievedChunk
 from contexts.teaching_assistant.interface import routes
 from contexts.teaching_assistant.interface.dependencies import retriever_dep
 from shared.infrastructure.auth.dependencies import get_identity
@@ -56,6 +58,48 @@ def use_retriever(app):
         app.dependency_overrides[retriever_dep] = lambda: StubRetriever(hits)
 
     return _apply
+
+
+@pytest.mark.parametrize(
+    ("text", "answer", "has_sources"),
+    [
+        ("  同一接口\n不同实现  ", "同一接口\n不同实现", True),
+        ("  no_content\n不相关的片段", FALLBACK_ANSWER, False),
+    ],
+)
+def test_ask_stream_matches_saved_history(
+    client, use_retriever, fake_llm, text, answer, has_sources
+):
+    use_retriever([_hit()])
+    fake_llm.set_responses([text])
+    response = client.post(
+        "/api/v1/teaching/ask",
+        headers={"Accept": "text/event-stream"},
+        json={"question": "什么是多态？"},
+    )
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["x-accel-buffering"] == "no"
+    frames = [
+        (name.removeprefix("event: "), json.loads(payload.removeprefix("data: ")))
+        for frame in response.text.strip().split("\n\n")
+        for name, payload in [frame.split("\n")]
+    ]
+    assert frames[0] == ("meta", {"traceId": response.headers["x-trace-id"]})
+    assert frames[-1][0] == "done" and frames[-1][1]["ok"]
+    data = frames[-1][1]["data"]
+    assert "".join(p["text"] for event, p in frames if event == "delta") == data["answer"] == answer
+    assert bool(data["sources"]) is has_sources
+    history = client.get("/api/v1/teaching/conversations/" + data["conversationId"]).json()["data"]
+    assert history["total"] == 2
+    assert history["items"][1]["message"] == answer
+    assert history["items"][1]["sources"] == data["sources"]
+    other = client.post(
+        "/api/v1/teaching/ask",
+        headers={"Accept": "text/event-stream"},
+        json={"question": "继续", "studentId": "other", "conversationId": data["conversationId"]},
+    )
+    assert other.status_code == 404 and other.json()["code"] == 40400
+    assert len(fake_llm.calls) == 1
 
 
 def test_ask_returns_answer_and_sources(client, use_retriever, fake_llm):

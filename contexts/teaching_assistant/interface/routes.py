@@ -30,9 +30,11 @@ from starlette.staticfiles import StaticFiles
 from shared.common.util.time_util import to_api_time
 from shared.infrastructure.auth.dependencies import get_identity, resolve_student_id
 from shared.infrastructure.auth.mbz_identity import MbzIdentity
-from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params
+from shared.infrastructure.observability.tracing import trace_id
+from shared.infrastructure.web import ApiResponse, PageQuery, ok, page_params, sse_response
+from shared.infrastructure.web.sse import chat_events, wants_sse
 
-from ..domain.models import MessageRecord, SourceRef
+from ..domain.models import AnswerResult, MessageRecord, SourceRef
 from ..infrastructure.warmup import start_warm_up
 from ..infrastructure.warmup import status as warmup_status
 from .dependencies import ServiceDep
@@ -188,24 +190,37 @@ def warmup_state() -> ApiResponse[Any]:
     return ok(warmup_status())
 
 
-@router.post("/ask", response_model=ApiResponse[AskData], summary="向助教提问")
+def _ask_data(result: AnswerResult) -> AskData:
+    return AskData(
+        conversationId=result.conversation_id,
+        answer=result.answer,
+        sources=[_source_item(ref) for ref in result.sources],
+    )
+
+
+@router.post(
+    "/ask",
+    response_model=ApiResponse[AskData],
+    summary="向助教提问",
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 def ask(
+    request: Request,
     payload: AskRequest,
     service: ServiceDep,
     identity: MbzIdentity = Depends(get_identity),
-) -> ApiResponse[AskData]:
-    result = service.ask(
-        student_id=resolve_student_id(identity, payload.studentId),
-        question=payload.question,
-        conversation_id=payload.conversationId,
-    )
-    return ok(
-        AskData(
-            conversationId=result.conversation_id,
-            answer=result.answer,
-            sources=[_source_item(ref) for ref in result.sources],
+) -> ApiResponse[AskData] | Response:
+    """默认返回 JSON。请求 text/event-stream 时逐段返回正文，最终回执附课件出处。"""
+    student_id = resolve_student_id(identity, payload.studentId)
+    if wants_sse(request.headers.get("accept", "")):
+        reply = service.ask_stream(
+            student_id=student_id, question=payload.question, conversation_id=payload.conversationId
         )
+        return sse_response(chat_events(reply, _ask_data, trace_id.get()))
+    result = service.ask(
+        student_id=student_id, question=payload.question, conversation_id=payload.conversationId
     )
+    return ok(_ask_data(result))
 
 
 @router.get(

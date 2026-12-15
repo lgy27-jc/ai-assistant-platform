@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, TypeVar
@@ -10,10 +10,14 @@ from typing import Annotated, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from contexts.sales_assistant.domain.models import Conversation, Intent
-from contexts.sales_assistant.domain.rules import redact_contacts
+from contexts.sales_assistant.domain.rules import (
+    confirms_registration,
+    contact_from,
+    redact_contacts,
+)
 from contexts.sales_assistant.telemetry import outcomes
 from shared.common.exception import LLMUnavailableError
-from shared.infrastructure.llm.json_chat import chat_json
+from shared.infrastructure.llm.json_chat import chat_json, stream_json
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.observability.logging import get_logger
 
@@ -112,6 +116,38 @@ class Answer(BaseModel):
     invited_contact: bool = False
 
 
+_INVALID_REPLY = re.compile(
+    r"演示|(?i:(?<![a-z])demo(?![a-z]))"
+    r"|(?:顾问|客服|电话|号码|热线|拨打)[^\d。\n]{0,10}\d(?:[ ()-]*\d){6,11}(?!\d)"
+)
+
+
+def _answer_preview(raw: str) -> str:
+    """仅解析首字段 answer 中已结束的分句。转义字符、半截号码等不能直接发给浏览器。"""
+    start = re.match(r'^\s*\{\s*"answer"\s*:\s*(?=")', raw)
+    if not start or len(raw) > 4096:
+        return ""
+    try:
+        # 一个片段可能同时包含句尾、引号和后续字段。只解码正文字符串。
+        answer, stop = json.JSONDecoder().raw_decode(raw + '"', start.end())
+    except ValueError:
+        return ""
+    if stop > len(raw):
+        end = max((m.end() for m in re.finditer(r"[，,。！？!?；;]", answer)), default=0)
+        answer = answer[:end]
+    text = answer.strip()
+    # 可能涉及联系、业务承诺或数字的分句等完整校验。拒绝跨分片的敏感信息。
+    if (
+        not 2 <= len(text) <= 600
+        or re.search(r"\d|联系|顾问|电话|微信|手机|号码|登记|提交|留资|回拨|[\ud800-\udfff]", text)
+        or _INVALID_REPLY.search(text)
+        or contact_from(text)
+        or confirms_registration(text)
+    ):
+        return ""
+    return text
+
+
 class Recommendation(BaseModel):
     """模型仅选择可核对的原文摘句，不得修改课程或直接给出价格、课时。"""
 
@@ -168,12 +204,40 @@ class ConsultingAgent:
 
     def respond(self, payload: dict) -> Answer:
         reply = self._call("answer", payload, Answer, self.policy.responder)
+        return self._checked(reply)
+
+    def respond_stream(self, payload: dict) -> Generator[str, None, Answer]:
+        prompt = json.dumps({"phase": "answer", **payload}, ensure_ascii=False)
+        system = "\n".join([*self.policy.responder, "请将 answer 作为 JSON 的第一个字段。"])
+        sent = ""
+        try:
+            llm = self.llm() if callable(self.llm) else self.llm
+            stream = stream_json(llm, prompt, system=system, schema=Answer, preview=_answer_preview)
+            while True:
+                try:
+                    part = next(stream)
+                except StopIteration as end:
+                    reply = end.value
+                    break
+                sent += part
+                yield part
+        except Exception as exc:
+            outcomes.record("deepseek", False)
+            logger.warning("sales answer stream failed", error_type=type(exc).__name__)
+            if sent:
+                raise LLMUnavailableError() from None
+            raise ModelCallFailed() from None
+        outcomes.record("deepseek", reply is not None)
+        if reply is None:
+            raise ModelCallFailed()
+        if not reply.answer.startswith(sent) or (sent and confirms_registration(reply.answer)):
+            raise LLMUnavailableError()
+        return self._checked(reply)
+
+    @staticmethod
+    def _checked(reply: Answer) -> Answer:
         # 已核实的号码由应用层追加，不接受模型自拟的顾问号码或占位文案。
-        if re.search(
-            r"演示|(?i:(?<![a-z])demo(?![a-z]))"
-            r"|(?:顾问|客服|电话|号码|热线|拨打)[^\d。\n]{0,10}\d(?:[ ()-]*\d){6,11}(?!\d)",
-            reply.answer,
-        ):
+        if _INVALID_REPLY.search(reply.answer):
             raise LLMUnavailableError()
         return reply
 

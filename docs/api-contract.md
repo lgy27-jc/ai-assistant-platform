@@ -147,6 +147,7 @@ body/query 里的 `studentId` **改为可选**，传了必须与 token 身份一
 }
 ```
 
+- 默认返回 JSON。指定 `Accept: text/event-stream` 时，鉴权、参数和会话归属校验通过后先发 `meta`（含 `traceId`），再用 `delta.text` 逐段发送正文。成功保存后发送 `done`，其中 `ok` 为 `true`，`data` 与 JSON 响应的 `data` 一致。流中失败发送 `error`，客户端应丢弃未收到 `done` 的预览文本。
 - `sources` 固定 4 个字段：`chapterId / chapterTitle / headingPath / score`；
 - 全部低于 `TEACHING_SCORE_THRESHOLD`：`sources: []`，固定「暂时无法回答，建议看视频或转人工」；
 - 落库两条 `conversation_message`，assistant 的 `sources` 存上面数组；

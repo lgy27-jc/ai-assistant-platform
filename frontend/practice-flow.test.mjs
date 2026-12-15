@@ -19,7 +19,11 @@ function workspace(t, mount) {
   const root = {
     isConnected: true,
     addEventListener(name, handler) { events[name] = handler; },
-    querySelectorAll(selector) { return selector === ".workspace-tabs button" ? tabs : []; },
+    querySelectorAll(selector) {
+      if (selector === ".workspace-tabs button") return tabs;
+      if (selector === 'input[name="choice-0"]:checked') return state.selected;
+      return [];
+    },
     querySelector(selector) {
       if (selector === ".practice-content") return content;
       if (selector === ".quota-dialog") return quota;
@@ -54,6 +58,10 @@ function workspace(t, mount) {
       return settle();
     },
     select() { events.change({ target: { name: "videoId", checked: true, value: "v1" } }); },
+    choose(...indices) {
+      state.selected = indices.map(value => ({ value: String(value) }));
+      events.input({ target: { hasAttribute: () => true, name: "choice-0", dataset: { question: "0" } } });
+    },
     answer(question = "0", value = "我的解法") {
       events.input({ target: { hasAttribute: () => true, dataset: { question }, value } });
     },
@@ -81,6 +89,122 @@ function practiceView(t, mode, api) {
 }
 
 for (const mode of ["practice", "chapter_exam"]) {
+  function checkPaper(html) {
+    assert.match(html, /answer-form.*id="answered-count".*提交作答/s);
+    if (mode === "chapter_exam") {
+      assert.doesNotMatch(html, /data-action="pause"|保存并退出|draft-status|已自动保存到本机|仅暂存于当前页面/);
+    } else {
+      assert.match(html, /data-action="pause".*保存并退出.*draft-status/s);
+    }
+  }
+
+  test(mode + " 生成时小聪显示实际等待秒数，失败重试归零，离开或完成后停表", async t => {
+    let now = 500;
+    t.mock.method(performance, "now", () => now);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let finish;
+    const generate = t.mock.fn(() => new Promise(resolve => { finish = resolve; }));
+    const ui = practiceView(t, mode, { [mode === "practice" ? "generatePractice" : "generateExam"]: generate });
+    let seconds = { isConnected: true };
+    ui.content.querySelector = selector => selector === ".generation-seconds" ? seconds : null;
+    await ui.open();
+    await ui.click("choose-course", { index: "0" });
+    if (mode === "practice") ui.select();
+    assert.doesNotMatch(ui.content.innerHTML, /generation-wait/);
+    await ui.submit(".practice-options");
+    assert.match(ui.content.innerHTML, /generation-wait.*#xc-helmet.*生成题目中….*role="timer".*已等待.*秒/s);
+    assert.equal(seconds.textContent, "0");
+    now += 3600;
+    t.mock.timers.tick(1000);
+    assert.equal(seconds.textContent, "3");
+    await ui.submit(".practice-options");
+    assert.equal(generate.mock.callCount(), 1);
+    finish({ questions: [] });
+    await settle();
+    assert.doesNotMatch(ui.content.innerHTML, /generation-wait/);
+    now += 2000;
+    t.mock.timers.tick(1000);
+    assert.equal(seconds.textContent, "3");
+    await ui.submit(".practice-options");
+    assert.equal(seconds.textContent, "0");
+    seconds.isConnected = false;
+    now += 2000;
+    t.mock.timers.tick(1000);
+    assert.equal(seconds.textContent, "0");
+    seconds = { isConnected: true };
+    await ui.open();
+    assert.equal(seconds.textContent, "2");
+    finish({ practiceId: "p1", questions: [{ id: "q1", type: "essay" }] });
+    await settle();
+    now += 1000;
+    t.mock.timers.tick(1000);
+    assert.equal(seconds.textContent, "2");
+    checkPaper(ui.content.innerHTML);
+    assert.doesNotMatch(ui.content.innerHTML, /generation-wait/);
+  });
+
+  test(mode + " 交卷和历史分开展示提交答案与判定，参考选项只勾选标准答案", async t => {
+    const question = {
+      id: "q1", type: "indefinite", points: 4, stem: "题干",
+      options: ["A", "B", "C", "D", "E"].map(label => ({ label, text: "<" + label + ">" })),
+    };
+    const result = {
+      questionId: "q1", isCorrect: false, score: 0, referenceAnswer: [0, 1, 3], reference: "A、B、D",
+      feedback: "所选选项不完全正确", explanation: "题目解析",
+    };
+    const ui = practiceView(t, mode, {
+      resume: async practiceId => ({ practiceId, sessionType: mode, questions: [question] }),
+      grade: async () => ({ results: [result] }),
+      history: async () => ({ sessions: [{ practiceId: "p1" }] }),
+      review: async () => ({ items: [{ ...question, ...result, answer: [0, 1, 2] }] }),
+    });
+    function checkReview() {
+      const html = ui.content.innerHTML;
+      assert.match(html, /<dt>参考答案<\/dt>.*<\/ul>.*<dt>我的答案<\/dt>.*A、B、C.*review-verdict incorrect.*回答错误.*所选选项不完全正确.*题目解析/s);
+      assert.doesNotMatch(html, /A、B、D|选对|错选|漏选|type="checkbox"|<A>/);
+      const options = [...html.matchAll(/<li class="choice[^"]*">.*?<\/li>/gs)].map(match => match[0]);
+      assert.equal(options.length, 5);
+      assert.match(options[0], /choice correct".*<svg.*&lt;A&gt;/s);
+      assert.match(options[1], /choice correct".*<svg.*&lt;B&gt;/s);
+      assert.match(options[3], /choice correct".*<svg.*&lt;D&gt;/s);
+      assert.doesNotMatch(options[2] + options[4], /correct|review-tag|<svg/);
+    }
+    await ui.open();
+    await ui.click("resume", { id: "p1" });
+    checkPaper(ui.content.innerHTML);
+    assert.doesNotMatch(ui.content.innerHTML, /review-mark|选对|漏选/);
+    ui.choose(0, 1, 2);
+    await ui.submit(".answer-form");
+    await ui.click("confirm-submit");
+    checkReview();
+    await ui.click("history");
+    await ui.click("review", { id: "p1" });
+    checkReview();
+  });
+
+  test(mode + " 正确、未作答和待批改各有独立状态，文字题保留答案", async t => {
+    const options = [{ label: "甲", text: "第一项" }, { label: "乙", text: "第二项" }];
+    const ui = practiceView(t, mode, {
+      history: async () => ({ sessions: [{ practiceId: "p1" }] }),
+      review: async () => ({ items: [
+        { type: "indefinite", options, answer: [1], reference: "乙", score: 4, isCorrect: true },
+        { type: "indefinite", options, answer: [], referenceAnswer: [0], score: 0, isCorrect: false },
+        { type: "essay", answer: "详细作答", reference: "答题要点", score: null, isCorrect: false, needsManualReview: true },
+        { type: "code", answer: ["a", ""], reference: "第1空：a；第2空：b", score: 2, isCorrect: false },
+      ] }),
+    });
+    await ui.open();
+    await ui.click("history");
+    await ui.click("review", { id: "p1" });
+    const [, correct, blank, pending, code] = ui.content.innerHTML.split('<section class="review-item"');
+    assert.match(correct, /参考答案.*正确选项.*第二项.*我的答案.*乙.*review-verdict correct.*回答正确/s);
+    assert.match(blank, /正确选项.*第一项.*我的答案.*未作答/s);
+    assert.doesNotMatch(blank, /回答错误|回答正确/);
+    assert.match(pending, /参考答案.*答题要点.*我的答案.*详细作答.*待批改/s);
+    assert.doesNotMatch(pending, /回答错误|review-verdict/);
+    assert.match(code, /参考答案.*第1空：a；第2空：b.*我的答案.*a、（留空）.*回答错误/s);
+  });
+
   test(mode + " 整页加载课程和视频时居中，回顾加载时保留历史列表并原位提示", async t => {
     const ui = practiceView(t, mode, {
       history: async () => ({ sessions: [{ practiceId: "p1" }] }),

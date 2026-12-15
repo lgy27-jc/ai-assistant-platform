@@ -29,7 +29,7 @@ class ChatRequest(BaseModel):
     clientMessageId: Identifier | None = None
     selection: SelectionRequest | None = None
     leadForm: LeadForm | None = Field(
-        None, repr=False, description="主动留资时填写。手机号或微信至少一项，不能同时提交选项。"
+        None, repr=False, description="主动留资时姓名必填，手机号或微信至少一项，不能同时提交选项。"
     )
 
     @model_validator(mode="after")

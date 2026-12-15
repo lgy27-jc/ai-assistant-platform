@@ -84,7 +84,7 @@ class LeadForm(Value):
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    name: str | None = Field(None, max_length=64, pattern=r"^\p{L}[\p{L} ·.'’-]*$", repr=False)
+    name: str = Field(min_length=1, max_length=64, pattern=r"^\p{L}[\p{L} ·.'’-]*$", repr=False)
     phone: str | None = Field(None, max_length=32, repr=False)
     wechat: str | None = Field(None, pattern=r"^[A-Za-z][A-Za-z0-9_-]{5,19}$", repr=False)
     remark: str | None = Field(None, max_length=2000, repr=False)
@@ -118,7 +118,7 @@ class LeadForm(Value):
         from contexts.sales_assistant.domain.rules import redact_remark
 
         remark = redact_remark(self.remark, self.wechat) if self.remark else None
-        if remark and self.name:
+        if remark:
             remark = remark.replace(self.name, "[称呼已隐藏]")
         return Contact(name=self.name, phone=self.phone, wechat=self.wechat, remark=remark)
 
