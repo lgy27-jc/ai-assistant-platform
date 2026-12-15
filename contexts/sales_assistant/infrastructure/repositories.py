@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from pydantic import ValidationError
 from sqlalchemy import case, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -27,8 +28,6 @@ from shared.infrastructure.db.models import ConversationMessage
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
-# 模型的短期记忆只读取一组已完成的问答。
-HISTORY_LIMIT = 2
 
 
 def _messages(conversation_id: str):
@@ -41,12 +40,44 @@ def _digest(turn: ChatTurn) -> str:
     return hashlib.sha256(turn.model_dump_json().encode()).hexdigest()
 
 
-def _history(rows) -> tuple[HistoryMessage, ...]:
+def _message_table(row: ConversationMessage) -> ChoiceTable | None:
+    if row.role != "assistant" or not isinstance(row.meta, dict):
+        return None
+    data = row.meta.get("table")
+    if not isinstance(data, dict) or data.get("tableId") != row.messageId:
+        return None
+    try:
+        return ChoiceTable.model_validate(data)
+    except ValidationError:
+        # 旧消息中不兼容的表格不能作为选项，也不应阻断后续问答。
+        return None
+
+
+def _history(rows, *, include_tables: bool = False) -> tuple[HistoryMessage, ...]:
     return tuple(
-        HistoryMessage(role=row.role, text=redact_contacts(row.message))
+        HistoryMessage(
+            role=row.role,
+            text=redact_contacts(row.message),
+            table=_message_table(row) if include_tables else None,
+        )
         for row in rows
         if row.role in {"user", "assistant"}
     )
+
+
+def _restore_legacy_menu(focus: Focus, history: tuple[HistoryMessage, ...]) -> Focus:
+    """旧版空分类只留下岗位。仅在最后一张表与该岗位和父方向均吻合时恢复。"""
+    if not focus.jobId or focus.courseId or focus.lastTableId:
+        return focus
+    menu = next((item.table for item in reversed(history) if item.table), None)
+    if (
+        menu
+        and menu.kind == "job"
+        and menu.directionId == focus.directionId
+        and any(row.itemId == focus.jobId for row in menu.rows)
+    ):
+        return focus.model_copy(update={"jobId": None, "job": None, "lastTableId": menu.tableId})
+    return focus
 
 
 class SalesRepository:
@@ -75,17 +106,22 @@ class SalesRepository:
         window = self._known_window(conversation_id, user_id)
         return window.version if window else 0
 
-    def load(self, conversation_id: str, user_id: str) -> Conversation:
+    def load(self, conversation_id: str, user_id: str, *, history_turns: int = 1) -> Conversation:
         window = self._known_window(conversation_id, user_id)
         rows = self.db.scalars(
             _messages(conversation_id)
-            .where(ConversationMessage.userId == user_id)
+            .where(
+                ConversationMessage.userId == user_id,
+                ConversationMessage.role.in_(("user", "assistant")),
+            )
             .order_by(
                 ConversationMessage.createTime.desc(),
+                ConversationMessage.meta["turnVersion"].as_integer().desc(),
                 case((ConversationMessage.role == "assistant", 0), else_=1),
                 ConversationMessage.messageId.desc(),
             )
-            .limit(HISTORY_LIMIT)
+            # 每次提交在同一事务内写入一条问题和一条答复。
+            .limit(2 * history_turns)
         ).all()
         legacy = next((row.meta for row in rows if row.role == "assistant" and row.meta), {})
         focus = (
@@ -93,8 +129,11 @@ class SalesRepository:
             if window
             else Focus(direction=legacy.get("direction"), job=legacy.get("job"))
         )
+        history = _history(reversed(rows), include_tables=True)
         return Conversation(
-            version=window.version if window else 0, focus=focus, history=_history(reversed(rows))
+            version=window.version if window else 0,
+            focus=_restore_legacy_menu(focus, history),
+            history=history,
         )
 
     def table(self, conversation_id: str, user_id: str, table_id: str) -> ChoiceTable | None:
@@ -106,10 +145,7 @@ class SalesRepository:
                 ConversationMessage.userId == user_id,
             )
         )
-        data = (row.meta or {}).get("table") if row else None
-        if not data or data.get("tableId") != table_id:
-            return None
-        return ChoiceTable.model_validate(data)
+        return _message_table(row) if row else None
 
     def replay(self, turn: ChatTurn) -> ChatResult | None:
         if not turn.clientMessageId:
@@ -180,7 +216,7 @@ class SalesRepository:
                 self.db.add(window)
             window.version = before.version + 1
             window.focus = focus.model_dump(mode="json")
-            self._append_messages(turn, key, user_text, result, focus)
+            self._append_messages(turn, key, user_text, result, focus, window.version)
             if turn.clientMessageId:
                 self.db.add(
                     SalesTurn(
@@ -193,7 +229,13 @@ class SalesRepository:
         return result
 
     def _append_messages(
-        self, turn: ChatTurn, key: str, user_text: str, result: ChatResult, focus: Focus
+        self,
+        turn: ChatTurn,
+        key: str,
+        user_text: str,
+        result: ChatResult,
+        focus: Focus,
+        version: int,
     ) -> None:
         fields = dict(
             conversationId=turn.conversationId,
@@ -201,8 +243,10 @@ class SalesRepository:
             source="sales",
             createTime=utcnow(),
         )
+        # 时间戳相同时，仍按原子提交的会话版本先后排列整轮问答。
+        turn_meta = {"clientMessageId": key, "turnVersion": version}
         assistant_meta = {
-            "clientMessageId": key,
+            **turn_meta,
             "intent": result.intent,
             "focus": focus.model_dump(mode="json"),
             "leadId": result.leadId,
@@ -216,7 +260,7 @@ class SalesRepository:
                     messageId=new_id("msg", length=24),
                     role="user",
                     message=user_text,
-                    meta={"clientMessageId": key},
+                    meta=turn_meta,
                     **fields,
                 ),
                 ConversationMessage(

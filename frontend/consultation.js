@@ -1,4 +1,4 @@
-import { flightFrames } from "./consultation-flight.js";
+import { dialogFrames, flightFrames } from "./consultation-flight.js";
 import { icon } from "./ui.js";
 
 const edge = 10;
@@ -15,6 +15,29 @@ function viewport() {
 
 function clamp(value, minimum, maximum) {
   return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
+}
+
+// Keep the launcher clickable. Prefer the original size above or below it, then
+// use the side with the most room. The header controls need room on narrow screens.
+export function dialogPlacement(area, anchor, { width, height }, saved) {
+  const left = clamp(saved?.left ?? anchor.right - width, area.left, area.right - width);
+  const top = clamp(saved?.top ?? anchor.bottom - height, area.top, area.bottom - height);
+  if (saved && (left + width + edge <= anchor.left || left >= anchor.right + edge
+    || top + height + edge <= anchor.top || top >= anchor.bottom + edge)) {
+    return { left, top, width, height };
+  }
+  const above = Math.min(height, anchor.top - edge - area.top);
+  const below = Math.min(height, area.bottom - anchor.bottom - edge);
+  const before = Math.min(width, anchor.left - edge - area.left);
+  const after = Math.min(width, area.right - anchor.right - edge);
+  const candidates = [
+    { left, top: anchor.top - edge - above, width, height: above },
+    { left, top: anchor.bottom + edge, width, height: below },
+    { left: anchor.left - edge - before, top, width: before, height },
+    { left: anchor.right + edge, top, width: after, height },
+  ];
+  return candidates.filter(box => box.width >= Math.min(320, width))
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
 }
 
 function position(element, left, top) {
@@ -79,36 +102,84 @@ export function setupConsultation() {
   let windowPosition;
   let draggedClick = false;
   let welcomeScrollY;
+  const chatView = projectedPanel(dialog, placeDialog);
+  const greeting = projectedPanel(welcome, placeWelcome);
 
-  // If the window can't fit beside the launcher, keep just the avatar in its header.
-  function syncLauncherOverlap() {
-    const anchor = launcher.getBoundingClientRect();
-    const box = dialog.getBoundingClientRect();
-    launcher.classList.toggle("is-covered", anchor.left < box.right && anchor.right > box.left
-      && anchor.top < box.bottom && anchor.bottom > box.top);
+  // Keep each wrapper at its final size. Only its artwork and contents animate.
+  function projectedPanel(panel, place) {
+    const [surface, beam, projection] = panel.children;
+    let visible = false;
+    let animations;
+
+    function keyframes() {
+      const frames = dialogFrames(sprite, panel.getBoundingClientRect());
+      projection.dataset.sweep = frames.direction;
+      beam.style.inset = frames.beamInset;
+      beam.style.setProperty("--source", frames.source);
+      return frames.layers;
+    }
+
+    function refresh() {
+      if (!animations) return;
+      keyframes().forEach((frames, i) => animations[i].effect?.setKeyframes?.(frames));
+    }
+
+    function finish() {
+      animations?.forEach(animation => animation.cancel());
+      animations = undefined;
+      panel.hidden = !visible;
+    }
+
+    function transition(opening, immediate = false) {
+      if (opening === visible && !immediate) return;
+      visible = opening;
+      panel.inert = !opening;
+      if (opening) {
+        panel.hidden = false;
+        place();
+      }
+      if (immediate || motion.matches || !surface.animate) {
+        finish();
+        return;
+      }
+      if (animations) {
+        // Reversing at time zero would jump straight to the opposite keyframe.
+        if (animations[0].currentTime > 0) animations.forEach(animation => animation.reverse());
+        else finish();
+        return;
+      }
+      const timing = {
+        direction: opening ? "normal" : "reverse",
+        duration: opening ? 660 : 380,
+        fill: "both",
+      };
+      const frames = keyframes();
+      const layers = [surface, beam, projection].map((node, i) => node.animate(frames[i], timing));
+      animations = layers;
+      layers[0].onfinish = () => {
+        if (animations === layers) finish();
+      };
+    }
+
+    return { get visible() { return visible; }, transition, refresh, finish };
   }
 
   function placeDialog() {
     if (dialog.hidden) return;
     const view = viewport();
-    // Keep navigation reachable when the default window would cover it.
-    const topLimit = Math.max(view.top, header.getBoundingClientRect().bottom);
-    const bottomLimit = view.top + view.height;
-    dialog.style.setProperty("--available-height", `${bottomLimit - topLimit}px`);
+    const area = {
+      left: view.left + edge, right: view.left + view.width - edge,
+      top: Math.max(view.top, header.getBoundingClientRect().bottom) + edge,
+      bottom: view.top + view.height - edge,
+    };
+    dialog.style.setProperty("--available-height", `${area.bottom - area.top + 2 * edge}px`);
     dialog.style.setProperty("--available-width", `${view.width}px`);
-    if (windowPosition) {
-      position(dialog, windowPosition.left, windowPosition.top);
-      syncLauncherOverlap();
-      return;
-    }
     const anchor = launcher.getBoundingClientRect();
-    const box = dialog.getBoundingClientRect();
-    const above = anchor.top - box.height - edge;
-    const below = anchor.bottom + edge;
-    const top = above >= topLimit + edge || below + box.height > bottomLimit - edge
-      ? Math.max(above, topLimit + edge) : below;
-    position(dialog, anchor.right - box.width, top);
-    syncLauncherOverlap();
+    const box = dialogPlacement(area, anchor, dialog.getBoundingClientRect(), windowPosition);
+    dialog.style.setProperty("--available-height", `${box.height + 2 * edge}px`);
+    dialog.style.setProperty("--available-width", `${box.width + 2 * edge}px`);
+    position(dialog, box.left, box.top);
+    chatView.refresh();
   }
 
   function placeWelcome() {
@@ -128,12 +199,13 @@ export function setupConsultation() {
     let top = beside ? anchor.top + (anchor.height - box.height) / 2 : anchor.top - box.height - 12;
     if (nearPicker && left < picker.right + edge) top = picker.top - box.height - edge;
     position(welcome, beside ? left : anchor.right - box.width, top);
+    greeting.refresh();
   }
 
-  function dismissWelcome(restoreFocus = false) {
+  function dismissWelcome({ restoreFocus = false, immediate = false } = {}) {
     clearTimeout(welcomeTimer);
-    welcome.hidden = true;
     if (restoreFocus) launcher.focus({ preventScroll: true });
+    greeting.transition(false, immediate);
   }
 
   function finishIntro(showWelcome) {
@@ -144,8 +216,7 @@ export function setupConsultation() {
     launcher.classList.remove("is-flying");
     if (showWelcome && dialog.hidden) {
       welcomeScrollY = window.scrollY;
-      welcome.hidden = false;
-      placeWelcome();
+      greeting.transition(true);
       if (location.hash.startsWith("#courses")) {
         requestAnimationFrame(placeWelcome);
         welcomeTimer = setTimeout(() => {
@@ -159,7 +230,7 @@ export function setupConsultation() {
     if (launcher.hidden || !dialog.hidden || homeIntroduced) return;
     if (page === "home") homeIntroduced = true;
     if (introActive) return;
-    dismissWelcome();
+    dismissWelcome({ immediate: true });
     introActive = true;
     if (motion.matches || typeof sprite.animate !== "function") {
       finishIntro(true);
@@ -184,20 +255,19 @@ export function setupConsultation() {
   }
 
   function open() {
-    if (launcher.hidden || !dialog.hidden) return;
+    if (launcher.hidden || chatView.visible) return;
     finishIntro(false);
     dismissWelcome();
-    dialog.hidden = false;
     launcher.setAttribute("aria-expanded", "true");
-    placeDialog();
+    chatView.transition(true);
     dialog.querySelector("[data-close-consultation]").focus({ preventScroll: true });
   }
 
-  function close() {
-    dialog.hidden = true;
-    launcher.classList.remove("is-covered");
+  function close(restoreFocus = true) {
+    if (!chatView.visible) return;
+    if (restoreFocus && !launcher.hidden) launcher.focus({ preventScroll: true });
     launcher.setAttribute("aria-expanded", "false");
-    if (!launcher.hidden) launcher.focus({ preventScroll: true });
+    chatView.transition(false, launcher.hidden);
   }
 
   function setVisible(visible) {
@@ -208,13 +278,15 @@ export function setupConsultation() {
       return;
     }
     finishIntro(false);
-    dismissWelcome();
-    close();
+    dismissWelcome({ immediate: true });
+    if (chatView.visible) close(false);
+    else chatView.finish();
   }
 
   enableDrag(launcher, () => true, (point) => {
     launcherPosition = point;
     windowPosition = undefined;
+    greeting.finish();
     placeDialog();
   }, (released) => {
     draggedClick = released;
@@ -232,7 +304,7 @@ export function setupConsultation() {
     if (!direction) return;
     event.preventDefault();
     finishIntro(false);
-    dismissWelcome();
+    dismissWelcome({ immediate: true });
     const rect = launcher.getBoundingClientRect();
     launcherPosition = position(launcher, rect.left + direction[0], rect.top + direction[1]);
     windowPosition = undefined;
@@ -243,14 +315,13 @@ export function setupConsultation() {
       draggedClick = false;
       return;
     }
-    if (dialog.hidden) open();
-    else close();
+    if (chatView.visible) close();
+    else open();
   });
 
   enableDrag(dialog, (target) => Boolean(target.closest(".consult-drag-handle") && !target.closest("button")), (point) => {
     windowPosition = point;
-    syncLauncherOverlap();
-  });
+  }, placeDialog);
   dialog.addEventListener("click", ({ target }) => {
     if (target.closest("[data-close-consultation]")) close();
     const resize = target.closest("[data-resize-consultation]");
@@ -264,31 +335,39 @@ export function setupConsultation() {
     }
   });
   welcome.querySelector("[data-open-consultation]").addEventListener("click", open);
-  welcome.querySelector(".welcome-close").addEventListener("click", () => dismissWelcome(true));
+  welcome.querySelector(".welcome-close").addEventListener("click", () => dismissWelcome({ restoreFocus: true }));
   // Keep the greeting on arrival, but clear the reading area when browsing begins.
   window.addEventListener("scroll", () => {
-    if (!welcome.hidden && !welcome.contains(document.activeElement) && Math.abs(window.scrollY - welcomeScrollY) > 24) {
+    if (greeting.visible && !welcome.contains(document.activeElement) && Math.abs(window.scrollY - welcomeScrollY) > 24) {
       dismissWelcome();
     }
   }, { passive: true });
-  document.addEventListener("click", ({ target }) => {
-    if (!welcome.hidden && target.closest("main, .site-header")) dismissWelcome();
+  document.addEventListener("click", event => {
+    const path = event.composedPath();
+    if (chatView.visible && !path.includes(dialog) && !path.includes(launcher) && !path.includes(welcome)) {
+      close(false);
+    }
+    if (greeting.visible && event.target.closest("main, .site-header")) dismissWelcome();
   });
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
-    if (!dialog.hidden) {
+    if (chatView.visible) {
       event.preventDefault();
       close();
-    } else if (!welcome.hidden) {
+    } else if (greeting.visible) {
       event.preventDefault();
-      dismissWelcome(welcome.contains(document.activeElement));
+      dismissWelcome({ restoreFocus: welcome.contains(document.activeElement) });
     } else if (introActive) {
       event.preventDefault();
       finishIntro(true);
     }
   });
   motion.addEventListener("change", () => {
-    if (motion.matches) finishIntro(true);
+    if (motion.matches) {
+      finishIntro(true);
+      greeting.finish();
+      chatView.finish();
+    }
   });
   window.addEventListener("resize", reposition);
   window.visualViewport?.addEventListener("resize", reposition);
@@ -299,7 +378,7 @@ export function setupConsultation() {
     introduce,
     open,
     mount: (mountChat) => {
-      mountChat(dialog);
+      mountChat(dialog.firstElementChild);
       placeDialog();
     },
   };

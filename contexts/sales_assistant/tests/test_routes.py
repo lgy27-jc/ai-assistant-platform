@@ -141,6 +141,9 @@ def test_category_click_uses_snapshot_for_both_answer_and_cards(
         if len(expected) == 1:
             assert result["table"] is None and "1 小时 30 分钟" in result["answer"]
             assert result["answer"].count(expected[0]) == 1
+            assert job in result["answer"] and "1 门课程" in result["answer"]
+            assert result["answer"].index(job) < result["answer"].index(expected[0])
+            assert "手机号或微信号" in result["answer"]
         else:
             assert f"{len(expected)} 门" in result["answer"]
             assert not any(title in result["answer"] for title in expected)
@@ -178,6 +181,94 @@ def test_empty_category_stops_before_another_tool_or_contact_invitation(runtime)
     assert len(model.calls) == 1
     assert result["courses"] == [] and result["table"] is None
     assert "暂无上架课程" in result["answer"] and "手机号" not in result["answer"]
+
+
+@pytest.fixture
+def empty_category_window(runtime):
+    client, engine = runtime
+    direction = next(d for d in local_tree().directions if d.name == "人工智能")
+    alternative = direction.jobs[1]
+    with Session(engine) as db:
+        synced = utcnow()
+        db.add_all(
+            Course(
+                courseId=key, title=f"算法课程 {i}", description=f"算法简介 {i}", syncedAt=synced
+            )
+            for i, key in enumerate(alternative.courseIds, 1)
+        )
+        db.commit()
+    directions = body(send(client, "你好"))["table"]
+    jobs = body(_click(client, directions, direction.name))["table"]
+    assert jobs["rows"][2]["name"] == "大模型公共知识"
+    empty = body(send(client, "3", key="empty"))
+    assert "暂无上架课程" in empty["answer"]
+    assert body(send(client, "3", key="empty")) == empty
+
+    return client, direction, jobs, empty
+
+
+def test_browse_after_empty_category(empty_category_window):
+    client, direction, jobs, empty = empty_category_window
+    model = client.app.dependency_overrides[lazy_llm_dep]().get()
+    model.calls.clear()
+    result = body(send(client, "有什么课程？"))
+    assert result["job"] is None and result["courses"] == []
+    assert result["table"]["rows"] == jobs["rows"]
+    prompt = json.loads(model.calls[0]["prompt"])
+    assert prompt["state"]["jobId"] is None
+    assert prompt["option_table"] == jobs
+    assert prompt["history"][-1]["text"] == redact_contacts(empty["answer"])
+    assert prompt["history"][-2] == {"role": "user", "text": "3"}
+    assert prompt["history"][-3]["options"]["by_number"]["2"] == direction.jobs[1].name
+    assert body(send(client, "2"))["job"] == direction.jobs[1].name
+
+
+def test_switch_by_number_then_ask_for_alternatives_and_reselect_parent(empty_category_window):
+    client, direction, jobs, empty = empty_category_window
+    model = FakeLLMAdapter(
+        ['{"action":"list_courses","scope":"direction"}', '{"action":"respond"}']
+    )
+    client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
+    selected = body(send(client, "2"))
+    assert selected["job"] == direction.jobs[1].name
+    assert [c["courseId"] for c in selected["courses"]] == list(direction.jobs[1].courseIds)
+    assert not model.calls
+    alternatives = body(send(client, "有什么课程？"))
+    prompt = json.loads(model.calls[0]["prompt"])
+    assert prompt["state"]["jobId"] == direction.jobs[1].id
+    assert prompt["option_table"] == selected["table"]
+    assert [entry["text"] for entry in prompt["history"][-4:]] == [
+        "3",
+        redact_contacts(empty["answer"]),
+        "2",
+        redact_contacts(selected["answer"]),
+    ]
+    assert alternatives["job"] is None and alternatives["table"]["rows"] == jobs["rows"]
+    assert json.loads(model.calls[-1]["prompt"])["option_table"] == alternatives["table"]
+    reselected = body(send(client, direction.name))
+    assert reselected["table"]["rows"] == jobs["rows"]
+
+
+def test_new_course_table_takes_precedence_and_content_followup_keeps_course(empty_category_window):
+    client, _, _, _ = empty_category_window
+    courses = body(send(client, "2"))["table"]
+    assert courses["kind"] == "course"
+    selected = body(send(client, "1"))
+    assert selected["courses"][0]["courseId"] == courses["rows"][0]["itemId"]
+    assert selected["courses"][0]["description"] in selected["answer"]
+    assert selected["answer"].count("手机号或微信号") == 1 and not selected["leadCaptured"]
+    followup = body(send(client, "这门课主要讲什么？"))
+    assert followup["answer"] == selected["courses"][0]["description"]
+
+
+@pytest.mark.parametrize("switch_first", [False, True])
+def test_reselect_parent_clears_empty_or_valid_job(empty_category_window, switch_first):
+    client, direction, jobs, _ = empty_category_window
+    if switch_first:
+        assert body(send(client, "2"))["courses"]
+    reselected = body(send(client, direction.name))
+    assert reselected["job"] is None and not reselected["courses"]
+    assert reselected["table"]["rows"] == jobs["rows"]
 
 
 @pytest.mark.parametrize("outage", [False, True])
@@ -403,6 +494,31 @@ def test_faq_followup_invite_decline_handoff_and_new_window(runtime):
     assert request["handoffRecorded"] and "123456789" in request["answer"]
 
 
+@pytest.mark.parametrize("sse", [False, True])
+def test_declining_contact_offers_advisor_without_repeating_or_losing_course(runtime, sse):
+    client, engine = runtime
+    selected = body(send(client, JAVA_SE))
+    course = selected["courses"][0]
+    assert course["description"] in selected["answer"] and "手机号" in selected["answer"]
+    model = client.app.dependency_overrides[lazy_llm_dep]().get()
+    model.calls.clear()
+    response = send(client, "不留资", key="decline", sse=sse)
+    result = stream_events(response)[-1][1]["data"] if sse else body(response)
+    assert result == body(send(client, "不留资", key="decline"))
+    assert len(model.calls) == 1
+    assert "顾问" in result["answer"] and result["answer"].count("123456789") == 1
+    assert not any(
+        word in result["answer"]
+        for word in (course["title"], course["description"], "小时", "手机号", "微信号", "姓氏")
+    )
+    assert not result["courses"] and not result["table"] and not result["leadCaptured"]
+    assert result["handoffAvailable"] and not result["handoffRecorded"]
+    followup = body(send(client, "这门课主要讲什么？"))
+    assert followup["answer"] == course["description"]
+    with Session(engine) as db:
+        assert not db.scalars(select(Lead)).all()
+
+
 @pytest.mark.parametrize(
     "message", ["人工电话是多少？", "怎么联系人工顾问？", "可以转人工吗？", "人工客服怎么联系？"]
 )
@@ -491,11 +607,13 @@ def test_course_fallback_is_consistent_in_json_and_sse(runtime, monkeypatch, fai
 def test_unknown_job_from_real_catalog_returns_no_courses(runtime, sse):
     client, _ = runtime
     # The stub deliberately asks for an unknown job. The real snapshot supplies the lookup.
-    model = FakeLLMAdapter([
-        '{"action":"catalog","job":"未知岗位"}',
-        '{"action":"respond"}',
-        '{"answer":"稍等。"}',
-    ])
+    model = FakeLLMAdapter(
+        [
+            '{"action":"catalog","job":"未知岗位"}',
+            '{"action":"respond"}',
+            '{"answer":"稍等。"}',
+        ]
+    )
     client.app.dependency_overrides[lazy_llm_dep] = lambda: LazyLLM(lambda: model)
     response = send(client, "想找一个不存在的岗位", sse=sse)
     if sse:
@@ -532,14 +650,24 @@ def test_employment_answer_then_faq_support_on_explicit_followup(runtime):
     assert "简历修改" in followed["answer"] and "模拟面试" in followed["answer"]
 
 
-def test_model_uses_only_previous_turn_and_new_window_starts_empty(runtime):
+def test_model_sees_recent_questions_answers_and_options_in_this_window_only(runtime):
     client, engine = runtime
     model = client.app.dependency_overrides[lazy_llm_dep]().get()
-    body(send(client, "你好", key="one"))
+    first = body(send(client, "你好", key="one"))
     previous = body(send(client, "可以试听吗？", key="two"))
     body(send(client, "刚才说几天？怎么申请？", key="three"))
     prompt = json.loads(model.calls[-1]["prompt"])
     assert prompt["history"] == [
+        {"role": "user", "text": "你好"},
+        {
+            "role": "assistant",
+            "text": redact_contacts(first["answer"]),
+            "options": {
+                "kind": "direction",
+                "count": len(first["table"]["rows"]),
+                "by_number": {str(r["number"]): r["name"] for r in first["table"]["rows"]},
+            },
+        },
         {"role": "user", "text": "可以试听吗?"},
         {
             "role": "assistant",
@@ -703,8 +831,9 @@ def test_model_tool_loop_is_bounded(runtime, limit):
     "plan, answer",
     [
         ('{"action":"respond"}', '{"answer":"请拨打 13800008230 咨询。"}'),
+        # 单独拒绝已由系统直接答复，另需澄清时仍要拦截模型的越权邀约。
         (
-            '{"action":"respond","declined_contact":true}',
+            '{"action":"clarify","declined_contact":true}',
             '{"answer":"请留下联系方式。","invited_contact":true}',
         ),
     ],
@@ -763,5 +892,7 @@ def test_long_course_id_is_not_a_row_number_or_a_lead(runtime):
     result = body(send(client, JAVA_SE, key="direct"))
     assert not result["leadCaptured"] and result["courses"][0]["courseId"] == JAVA_SE
     assert result["job"] is result["direction"] is None
+    assert result["courses"][0]["description"] in result["answer"]
+    assert "手机号或微信号" in result["answer"]
     result = body(send(client, "查课 Python", key="no-demo"))
     assert result["courses"] == [] and "暂时没有找到匹配的课程" in result["answer"]

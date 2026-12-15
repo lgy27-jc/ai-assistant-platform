@@ -277,6 +277,36 @@ def test_public_search_uses_complete_list_once_and_verifies_detail_by_id(db_sess
     assert len(paths) == 2
 
 
+@pytest.mark.parametrize("source", ["cached", "local", "renamed", "different_id"])
+def test_detail_only_supplements_missing_intro_for_same_public_course(db_session, source):
+    from shared.infrastructure.memory import InMemoryStore
+
+    original = {
+        "id": JAVA_SE if source == "different_id" else MYSQL,
+        "title": "旧标题" if source == "renamed" else "数据库课程",
+        "description": "<p>练习创建数据库与设计表结构。</p>",
+        "duration": 7200,
+    }
+    if source != "cached":
+        store_courses(db_session, (sync_catalog.MbzCourse(**original),))
+
+    def respond(request):
+        if request.method == "POST":
+            return httpx.Response(200, json=_payload(1, [original], total=1, pages=1))
+        data = {"courseWebVo": {"id": MYSQL, "title": "数据库课程", "description": " "}}
+        return httpx.Response(200, json={"success": True, "code": 20000, "data": data})
+
+    catalog = _online(db_session, respond, InMemoryStore())
+    if source == "cached":
+        catalog.lookup(None)
+    detail = catalog.lookup(MYSQL, by_id=True).items[0]
+    if source in {"cached", "local"}:
+        assert detail.description == "练习创建数据库与设计表结构。"
+    else:
+        assert detail.description is None
+    assert detail.durationMinutes is None
+
+
 @pytest.mark.parametrize("empty", ["list", "removed", "not_found"])
 def test_public_empty_never_resurrects_cached_results(db_session, empty):
     store_courses(db_session, (sync_catalog.MbzCourse(id=JAVA_SE, title="旧课"),))

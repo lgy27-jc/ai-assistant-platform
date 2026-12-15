@@ -1,6 +1,6 @@
 import { UserFacingError, userMessage } from "./api.js";
 import { logout, normalizeProfile, profile, setToken, studyTimes, token } from "./mbz-session.js";
-import { enableBackdropClose, escape, formatDate, formatPercent, icon, studyTime } from "./ui.js";
+import { enableBackdropClose, escape, formatDate, formatPercent, icon, loadingIndicator, studyTime } from "./ui.js";
 
 export function setupLogin(api, onSuccess, onCancel) {
   const dialog = document.querySelector("#center-login");
@@ -19,7 +19,7 @@ export function setupLogin(api, onSuccess, onCancel) {
     restoreTimer = undefined;
     form.hidden = restoring;
     heading.textContent = restoring ? "正在登录" : "登录个人中心";
-    subtitle.textContent = restoring ? "正在使用上次登录的账号…" : "使用码帮主学院账号登录";
+    subtitle.innerHTML = restoring ? loadingIndicator("inline") : "使用码帮主学院账号登录";
     if (!dialog.open) dialog.showModal();
     if (restoring) heading.focus({ preventScroll: true });
   }
@@ -136,7 +136,7 @@ export function setupProfile(frame, user, api, onLogout) {
     async function load() {
       if (node.getAttribute("aria-busy") === "true") return;
       node.setAttribute("aria-busy", "true");
-      node.textContent = `正在加载${label}…`;
+      node.innerHTML = loadingIndicator("inline");
       try {
         node.innerHTML = await content();
       } catch {

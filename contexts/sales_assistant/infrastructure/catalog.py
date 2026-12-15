@@ -186,7 +186,7 @@ class CourseCatalog:
                 degraded = True
             else:
                 outcomes.record("course_list", True)
-                return CatalogCourses(items=self._available(items))
+                return CatalogCourses(items=self._with_intro(self._available(items)))
         # 仅离线浏览分类时使用同一父子分类的快照，不按岗位名称猜课程。
         placement = local_tree().job(job.id)
         if placement is None or placement[0].id != direction.id:
@@ -219,6 +219,18 @@ class CourseCatalog:
             except ValidationError:
                 pass
         return None
+
+    def _with_intro(self, items: tuple[CourseInfo, ...]) -> tuple[CourseInfo, ...]:
+        """只给本轮已核实的单门公开课补简介，不能用缓存补回下架课程或旧时长。"""
+        if not self.mbz or len(items) != 1 or items[0].description:
+            return items
+        course = items[0]
+        matches = _matches(self._cached_list() or (), course.courseId, by_id=True)
+        if not matches or not matches[0].description:
+            matches = self._local(ids=(course.courseId,), degraded=False).items
+        if matches and name_key(matches[0].title) == name_key(course.title):
+            return (course.model_copy(update={"description": matches[0].description}),)
+        return items
 
     def _public_list(self) -> tuple[CourseInfo, ...]:
         cached = self._cached_list()
@@ -274,7 +286,7 @@ class CourseCatalog:
                     return CatalogCourses(items=_matches(cached, query, by_id), degraded=True)
             else:
                 outcomes.record("course_lookup", True)
-                return CatalogCourses(items=items)
+                return CatalogCourses(items=self._with_intro(items))
         local = self._local(
             ids=(query,) if by_id and query else None, degraded=bool(self.remote_url)
         )

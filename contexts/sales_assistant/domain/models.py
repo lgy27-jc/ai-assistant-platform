@@ -116,6 +116,8 @@ class Focus(Value):
     goal: str | None = None
     lastTableId: str | None = None
     invitedJobId: str | None = None
+    invitedCourseIds: tuple[str, ...] = ()
+    contactCaptured: bool = False
     declinedContact: bool = False
     faqTopic: str | None = None
     unresolved: tuple[str, ...] = ()
@@ -124,6 +126,7 @@ class Focus(Value):
 class HistoryMessage(Value):
     role: Literal["user", "assistant"]
     text: str
+    table: ChoiceTable | None = Field(default=None, exclude=True)
 
 
 class Conversation(Value):

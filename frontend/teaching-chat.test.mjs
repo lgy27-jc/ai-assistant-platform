@@ -3,10 +3,13 @@ import test from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { createChatView } from "./chat.js";
 
-function teachingView(warmup, overrides = {}) {
+function teachingView(warmup, overrides) {
+  return chatView("teaching", { warmup, ...overrides });
+}
+
+function chatView(kind, overrides) {
   const questions = [];
-  const mount = createChatView("teaching", {
-    warmup,
+  const mount = createChatView(kind, {
     conversations: async () => ({ items: [], total: 0 }),
     async ask(id, text) {
       questions.push(text);
@@ -16,7 +19,7 @@ function teachingView(warmup, overrides = {}) {
   });
   function open() {
     const updates = [];
-    const status = { textContent: "正在思考" };
+    const status = {};
     const input = new EventTarget();
     input.focus = () => {};
     const form = new EventTarget();
@@ -37,11 +40,13 @@ function teachingView(warmup, overrides = {}) {
     };
     const root = Object.assign(new EventTarget(), {
       isConnected: true, querySelector: selector => nodes[selector] ?? null,
+      setAttribute(name, value) { this[name] = value; },
       classList: { contains: () => false },
     });
-    mount({ firstElementChild: root });
+    const container = { firstElementChild: root };
+    mount(container);
     return {
-      root, input, status, button, updates,
+      container, root, input, status, button, updates,
       dialog, confirmation,
       click(action, id) {
         root.closest = () => ({ dataset: { action, id } });
@@ -56,6 +61,37 @@ function teachingView(warmup, overrides = {}) {
   }
   return { open, questions };
 }
+
+function assertThinking(html) {
+  assert.match(html, /xc-inline/);
+  assert.match(html, /xc-pending/);
+  assert.match(html, /role="status"/);
+  assert.match(html, /aria-label="小聪正在思考"/);
+  assert.match(html, /href="#xc-helmet"/);
+  assert.match(html.replace(/<[^>]*>/g, "").trim(), /小聪正在思考······$/);
+}
+
+function assertLoading(html) {
+  assert.doesNotMatch(html, /xc-pending/);
+  assert.match(html, /aria-label="正在努力加载中"/);
+  assert.match(html.replace(/<[^>]*>/g, "").trim(), /正在努力加载中······$/);
+}
+
+test("咨询窗口用小聪的头像和名字，收到答复后撤下思考提示", async () => {
+  const reply = Promise.withResolvers();
+  const page = chatView("sales", { consult: () => reply.promise }).open();
+  assert.match(page.container.innerHTML, /id="consultation-heading">\s*<svg[^>]*class="xc-avatar".*<\/svg>小聪\s*<\/h2>/);
+  page.type("我想学编程");
+  page.submit();
+  assert.equal(page.root["aria-busy"], "true");
+  assertThinking(page.updates.at(-1));
+  reply.resolve({ answer: "课程推荐" });
+  await settle();
+  assert.equal(page.root["aria-busy"], "false");
+  assert.match(page.updates.at(-1), /class="message-author">.*href="#xc-helmet".*<\/svg>小聪<\/span>/);
+  assert.match(page.updates.at(-1), /课程推荐/);
+  assert.doesNotMatch(page.updates.at(-1), /chat-thinking|xc-loader/);
+});
 
 test("就绪检查完成前可以输入，检查完成不重绘欢迎区，切回助教复用检查结果", async () => {
   const probe = Promise.withResolvers();
@@ -78,12 +114,17 @@ test("就绪检查完成前可以输入，检查完成不重绘欢迎区，切�
   assert.equal(calls, 1);
 });
 
-test("只有首问仍需等待才轮询，等待时不重绘消息，就绪后只发送一次", async t => {
+test("首问预热时显示加载，就绪后原位切到思考，不重绘消息且只发送一次", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;
   let status = "running";
-  const view = teachingView(async () => { calls++; return { status }; });
+  const reply = Promise.withResolvers();
+  const sent = [];
+  const view = teachingView(async () => { calls++; return { status }; }, {
+    ask(id, text) { sent.push(text); return reply.promise; },
+  });
   const page = view.open();
+  assert.match(page.container.innerHTML, /<h1>小聪助教<\/h1>/);
   await settle();
   t.mock.timers.tick(3000);
   await settle();
@@ -95,18 +136,29 @@ test("只有首问仍需等待才轮询，等待时不重绘消息，就绪后�
   await settle();
   t.mock.timers.tick(1000);
   await settle();
-  assert.equal(page.status.textContent, "正在准备课件…");
+  const loading = page.updates.at(-1);
+  assert.match(loading, /chat-thinking.*xc-inline/s);
+  assertLoading(loading);
+  assert.equal(page.status.innerHTML, undefined);
   assert.equal(page.updates.length, 2);
-  assert.deepEqual(view.questions, []);
+  assert.deepEqual(sent, []);
   status = "done";
   t.mock.timers.tick(1000);
   await settle();
+  assert.equal(page.updates.length, 2);
+  assertThinking(page.status.innerHTML);
+  assert.deepEqual(sent, ["第一问"]);
+  reply.resolve({ answer: "回答" });
+  await settle();
+  assert.match(page.updates.at(-1), /class="message-author">.*href="#xc-helmet".*<\/svg>小聪助教<\/span>/);
+  assert.doesNotMatch(page.updates.at(-1), /chat-thinking|xc-loader/);
   const afterWarmup = calls;
   page.type("第二问");
   page.submit();
+  assertThinking(page.updates.at(-1));
   await settle();
   assert.equal(calls, afterWarmup);
-  assert.deepEqual(view.questions, ["第一问", "第二问"]);
+  assert.deepEqual(sent, ["第一问", "第二问"]);
 });
 
 test("状态接口异常时仍可正常提问", async () => {
@@ -208,10 +260,14 @@ test("历史数据异常时保留草稿和推荐问题，隐藏接口诊断信�
     conversations: async () => ({ items: "SQL 1146" }),
     messages: async () => ({ items: null, traceId: "private" }),
   }).open();
+  const history = page.root.querySelector(".history-body");
+  assertLoading(history.innerHTML);
+  assert.match(history.innerHTML, /xc-inline/);
   await settle();
-  assert.match(page.root.querySelector(".history-body").innerHTML, /暂时无法加载会话历史/);
+  assert.match(history.innerHTML, /暂时无法加载会话历史/);
   page.type("我的草稿");
   page.click("conversation", "a");
+  assertLoading(page.updates.at(-1));
   await settle();
   assert.equal(page.input.value, "我的草稿");
   assert.match(page.updates.at(-1), /chat-welcome/);

@@ -6,14 +6,6 @@ import unicodedata
 from contexts.sales_assistant.domain.models import Contact
 
 CONTACT_EXAMPLE_PHONE = "17700000000"
-_COURSE_LIST = re.compile(
-    r"(?:请问,?)?(?:你们|这里|平台|咱们)?(?:都)?"
-    r"(?:有(?:哪些|什么|啥)课(?:程)?|课程(?:都)?有(?:哪些|什么)|课程列表|我?想学编程)"
-    r"[呀啊呢吗]?[?!.。]*"
-)
-_ALL_COURSES = re.compile(
-    r"(?:请|帮我|我想)?(?:列出|查看|看看|看|展示)?(?:平台|你们)?(?:全部|所有|全站)的?(?:公开)?课程[?!.。]*"
-)
 _SALUTATION = re.compile(
     r"^(?:我姓|姓氏\s*:?\s*)?([\u4e00-\u9fff]{1,2}(?:先生|女士)|[\u4e00-\u9fff])"
     r"(?:\s*[,、]\s*|\s+)(?=手机|电话|微信|wechat|weixin|wx|\+?\d)",
@@ -50,13 +42,24 @@ def name_key(value: str) -> str:
     return "".join(clean_text(value).casefold().split())
 
 
-def requests_course_list(text: str) -> bool:
-    # 只快捷处理完整的泛问，保留带方向、课名或其他意图的问题给顾问决策。
-    return _COURSE_LIST.fullmatch(name_key(text)) is not None
-
-
-def requests_all_courses(text: str) -> bool:
-    return _ALL_COURSES.fullmatch(name_key(text)) is not None
+def course_intro(description: str | None, limit: int) -> str:
+    """仅摘取已核实的简介。长文优先保留完整开头，余量足够时补上结尾的总结。"""
+    text = " ".join((description or "").split())
+    if confirms_registration(text):
+        return ""
+    if contact_from(text):
+        text = redact_contacts(text)
+    if len(text) <= limit:
+        return text
+    ends = [m.end() for m in re.finditer(r"[。！？!?]|\.(?=\s|$)", text)]
+    head = max((end for end in ends if end <= limit), default=0)
+    if not head:
+        return text[: limit - 1].rstrip() + "…"
+    # 中间的长段落不截在半句话上。
+    for end in ends:
+        if head < end < len(text) and head + 1 + len(text) - end <= limit:
+            return text[:head] + "\n" + text[end:].lstrip()
+    return text[:head]
 
 
 def contact_from(value: str) -> Contact | None:

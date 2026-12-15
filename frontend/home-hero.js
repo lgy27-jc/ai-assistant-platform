@@ -1,4 +1,29 @@
-import { drawScreen, drawSketch, duration, layout } from "./hero-art.js";
+import { duration, layout, scenes } from "./hero-art.js";
+
+// A tab draws without replacement, including the original scene on its first visit.
+const sceneIds = Object.keys(scenes);
+const sceneKey = "mabangzhi:hero-scenes";
+
+export function pickScene(browser = window, random = Math.random) {
+  let saved;
+  try {
+    saved = JSON.parse(browser.sessionStorage.getItem(sceneKey));
+  } catch { /* Storage may be blocked or contain an outdated record. */ }
+
+  const remaining = Array.isArray(saved?.rest)
+    ? sceneIds.filter(id => id !== saved.last && saved.rest.includes(id))
+    : [];
+  const pool = remaining.length ? remaining : sceneIds;
+  // At the start of a new round keep the previous scene for a later draw.
+  const choices = pool.filter(id => id !== saved?.last);
+  const selected = choices[Math.floor(random() * choices.length)];
+  try {
+    browser.sessionStorage.setItem(sceneKey, JSON.stringify({
+      last: selected, rest: pool.filter(id => id !== selected),
+    }));
+  } catch { /* Without storage the next refresh makes an independent draw. */ }
+  return selected;
+}
 
 function enableParallax(region) {
   const pointerMotion = window.matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
@@ -57,6 +82,8 @@ export function mountHomeHero(region, reducedMotion) {
   const screen = surface(button.querySelector("canvas"), 448, 276, 1000, 154);
   const sketch = surface(diagrams, 700, 152, -390, -76);
   if (!screen || !sketch) return;
+  const { drawScreen, drawSketch, description } = scenes[pickScene()];
+  button.setAttribute("aria-description", description);
   const portrait = matchMedia("(max-aspect-ratio: 1/1)");
   let time = 0;
   let visible = false;

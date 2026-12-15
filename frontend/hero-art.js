@@ -109,10 +109,10 @@ function flower(c, radius, count, progress, screen) {
     }
   }
 }
-export function drawScreen(c,t) {
+function typeCode(c,t,rows,size,end) {
   c.save();
   c.lineCap='round';
-  c.font='bold 16.08px Menlo, Consolas, "Liberation Mono", monospace';
+  c.font='bold '+size+'px Menlo, Consolas, "Liberation Mono", monospace';
   c.textBaseline='alphabetic'; c.textAlign='left';
   let active=0;
   rows.forEach((row,i) => {
@@ -128,13 +128,18 @@ export function drawScreen(c,t) {
   });
   const row=rows[active];
   const position=row.keys.filter(at=>at<=t).length;
-  if (t<8.18) {
-    const opacity = (1-ease(t,7.66,7.91)+ease(t,7.96,8.04))*(1-ease(t,8.04,8.18));
+  if (t<end+.64) {
+    const u=t-end;
+    const opacity = (1-ease(u,.12,.37)+ease(u,.42,.50))*(1-ease(u,.5,.64));
     c.save(); c.transform(...row.positions[position]);
     line(c,1.35,-13.3,1.35,2.6,1.95,'#ffdf65',opacity);
     c.restore();
   }
-  c.save();
+  c.restore();
+}
+function flowerScreen(c,t) {
+  typeCode(c,t,rows,16.08,lines.at(-1)[1]);
+  c.save(); c.lineCap="round";
   // 以图心处的切平面绘圆，匹配电脑屏幕的倾斜角度。
   c.transform(...localAt(314,126));
   const n = circles(t);
@@ -152,7 +157,7 @@ export function drawScreen(c,t) {
     }
   }
   flower(c,45.2,24,n,true);
-  c.restore(); c.restore();
+  c.restore();
 }
 
 // 三幅草图以中间一幅的圆心为原点；中心从左到右经过 -192、0、192。
@@ -187,7 +192,7 @@ function construction(c,x,r,t,start,finish) {
   dot(c,0,0,(x>0 ? 3.25 : 3.8)*k,gold);
   c.restore();
 }
-export function drawSketch(c,t) {
+function flowerSketch(c,t) {
   c.save(); c.lineCap='round';
   const grad=c.createLinearGradient(-382,0,298,0);
   grad.addColorStop(0,'#87d0ff00'); grad.addColorStop(0.25,'#87d0ff99');
@@ -204,6 +209,421 @@ export function drawSketch(c,t) {
   construction(c,-192,52,t,0.84,2.58);
   construction(c,0,55,t,3.02,5.33);
   construction(c,192,57,t,5.56,lastInk);
+  c.restore();
+}
+
+// 每个场景共用一套代码和绘制进度。仅在选中该场景后计算字符投影。
+export const scenes = {
+  fibonacci: program({
+    description: "斐波那契螺旋。相邻两项相加，逐段画出四分之一圆弧。",
+    draw: spiral, base: 47,
+    font:16, end:6.33, ink:5.69,
+    code:[
+      'from turtle import *',
+      'bgcolor("#061845")',
+      'color("gold")',
+      'left(90)',
+      '',
+      'a, b = 1, 1',
+      'for i in range(8):',
+      '    circle(8*a, 90)',
+      '    a, b = b, a+b',
+      '',
+      'done()'
+    ]
+  }),
+  koch: program({
+    description: "科赫雪花。三角形的每条边反复分成四段，勾勒雪花轮廓。",
+    draw: snow, base: 55,
+    font:15.15, end:6.74, ink:6.44,
+    code:[
+      'from turtle import *',
+      'turns = 60,-120,60,0',
+      '',
+      'def koch(n):',
+      '    if not n:',
+      '        return fd(5)',
+      '    for a in turns:',
+      '        koch(n-1)',
+      '        lt(a)',
+      '',
+      'for i in range(3):',
+      '    koch(3)',
+      '    rt(120)',
+      'done()'
+    ]
+  }),
+  tree: program({
+    description: "递归树。每根树枝分出两根更短的枝条，递归生长七层。",
+    draw: branching, base: 48,
+    font:15.25, end:6.54, ink:6.29,
+    code:[
+      'from turtle import *',
+      'def tree(n, L):',
+      '    if not n: return',
+      '    fd(L)',
+      '    lt(26)',
+      '    tree(n-1, L*.7)',
+      '    rt(52)',
+      '    tree(n-1, L*.7)',
+      '    lt(26)',
+      '    bk(L)',
+      '',
+      'lt(90)',
+      'tree(7, 80)',
+      'done()'
+    ]
+  }),
+  hanoi: program({
+    description: "汉诺塔。根据递归程序输出的指令，用七步把三片圆盘从 A 移到 C。",
+    draw: tower, base: 37, side: 76,
+    font:15.5, end:5.48, ink:5.55,
+    code:[
+      'def hanoi(n,a,b,c):',
+      '    if n == 0:',
+      '        return',
+      '',
+      '    hanoi(n-1,a,c,b)',
+      '    print(a,"->",c)',
+      '    hanoi(n-1,b,a,c)',
+      '',
+      'hanoi(3,"A","B","C")'
+    ]
+  }),
+  flower: {
+    description: "旋转花纹。每次转过 15°，用 24 个圆画出一朵花。",
+    drawScreen: flowerScreen,
+    drawSketch: flowerSketch,
+  },
+};
+
+const gold2='#ffdc52', sea='#76e1cc', pale='#d4f4ff', blue='#72ccff';
+const finish=10.45;
+function prepareCode(spec) {
+  const {code,font,end}=spec;
+  const count=code.filter(Boolean).length, gaps=code.length-count;
+  const pitch=Math.min(22,216/(count+gaps*.43));
+  const step=font*.595;
+  const weight=ch=>/[.:,( ]/.test(ch)?1.26:/[)]/.test(ch)?.72:1;
+  let y=126-(count-1+gaps*.43)*pitch/2+font*.34;
+  let clock=0;
+  const result=[];
+  for(const lineText of code) {
+    if(!lineText){ y+=pitch*.43;clock+=2.05;continue; }
+    const text=lineText.trimStart(), indent=lineText.length-text.length;
+    const inks=Array(text.length).fill(white);
+    for(const m of text.matchAll(/"[^"]*"|\b(?:from|import|in|for|range|def|if|not|return|print|\d+)\b|\.\d+/g)){
+      const tok=m[0];
+      const ink=tok[0]==='"'?sea:/^[.\d]/.test(tok)?gold2:/^(range|print)$/.test(tok)?blue:'#ff996d';
+      inks.fill(ink,m.index,m.index+tok.length);
+    }
+    const start=clock;
+    const keys=Array.from(text,(ch,j)=>clock+=weight(ch)*(1+.13*Math.sin(1.7*j+result.length)));
+    const positions=Array.from({length:text.length+1},(_,i)=>localAt(13.6+(indent+i)*step,y));
+    result.push({text,keys,inks,positions,start});
+    clock+=2.22; y+=pitch;
+  }
+  const at=v=>.1+v*(end-.1)/(clock-2.22);
+  for(const r of result) {r.keys=r.keys.map(at);r.start=at(r.start);}
+  return result;
+}
+
+function program(spec) {
+  const { description, draw, font, end, ink } = spec;
+  let codeRows;
+  return {
+    description,
+    drawScreen(c, t) {
+      codeRows ??= prepareCode(spec);
+      c.save();
+      c.lineJoin = c.lineCap = "round";
+      typeCode(c, t, codeRows, font, end);
+      c.transform(...localAt(314, 126));
+      draw(c, phase(t, ink, finish), true, 2, ease(t, 1.5, 4.65));
+      c.restore();
+    },
+    drawSketch(c, t) {
+      drawStages(c, t, spec);
+    },
+  };
+}
+
+function drawStages(c, t, { draw, ink, base, side = 68 }) {
+  c.save();
+  c.lineCap = c.lineJoin = "round";
+  const head=-378+254*ease(t,.13,1.25)+196*ease(t,2.34,3.45)+224*ease(t,4.83,ink+.38);
+  const wash=c.createLinearGradient(-378,0,296,0);
+  wash.addColorStop(0,'#87d0ff00');wash.addColorStop(.23,'#87d0ffa8');
+  wash.addColorStop(.91,'#87d0ff90');wash.addColorStop(1,'#87d0ff00');
+  if(head>-378) line(c,-378,base,head,base,1.35,wash);
+  for(const mid of [-96,96]) {
+    for(let i=-2;i<=2;i++) {
+      const x=mid+i*8, a=ease(head,x-1,x+6);
+      const h=(i===0?4:2)*a;
+      if(a)line(c,x,base-h,x,base+h,1.3,cyan,.84*a);
+    }
+  }
+  const spans=[[.72,2.54],[2.96,5.05],[ink,finish]];
+  spans.forEach(([open,close],j)=>{
+    const intro=ease(t,open-(j===2?.51:.23),open+.16);
+    if(!intro) return;
+    c.save();c.translate(192*(j-1),0);
+    const p=phase(t,open,close);
+    for(const sign of [-1,1]) {
+      const x=sign*side;
+      line(c,x,base-4*intro,x,base+4*intro,1.4,cyan,.74*intro);
+    }
+    draw(c,p,false,j,intro);
+    c.restore();
+  });
+  c.restore();
+}
+
+function caption(c,text,x,y,size,ink,alpha=1) {
+  if(alpha<=0)return;
+  c.save();c.globalAlpha=alpha;c.fillStyle=ink;
+  c.font='bold '+size+'px Menlo, Consolas, monospace';
+  c.textAlign='center';c.textBaseline='middle';c.fillText(text,x,y);c.restore();
+}
+function poly(c,pts,progress,width,ink,opacity=1) {
+  if(progress<=0 || opacity<=0) return;
+  const limit=clamp(progress)*(pts.length-1);
+  c.globalAlpha=opacity;c.strokeStyle=ink;c.lineWidth=width;c.beginPath();
+  c.moveTo(...pts[0]);
+  let end=pts[0];
+  for(let i=0;i<limit;i++) {
+    const v=Math.min(1,limit-i), p=pts[i],q=pts[i+1];
+    end=[p[0]+v*(q[0]-p[0]),p[1]+v*(q[1]-p[1])];
+    c.lineTo(...end);
+  }
+  c.stroke();return end;
+}
+function nib(c,point,screen) {
+  if(!point)return;
+  if(screen)dot(c,...point,5,gold,.24);
+  dot(c,...point,screen?2.65:2.3,screen?'#fff8c2':gold);
+}
+
+// 斐波那契方格。圆心位于上一次切线的左侧，半径是相邻两项之和。
+function fibGeometry(count) {
+  let a=1,b=1,x=0,y=0,heading=-TAU/4;
+  const tiles=[];
+  for(let i=0;i<count;i++) {
+    const angle=heading+TAU/4, cx=x-a*Math.cos(angle),cy=y-a*Math.sin(angle);
+    const end=angle-TAU/4, xx=cx+a*Math.cos(end),yy=cy+a*Math.sin(end);
+    tiles.push({x:Math.min(x,xx),y:Math.min(y,yy),cx,cy,angle,r:a});
+    x=xx;y=yy;heading-=TAU/4;
+    [a,b]=[b,a+b];
+  }
+  const left=Math.min(...tiles.map(v=>v.x)),right=Math.max(...tiles.map(v=>v.x+v.r));
+  const top=Math.min(...tiles.map(v=>v.y)),bottom=Math.max(...tiles.map(v=>v.y+v.r));
+  return {tiles,mx:(left+right)/2,my:(top+bottom)/2,w:right-left,h:bottom-top};
+}
+const grids=[2,4,8].map(fibGeometry);
+function spiral(c,p,screen,stage,intro) {
+  const {tiles,mx,my,w,h}=grids[stage];
+  const unit=Math.min((screen?178:128)/w,(screen?150:80)/h);
+  const cy=screen?-3:-6, n=tiles.length;
+  // 面积较大的格子给更长的描线时间。
+  const weight=tiles.reduce((s,q)=>s+Math.sqrt(q.r),0);
+  let elapsed=0,active=0;
+  tiles.forEach(({x,y,cx,cy:oy,angle,r},i)=>{
+    const x0=(x-mx)*unit,y0=(y-my)*unit+cy,side=r*unit;
+    const centerX=(cx-mx)*unit,centerY=(oy-my)*unit+cy;
+    const a=clamp((p*weight-elapsed)/Math.sqrt(r));
+    elapsed+=Math.sqrt(r);
+    if(a>0)active=i;
+    const ghost=screen?ease(intro,.035+.09*i,.23+.09*i):0;
+    const tile=Math.max(ghost,clamp(a*2.2));
+    if(!tile)return;
+    c.globalAlpha=(i%2?.095:.045)*tile;c.fillStyle=screen?blue:cyan;
+    c.fillRect(x0,y0,side,side);
+    const path=[[x0,y0],[x0+side,y0],[x0+side,y0+side],[x0,y0+side],[x0,y0]];
+    poly(c,path,tile,screen?1.25:1.42,screen?blue:cyan,screen?.51+.33*a:.8);
+    if(side>=(screen?30:22)) {
+      const txtSize=Math.min(screen?15:12,side*.28);
+      const tx=centerX+Math.cos(angle-TAU/8)*side*.49;
+      const ty=centerY+Math.sin(angle-TAU/8)*side*.49;
+      caption(c,String(r),tx,ty,txtSize,screen?pale:cyan,tile*.94);
+    }
+    const turn=-TAU/4*a;
+    arc(c,centerX,centerY,side,angle,turn,screen?3.1:2.4,screen?gold2:i===n-1?gold:'#dcf6ff');
+    if(a>0 && (a<1||i===n-1))nib(c,[centerX+side*Math.cos(angle+turn),centerY+side*Math.sin(angle+turn)],screen);
+  });
+  if(screen){
+    const y=74;
+    for(let i=0;i<n;i++) {
+      const x=-78+i*22.3, alpha=ease(intro,.1*i,.1*i+.2);
+      caption(c,String(tiles[i].r),x,y,13.8,i<=Math.max(1,active)?gold2:pale,alpha);
+      if(i<n-1)dot(c,x+11.15,y,1,blue,alpha*.5);
+    }
+  }
+}
+
+// 科赫曲线按 Python 的递归次序走笔，每阶替换成四段。
+function snowPath(n) {
+  const pts=[[0,0]];let a=0;
+  function koch(d) {
+    if(d===0) {
+      const [x,y]=pts[pts.length-1];
+      pts.push([x+Math.cos(a),y+Math.sin(a)]);return;
+    }
+    for(const turn of [60,-120,60,0]){koch(d-1);a-=turn*TAU/360;}
+  }
+  for(let i=0;i<3;i++){koch(n);a+=TAU/3;}
+  // 归一到单位外接圆
+  const w=3**n,r=w/Math.sqrt(3);
+  return pts.map(([x,y])=>[(x-w/2)/r,(y-r/2)/r]);
+}
+const snowPaths=[0,1,2,3].map(snowPath);
+function snow(c,p,screen,stage,intro) {
+  const order=[0,1,3][stage],radius=screen?91:stage===0?53:55;
+  c.save();
+  if(!screen)c.translate(0,-4);
+  c.scale(radius,radius);
+  const prior=screen?intro:ease(p,0,.2);
+  if(prior>0){
+    c.setLineDash([2/radius,5/radius]);
+    arc(c,0,0,1,-TAU/4,TAU*prior,1.2/radius,cyan,.46*prior);
+    c.setLineDash([]);
+  }
+  for(let i=0;i<order;i++) {
+    const layer=screen?phase(intro,i/3,(i+1)/3):phase(p,0,.25);
+    poly(c,snowPaths[i],layer,(screen?1.36:1.2)/radius,screen?(i===1?sea:blue):cyan,
+      (screen?[.46,.72,.55][i]:.43)*prior);
+  }
+  const path=snowPaths[order];
+  const head=poly(c,path,p,(screen?2.36:stage===2?1.64:2.13)/radius,screen?gold2:'#d4f4ff');
+  for(let i=0;i<(order?6:3);i++) {
+    const a=-5*TAU/12 + i*TAU/(order?6:3);
+    const ready=phase(p,i/(order?6:3),i/(order?6:3)+.09);
+    dot(c,Math.cos(a),Math.sin(a),(screen?2.7:2.64)/radius,screen?'#fff2ae':gold,ready);
+  }
+  if(head&&p<1) dot(c,...head,3.15/radius,screen?white:gold);
+  c.restore();
+}
+
+// 从树干开始，左、右子树按深度优先遍历，后退沿原路径返回分叉。
+function treeGeometry(depth) {
+  const edges=[];let total=0;
+  function branch(x,y,a,len,level) {
+    if(!level)return;
+    const end=[x+len*Math.cos(a),y+len*Math.sin(a)];
+    const start=total,weight=Math.sqrt(len);
+    total+=weight;
+    edges.push({x,y,end,start,weight,level});
+    branch(...end,a-26*TAU/360,len*.7,level-1);
+    branch(...end,a+26*TAU/360,len*.7,level-1);
+    total+=weight*.13;
+  }
+  branch(0,0,-TAU/4,1,depth);
+  const reach=Math.max(...edges.map(e=>Math.abs(e.end[0])));
+  const height=-Math.min(...edges.map(e=>e.end[1]));
+  return {edges,width:2*reach,height,total:edges[edges.length-1].start+edges[edges.length-1].weight};
+}
+const trees=[2,4,7].map(treeGeometry);
+function branching(c,p,screen,stage,intro) {
+  const {edges,width,height,total}=trees[stage];
+  const unit=Math.min((screen?176:138)/width,(screen?166:106)/height);
+  const base=screen?height*unit*.51:48, half=screen?76:54;
+  c.save();c.translate(0,base);
+  if(intro>0){
+    line(c,-half*intro,0,half*intro,0,1.65,screen?blue:cyan,.73);
+    c.setLineDash([3,5]);
+    line(c,0,5,0,-height*unit*intro,1,cyan,.35);
+    c.setLineDash([]);
+    if(screen){
+      const bound=height*unit*.5;
+      arc(c,0,-bound,bound+7,-TAU/4,TAU*intro,1.12,blue,.21);
+      const guide=phase(intro,.1,1);
+      for (const e of edges.filter(e=>e.level>=4)){
+        const q=ease(guide,(7-e.level)*.23,(8-e.level)*.23);
+        if(q>0)line(c,e.x*unit,e.y*unit,(e.x+(e.end[0]-e.x)*q)*unit,(e.y+(e.end[1]-e.y)*q)*unit,1.35,blue,.38);
+      }
+    }
+  }
+  const elapsed=p*total;
+  for(const edge of edges) {
+    const {x,y,end,start,weight,level}=edge;
+    const a=p===1?1:clamp((elapsed-start)/weight);
+    if(!a) break;
+    const tx=(x+(end[0]-x)*a)*unit, ty=(y+(end[1]-y)*a)*unit;
+    const ink=screen?(level>3?gold2:level===3?'#ffeba0':sea):level===1?'#e1f7ff':cyan;
+    const sw=screen?1.28+level*.55:1.35+level*.19;
+    line(c,x*unit,y*unit,tx,ty,sw,ink);
+    if(level===1&&a===1)dot(c,tx,ty,screen?2.36:stage===2?1.64:3.1,screen?'#a5f4d9':gold);
+    if(a<1)nib(c,[tx,ty],screen);
+  }
+  if(p>0)dot(c,0,0,screen?3.2:2.9,gold);
+  c.restore();
+}
+
+// 汉诺塔。一次只移动一个盘，先升高，再平移，最后落下。
+const moves=[],states=[[[3,2,1],[],[]]];
+function hanoi(n,a,b,c) {
+  if(!n)return;
+  hanoi(n-1,a,c,b);
+  const next=states[states.length-1].map(peg=>peg.slice());
+  moves.push([a,c]);next[c].push(next[a].pop());states.push(next);
+  hanoi(n-1,b,a,c);
+}
+hanoi(3,0,1,2);
+function disk(c,x,y,d,screen,opacity=1) {
+  const w=[0,29,43,57][d],h=14;
+  c.save();c.translate(x,y);
+  const ink=screen?[null,'#ffd34a','#72e0c7','#63baff'][d]:d===1?gold:cyan;
+  c.globalAlpha=opacity*(screen?1:.24);
+  c.beginPath();
+  c.moveTo(-w/2+4,-h/2);c.lineTo(w/2-4,-h/2);
+  c.quadraticCurveTo(w/2,-h/2,w/2,-h/2+4);c.lineTo(w/2,h/2-4);
+  c.quadraticCurveTo(w/2,h/2,w/2-4,h/2);c.lineTo(-w/2+4,h/2);
+  c.quadraticCurveTo(-w/2,h/2,-w/2,h/2-4);c.lineTo(-w/2,-h/2+4);
+  c.quadraticCurveTo(-w/2,-h/2,-w/2+4,-h/2);c.closePath();
+  c.fillStyle=ink;c.fill();
+  c.globalAlpha=opacity;c.strokeStyle=screen?white:ink;c.lineWidth=screen?.85:2.35;c.stroke();
+  if(screen)line(c,-w/2+4,-4,w/2-4,-4,1.62,white,opacity*.54);
+  c.restore();
+}
+function tower(c,p,screen,stage,intro) {
+  c.save();
+  if(!screen){c.translate(0,6);c.scale(.74,.74);}
+  const peg=i=>(i-1)*63,level=j=>30-17*j;
+  const progress=screen||stage===2?7*p:stage===1?3*p:0;
+  const idx=Math.min(7,Math.floor(progress)), part=progress-idx;
+  const state=states[idx],moving=idx<7&&part>0?moves[idx]:null;
+  const base=screen?intro:Math.max(p,intro);
+  if(base>0) {
+    line(c,-93*base,40,93*base,40,screen?3.6:2.6,screen?blue:cyan,.92*base);
+    for(let i=0;i<3;i++) {
+      const x=peg(i);
+      const a=screen?ease(intro,i*.18,i*.18+.60):intro;
+      line(c,x,38,x,38-68*a,screen?4.5:2.9,screen?'#a2ccec':cyan,.94*a);
+      dot(c,x,38-68*a,screen?3.1:2.6,screen?pale:cyan,a);
+      caption(c,'ABC'[i],x,58,screen?15:16,screen?pale:cyan,a);
+      state[i].forEach((d,j)=>{
+        if(moving&&i===moving[0]&&j===state[i].length-1)return;
+        const alpha=screen?ease(intro,.23+.14*j,.51+.14*j):stage===0?ease(p,.21*j,.21*j+.45):intro;
+        disk(c,x,level(j)+6*(1-alpha),d,screen,alpha);
+      });
+    }
+  }
+  if(moving) {
+    const [from,to]=moving, start=level(state[from].length-1),end=level(state[to].length);
+    const xx=peg(from)+(peg(to)-peg(from))*ease(part,.27,.73);
+    const y=start-(start+54)*ease(part,0,.30)+(end+54)*ease(part,.70,1);
+    disk(c,xx,y,state[from][state[from].length-1],screen);
+  }
+  if(screen&&intro>0){
+    const pair=moves[Math.min(idx,6)];
+    const msg=p===1?'A  →  C':progress>0?'ABC'[pair[0]]+'  →  '+'ABC'[pair[1]]:'A  →  C';
+    caption(c,msg,0,-84,18,gold2,intro);
+    line(c,-62,83,62,83,1.28,blue,.5*intro);
+    for(let i=0;i<7;i++)dot(c,(i-3)*20,83,3.4,i<idx?gold2:blue,i<idx?1:.54*intro);
+  }
+  if(!screen&&p===1) {
+    const target=stage===0?0:stage===1?1:2;
+    line(c,peg(target)-12,74,peg(target)+12,74,2.1,gold);
+  }
   c.restore();
 }
 

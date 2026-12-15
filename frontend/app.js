@@ -20,7 +20,7 @@ const pageNames = new Map([
   ["courses", "全部课程"],
   ["center", "个人中心"],
   ["center/courses", "我的课程"],
-  ["center/teaching", "智能助教"],
+  ["center/teaching", "小聪助教"],
   ["center/practice", "自主练习"],
   ["center/chapter", "章节练习"],
   ["center/analytics", "学情分析"],

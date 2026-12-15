@@ -41,12 +41,26 @@ class ModelCallFailed(LLMUnavailableError):
     """模型调用中断，可用已经过校验的工具结果继续。"""
 
 
+class CourseGuide(BaseModel):
+    directions: str
+    jobs: str
+    empty_direction: str
+    empty_category: str
+    single_course: str
+    contact_declined: str
+    intro_chars: int = Field(gt=0, le=400)
+    missing_intro: str
+    course_invitation: str
+
+
 class AgentPolicy(BaseModel):
     support_phone: str = Field(min_length=1, max_length=32, pattern=r"^\+?[\d() -]*\d[\d() -]*$")
     employment_guaranteed: bool
     platform_role: str
     max_tool_steps: int = Field(gt=0, le=12)
+    history_turns: int = Field(gt=0, le=20)
     history_message_chars: int = Field(gt=0, le=2000)
+    course_guide: CourseGuide
     planner: list[str]
     responder: list[str]
 
@@ -65,10 +79,12 @@ class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     action: Action
+    scope: Literal["current", "direction", "all"] | None = None
     query: str | None = Field(default=None, max_length=200)
     direction: str | None = Field(default=None, max_length=96)
     job: str | None = Field(default=None, max_length=96)
     course: str | None = Field(default=None, max_length=128)
+    detail_mode: Literal["intro", "question"] | None = None
     item_id: str | None = Field(default=None, max_length=64)
     number: int | None = Field(default=None, ge=0, le=9999, strict=True)
     duration_mode: Literal["course_time", "study_days"] | None = None
@@ -99,14 +115,31 @@ class ConsultingAgent:
         self.llm = llm
         self.policy = policy
 
-    def history(self, before: Conversation) -> list[dict[str, str]]:
-        return [
-            {
+    def history(self, before: Conversation) -> list[dict]:
+        """保留问答顺序和当时展示的编号。历史选项供理解语义，选取仍校验原表。"""
+        history = []
+        limit = self.policy.history_message_chars
+        for item in before.history:
+            message: dict = {
                 "role": item.role,
-                "text": redact_contacts(item.text)[: self.policy.history_message_chars],
+                "text": redact_contacts(item.text)[:limit],
             }
-            for item in before.history[-2:]
-        ]
+            if item.table:
+                options = {}
+                remaining = limit
+                for row in item.table.rows:
+                    name = redact_contacts(row.name)
+                    remaining -= len(name) + len(str(row.number))
+                    if remaining < 0:
+                        break
+                    options[str(row.number)] = name
+                message["options"] = {
+                    "kind": item.table.kind,
+                    "count": len(item.table.rows),
+                    "by_number": options,
+                }
+            history.append(message)
+        return history
 
     def decide(self, payload: dict) -> Plan:
         return self._call("decision", payload, Plan, [*self.policy.planner, _PLAN_SCHEMA])

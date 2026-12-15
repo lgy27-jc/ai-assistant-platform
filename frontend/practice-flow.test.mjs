@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
+import { PracticeQuotaError } from "./api.js";
 import { createPracticeView } from "./practice.js";
 
 // 只模拟练习工作区的固定节点，页面内容和事件处理都由实际视图生成。
 function workspace(t, mount) {
   const events = {};
   const content = { classList: { toggle() {} }, querySelector: () => null };
+  const quota = {
+    open: false, addEventListener() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+  };
   const tabs = [];
   const root = {
     isConnected: true,
@@ -14,6 +20,8 @@ function workspace(t, mount) {
     querySelectorAll(selector) { return selector === ".workspace-tabs button" ? tabs : []; },
     querySelector(selector) {
       if (selector === ".practice-content") return content;
+      if (selector === ".quota-dialog") return quota;
+      if (selector === '.workspace-tabs [data-action="history"]') return tabs[1];
       if (selector === ".unfinished") return { replaceChildren() {} };
       if (selector === ".choice-list") return { scrollTop: 0 };
       if (selector === '[data-action="practice"]') return tabs[0];
@@ -27,12 +35,16 @@ function workspace(t, mount) {
     set innerHTML(html) {
       tabs.length = 0;
       for (const [, action, textContent] of html.matchAll(/data-action="(practice|history)">([^<]+)/g)) {
-        tabs.push({ dataset: { action }, textContent, setAttribute(key, value) { this[key] = value; } });
+        tabs.push({
+          dataset: { action }, textContent,
+          focus() { this.focused = true; },
+          setAttribute(key, value) { this[key] = value; },
+        });
       }
     },
   };
   const state = {
-    content, tabs,
+    content, tabs, quota,
     open() { mount(container); return settle(); },
     click(action, props) {
       events.click({ target: { closest: () => ({ dataset: { action, ...props } }) } });
@@ -52,25 +64,88 @@ function workspace(t, mount) {
   return state;
 }
 
+function practiceView(t, mode, api) {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  t.after(() => { delete globalThis.ResizeObserver; });
+  return workspace(t, createPracticeView({
+    purchasedCourses: async () => ({ courses: [{ courseId: "c1", title: "测试课程" }] }),
+    availableVideos: async () => ({ videos: [{ videoId: "v1", chapterId: "ch1", durationSeconds: 3000 }] }),
+    unfinished: async () => ({ sessions: [] }),
+    ...api,
+  }, mode, "tester"));
+}
+
 for (const mode of ["practice", "chapter_exam"]) {
+  test(mode + " 整页加载课程和视频时居中，回顾加载时保留历史列表并原位提示", async t => {
+    const ui = practiceView(t, mode, {
+      history: async () => ({ sessions: [{ practiceId: "p1" }] }),
+      review: async () => { throw new Error("offline"); },
+    });
+    const checkLoading = async pending => {
+      const html = ui.content.innerHTML;
+      assert.match(html, /aria-label="正在努力加载中"/);
+      assert.doesNotMatch(html, /xc-inline|xc-pending/);
+      await pending;
+      assert.doesNotMatch(ui.content.innerHTML, /xc-loader/);
+    };
+    await checkLoading(ui.open());
+    await checkLoading(ui.click("choose-course", { index: "0" }));
+    await checkLoading(ui.click("history"));
+    const review = ui.click("review", { id: "p1" });
+    assert.match(ui.content.innerHTML, /xc-loader xc-inline.*history-list/s);
+    await review;
+    assert.doesNotMatch(ui.content.innerHTML, /xc-loader/);
+    assert.match(ui.content.innerHTML, /暂时无法读取批改详情/);
+  });
+
+  test(mode + " 次数用尽时弹窗提示，保留选择，可查看同类型作答历史", async t => {
+    const chapter = mode === "chapter_exam";
+    const history = t.mock.fn(async () => ({ sessions: [] }));
+    const generate = t.mock.fn(async () => {
+      throw new PracticeQuotaError(chapter ? "今日章节考试次数已用完（1/1），明天再来吧" : "今日练习次数已用完（2/2），明天再来吧");
+    });
+    const ui = practiceView(t, mode, { [chapter ? "generateExam" : "generatePractice"]: generate, history });
+    await ui.open();
+    await ui.click("choose-course", { index: "0" });
+    if (!chapter) ui.select();
+    await ui.submit(".practice-options");
+    assert.equal(ui.quota.open, true);
+    assert.match(ui.quota.innerHTML, chapter ? /今日章节练习次数已用完.*1 \/ 1/s : /今日自主练习次数已用完.*2 \/ 2/s);
+    assert.match(ui.quota.innerHTML, /明天.*00:00.*恢复.*我知道了.*查看作答历史/s);
+    assert.doesNotMatch(ui.content.innerHTML, /notice error/);
+    await ui.click("dismiss-quota");
+    assert.equal(ui.quota.open, false);
+    if (!chapter) assert.match(ui.content.innerHTML, /value="v1" checked/);
+    generate.mock.mockImplementation(async () => { throw new PracticeQuotaError("今日出题次数已达上限"); });
+    await ui.submit(".practice-options");
+    assert.equal(ui.quota.open, true);
+    assert.doesNotMatch(ui.quota.innerHTML, /已用 /);
+    await ui.click("quota-history");
+    assert.equal(ui.quota.open, false);
+    assert.equal(ui.tabs[1].focused, true);
+    assert.deepEqual(history.mock.calls.map(call => call.arguments), [[mode]]);
+    assert.equal(generate.mock.callCount(), 2);
+    assert.match(ui.content.innerHTML, /history-panel/);
+    await ui.click("practice");
+    generate.mock.mockImplementation(async () => { throw new Error("internal"); });
+    await ui.submit(".practice-options");
+    assert.equal(ui.quota.open, false);
+    assert.match(ui.content.innerHTML, /暂时无法生成题目/);
+    assert.doesNotMatch(ui.content.innerHTML, /internal/);
+  });
+
   test(mode + " 交卷后保留开始练习，回顾归作答历史，再练和重新进入都回到选择页", async t => {
-    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-    t.after(() => { delete globalThis.ResizeObserver; });
     const question = { id: "q1", type: "essay", stem: "题干", points: 100 };
     const item = { questionId: "q1", score: 85, feedback: "解析内容" };
     let generated = 0;
-    const api = {
-      purchasedCourses: async () => ({ courses: [{ courseId: "c1", title: "测试课程" }] }),
-      availableVideos: async () => ({ videos: [{ videoId: "v1", chapterId: "ch1", durationSeconds: 3000 }] }),
-      unfinished: async () => ({ sessions: [] }),
+    const ui = practiceView(t, mode, {
       resume: async practiceId => ({ practiceId, sessionType: mode, questions: [question] }),
       [mode === "practice" ? "generatePractice" : "generateExam"]: async () =>
         ({ practiceId: "p" + ++generated, questions: [question] }),
       grade: async () => ({ totalScore: 85, results: [item] }),
       history: async kind => ({ sessions: kind === mode ? [{ practiceId: "p1" }] : [] }),
       review: async () => ({ items: [{ ...question, ...item, answer: "上次作答" }] }),
-    };
-    const ui = workspace(t, createPracticeView(api, mode, "tester"));
+    });
     const checkTabs = active => {
       assert.equal(ui.focused, false);
       assert.deepEqual(ui.tabs.map(tab => tab.textContent), ["开始练习", "作答历史"]);

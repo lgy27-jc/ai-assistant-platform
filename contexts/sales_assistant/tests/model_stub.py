@@ -43,6 +43,8 @@ def _decide(req):
     if "不留" in message:
         return {"action": "respond", "declined_contact": True}
     if message == "全部课程":
+        return {"action": "list_courses", "scope": "all"}
+    if message in {"有什么课程?", "有哪些课?", "请问,你们都有哪些课?", "课程有哪些", "我想学编程"}:
         return {"action": "list_courses"}
     if message in {"这门课主要讲什么?", "课程内容"}:
         return {"action": "course_detail"}
