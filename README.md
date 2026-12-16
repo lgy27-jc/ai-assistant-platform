@@ -104,8 +104,13 @@ ai-assistant-platform/
 ├── scripts/           # seed_demo.py、check_llm.py、check.cmd
 ├── docs/              # 契约与开发指南
 ├── frontend/          # A 方案静态课程平台（方案 B 已移除）
+├── admin-console/     # 独立后台管理系统（Vue3 + FastAPI 8100，直连同一 db，FR-025~035）
 └── tests/             # conftest + 领域测试 + 契约测试
 ```
+
+> **后台管理系统**：`admin-console/` 是独立子服务（后端 8100 + Vue3 前端 5174），
+> 通过 `ADMIN_PROJECT_ROOT` 自动定位仓库根、只读引用主项目模型并直连 `ai_assistant.db`，
+> 不侵入主项目代码。本地启动：`admin-console/start-all.cmd`；详见 `admin-console/README.md`。
 
 ---
 

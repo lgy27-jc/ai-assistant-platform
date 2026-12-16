@@ -1,0 +1,6 @@
+# 运行环境与 ai-assistant-platform 共用 conda 环境 assistant（Python 3.10）
+fastapi>=0.115
+uvicorn>=0.30
+SQLAlchemy>=2.0
+pydantic>=2.7
+pydantic-settings>=2.2
