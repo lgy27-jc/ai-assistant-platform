@@ -259,7 +259,6 @@ def test_router_prefix_registry_matches_docs():
         "/api/v1/teaching",
         "/api/v1/analytics",
         "/api/v1/practice",
-        "/api/v1/admin",
     }
 
 

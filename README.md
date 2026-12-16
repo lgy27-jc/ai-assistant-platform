@@ -9,6 +9,23 @@
 
 ## 1. 60 秒启动（conda assistant · 真实 DeepSeek）
 
+### 一键启动（推荐）
+
+双击仓库根目录 `start-all.cmd`，一个主程序同时拉起**四个本地服务**（各开独立窗口看日志）：
+
+| 服务 | 地址 |
+|---|---|
+| 主后端 | `http://127.0.0.1:8000`（`/docs` 为 Swagger） |
+| 主前端（码聪学） | `http://127.0.0.1:5173` |
+| 后台后端 | `http://127.0.0.1:8100` |
+| 后台前端（管理端） | `http://127.0.0.1:5174` |
+
+主窗口显示每个服务的 `[ready]` 与汇总地址；在其中按 **Ctrl+C** 会统一停掉四个服务、
+不留孤儿进程。等价于 `python -m scripts.start_all`（脚本自动探测 conda 环境、
+端口占用自动跳过、npm 缓存固定到用户目录）。
+
+### 手动启动（只起后端）
+
 ```powershell
 conda activate assistant
 python -m pip install -r requirements.txt
@@ -35,13 +52,15 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 
 | 能力 | 状态 |
 |---|---|
-| 单元/契约测试 | **K01 作为正常回归用例，测试数以当前分支检查结果为准**（conda assistant） |
+| 单元/契约测试 | pytest 全量 0 failed / 0 error（1 skipped）；前端 15 个测试文件全通过（CI 每次全跑） |
 | 架构约束 | **7 contracts kept**（`lint-imports`） |
-| 数据模型 | 12 张表；`practice_question.points` 存 100 分制每题满分 |
-| 演示数据 | 4 课程 / 5 章节 / 10 视频 / 2 学员 / 3 次练习 / 4 条会话 |
+| 数据模型 | 12 张表；`practice_question.points` 存 100 分制**整数**满分（最大余数法，总分精确 100） |
+| 身份鉴权 | 码帮主账号登录 → token 反问 `getMemberInfo` 取可信 studentId；401/403/200 三态；历史 GAP-01 已修复 |
+| 限界上下文 | 6 个已交付（售前/助教/练习/出题/批改/学情）；管理后台以独立 `admin-console/` 交付 |
 | 契约 | API v1.5.1、端口 v1.5、错误码、联调、领域清单 |
 | 跨上下文装配 | `composition/`（注入 LLM，测试可 override） |
-| 部署骨架 | Dockerfile / docker-compose（SQLite 单库，无 MySQL）/ Nginx / Alembic / GitHub Actions CI/CD |
+| 部署 | Dockerfile / docker-compose（SQLite 单库，无 MySQL）/ Nginx / Alembic / GitHub Actions CI/CD；CI 全量测试、CD 传源码到服务器本地构建 |
+| 本地服务 | `start-all.cmd` 一键起四个服务（8000/5173/8100/5174），Ctrl+C 统一停止 |
 
 ---
 
@@ -67,11 +86,12 @@ uvicorn api.main:app --reload        # http://127.0.0.1:8000/docs
 **本地前端调试：**
 
 ```powershell
+# 推荐：双击根目录 start-all.cmd 一次起四个服务（见 §1）
+# 单独起前端（用已运行的 8000 后端）：
 python -m scripts.preview_frontend --frontend-only
-# 另开终端启动后端：uvicorn api.main:app --reload
 ```
 
-本地预览默认请求 `http://127.0.0.1:8000/api/v1`。也可按[前端说明](frontend/README.md)同时启动前后端。
+本地预览默认请求 `http://127.0.0.1:8000/api/v1`。详见[前端说明](frontend/README.md)。
 
 **课程与向量库本地准备：**
 
@@ -95,15 +115,16 @@ python -m contexts.teaching_assistant.infrastructure.ingest
 
 ```
 ai-assistant-platform/
+├── start-all.cmd      # 一键启动四个本地服务（双击）；Ctrl+C 统一停止
 ├── api/               # create_app、异常、健康检查、路由聚合（组长）
-├── composition/       # 跨上下文组合根：出题/批改适配器 + FastAPI 依赖（组长）
+├── composition/       # 跨上下文组合根：出题/批改适配器 + 已购课程目录（组长）
 ├── contracts/         # 跨上下文公共契约：题目/批改端口与 DTO（组长）
-├── contexts/          # 7 个业务上下文（组员各自负责）
-├── shared/            # 公共能力：config/db/llm/memory/vector/web/http/observability（组长）
+├── contexts/          # 6 个已交付业务上下文（组员各自负责）
+├── shared/            # 公共能力：config/db/llm/memory/vector/web/http/auth/observability（组长）
 ├── data/              # 课件、FAQ、课程树
-├── scripts/           # seed_demo.py、check_llm.py、check.cmd
+├── scripts/           # start_all.py、preview_frontend.py、check_llm.py、seed_demo.py、check.cmd 等
 ├── docs/              # 契约与开发指南
-├── frontend/          # A 方案静态课程平台（方案 B 已移除）
+├── frontend/          # 原生 JS 静态课程平台（码聪学，8 个页面）
 ├── admin-console/     # 独立后台管理系统（Vue3 + FastAPI 8100，直连同一 db，FR-025~035）
 └── tests/             # conftest + 领域测试 + 契约测试
 ```
@@ -133,7 +154,10 @@ def chat(payload: ChatRequest, db: DbSession, llm: LLM, memory: Memory) -> dict:
 | `Memory` | 多轮状态，key 建议加 `sales:` 前缀 |
 | `Embeddings` | BGE-M3 / Fake |
 
-> 学员身份按需求放在 body/query 的 `studentId`，不定义请求头。
+> **身份以登录 token 为准**：前端登录后把 token 放进 `Authorization: Bearer`，
+> 后端 `get_identity` 反问码帮主 `getMemberInfo` 得可信 studentId。
+> body/query 的 `studentId` 仅为兼容旧调用保留，**传了必须与 token 一致（否则 403），不传取 token 身份**，
+> 不能再当访问凭据。各领域 re-export shared 同一函数对象，见 [docs/auth-integration.md](docs/auth-integration.md)。
 
 ### 5.2 响应 / 分页
 
@@ -211,13 +235,15 @@ points = allocate_points_for_types(
 # 章节考试 20/5/1/1 -> 2/8/10/10；缺 code 时权重自动重分配，总和仍 100
 ```
 
-### 5.11 跨上下文装配（只给 self_practice）
+### 5.11 跨上下文装配
 
 ```python
 from composition.dependencies import grading_adapter_dep, question_adapter_dep
 ```
 
-**不要**自己 import `exam_paper_generation` / `exam_grading`。
+**不要**自己 import `exam_paper_generation` / `exam_grading`——由 composition 组合根装配。
+此外 `composition/purchased_catalog.py` 负责已购课程目录注入（见 §5.12），
+身份依赖统一在 `shared/infrastructure/auth/dependencies.py`（见 §5.1）。
 
 ### 5.12 外部课程与销售配置（2026-12-12 实测更新）
 
@@ -266,7 +292,7 @@ from composition.dependencies import grading_adapter_dep, question_adapter_dep
 |---|---|---|
 | 响应 | `{code,message,data,traceId}` | api-contract §0 |
 | 时间 | 带时区 ISO，`+08:00` | api-contract §0 |
-| 身份 | body/query 的 `studentId` | api-contract §0.2 |
+| 身份 | token → `getMemberInfo` 可信 studentId；401/403/200 | auth-integration / api-contract §0.2 |
 | 练习路径 | `/practice/generate`、`/practice/grade`，**无别名** | api-contract §4 |
 | 历史 | `{sessions:[...]}` | api-contract §4.5 |
 | 分值 | **固定 100 分制**：选择40/论述40/代码10/场景10，缺题型自动重分配 | port-contract §5 |
@@ -319,13 +345,23 @@ Settings → Secrets and variables → Actions，添加 Repository secrets：
 | `DEEPSEEK_API_KEY` | 真实 DeepSeek Key（写入服务器 compose 环境变量） |
 | `MBZ_TOKEN` | 可选：已购课程 token；不填则走公共目录 |
 
-`GITHUB_TOKEN` 由 Actions 自动提供，用于推送 GHCR 镜像；Settings → Packages 需允许
-`GITHUB_TOKEN` 读写 packages。仓库需为 Private 时，服务器 `docker login ghcr.io`
-使用 workflow 内注入的 token 完成。
+CI：`.github/workflows/ci.yml` 对所有 push/PR 跑 pytest、lint-imports、ruff、
+**全部 15 个前端测试文件**（`for f in frontend/*.test.mjs`）。
 
-CI：`.github/workflows/ci.yml` 对所有 push/PR 跑 pytest、lint-imports、ruff、前端 Node 测试。
-CD：`.github/workflows/cd.yml` 在 push `main` 后构建 backend/nginx 镜像推到 GHCR，
-再 SSH 到服务器写 `compose.yaml`、`docker compose pull/up`，最后访问 `/api/v1/health` 验收。
+CD：`.github/workflows/cd.yml` 在 push `main` 后：
+1. 把源码打成约 19MB 的 `source.tar.gz`（**排除** `.git`/`.github`/`*.db`/`node_modules`/
+   `__pycache__`/`wheels/*.whl`/`scripts/seed_demo.py`/`frontend/demo.js`/**`output`**）；
+2. 配置服务器 Docker 国内镜像源；
+3. scp 传源码到服务器（**不传镜像**——国内拉 GHCR/DockerHub 限速约 14KB/s）；
+4. 服务器上本地构建：依赖镜像按 `requirements.txt` 哈希复用，应用层秒级构建，
+   生成 `compose.yaml` 并 `docker compose up -d`；
+5. 循环 curl `/api/v1/health` 验收，失败打印 compose 状态并退出 1。
+
+> 注意：CD 只在推到 **GitHub** 时触发。若远程切到 Gitee，需切回 GitHub 推送才会部署；
+> 部署链路见 [docs/port-contract.md](docs/port-contract.md) 与 §9。
+
+> 密钥纪律：真实 key 只放本地 `.env`（已 gitignore）或 GitHub Secrets，
+> **绝不入库**。历史曾硬编码 key 导致 secret scanning 拦截，已用 filter-branch 清除。
 
 ### 9.3 服务器一次性准备
 
@@ -390,7 +426,7 @@ curl http://127.0.0.1/api/v1/health
 | LLM | 默认真实 DeepSeek；删除 auto→Fake；改用 `openai` SDK 直连，移除 langchain 依赖 |
 | 契约 | 路径只用 `generate/grade`（无别名）；`studentId` 在 body/query；历史 `sessions` |
 | 分值 | 固定 100 分制回到 shared：`Question.points` + `practice_question.points` + `Settings.total_score/score_weights`；共享分配器保证总和 100 |
-| 范围 | Docker/Alembic/MySQL/Nginx 配置保留；开发期只用 SQLite，上线直接用 |
+| 范围 | Docker/Alembic/Nginx 保留；**无 MySQL**，开发与部署统一 SQLite + Milvus Lite |
 | 兼容 | 适配 FastAPI 0.162 的 `_IncludedRouter`（测试改用 OpenAPI/真实请求） |
 | 环境 | 按 conda `assistant`（Python 3.10）验证；K01 作为正常回归用例，测试数以当前分支检查结果为准 / 7 contracts |
 
@@ -405,17 +441,32 @@ curl http://127.0.0.1/api/v1/health
 | 固定 100 分制 | shared 定义总分为 100、题型权重 40/40/10/10；`Question.points`/`PracticeQuestion.points` 由共享分配器赋值，批改按该分值给 maxScore |
 | 按需求、不要别名 | 只保留 `/practice/generate`、`/practice/grade` |
 | 身份按需求 | body/query `studentId`，无自定义头 |
-| 后台先不做 | `/api/v1/admin` 仅保留前缀 |
-| 上线再迁移 | Docker/Alembic/MySQL 保留；开发用 SQLite，上线执行迁移 |
+| 后台先不做 | 当时 `/api/v1/admin` 仅保留前缀；现由独立 `admin-console/` 交付（不侵入主项目，FR-025~035） |
+| 上线再迁移 | Docker/Alembic 保留、无 MySQL；开发与部署统一 SQLite，启动跑迁移 |
 | requirements 的 langchain | 直接移除 langchain-openai/core，改 `openai` SDK |
 
 ---
 
 ## 14. 文档索引
 
-- [docs/api-contract.md](docs/api-contract.md)
-- [docs/port-contract.md](docs/port-contract.md)
-- [docs/error-codes.md](docs/error-codes.md)
-- [docs/integration.md](docs/integration.md)
-- [docs/domain-checklist.md](docs/domain-checklist.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md)
+**契约与开发**
+- [docs/api-contract.md](docs/api-contract.md) — 接口请求/响应、身份、错误示例
+- [docs/port-contract.md](docs/port-contract.md) — 出题/批改端口、100 分制、失败语义
+- [docs/error-codes.md](docs/error-codes.md) — 错误码表
+- [docs/integration.md](docs/integration.md) — 前端联调
+- [docs/domain-checklist.md](docs/domain-checklist.md) — 领域开发 5 步
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 分工边界与提交规范
+
+**身份与质量**
+- [docs/identity-authorization-adr.md](docs/identity-authorization-adr.md) — 身份与资源授权 ADR（已批准落地）
+- [docs/auth-integration.md](docs/auth-integration.md) — 各领域接入 shared 身份依赖的说明
+- [docs/gate-status.md](docs/gate-status.md) — 测试门禁权威口径
+- [acceptance/20261215-auth-landing/evidence/analytics-teaching-auth.json](acceptance/20261215-auth-landing/evidence/analytics-teaching-auth.json) — 学情/助教 401/403/200 验收证据
+
+**业务方案**
+- [docs/grading-and-analytics-plan.md](docs/grading-and-analytics-plan.md) — 批改与学情实施方案
+- [docs/teaching-warmup-flicker-fix.md](docs/teaching-warmup-flicker-fix.md) — 助教预热与刷新闪烁修复方案（含部署联调清单）
+
+**子项目**
+- [admin-console/README.md](admin-console/README.md) — 独立后台管理系统（FR-025~035）
+- [frontend/README.md](frontend/README.md) — 主前端页面与联调说明

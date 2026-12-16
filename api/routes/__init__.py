@@ -36,7 +36,6 @@ DOMAIN_ROUTERS: tuple[DomainRouter, ...] = (
         "contexts.learning_analytics.interface.routes", "/api/v1/analytics", ("学情分析",)
     ),
     DomainRouter("contexts.self_practice.interface.routes", "/api/v1/practice", ("自主练习",)),
-    DomainRouter("contexts.admin_console.interface.routes", "/api/v1/admin", ("后台管理",)),
 )
 
 

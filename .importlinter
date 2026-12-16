@@ -36,7 +36,6 @@ modules =
     contexts.teaching_assistant
     contexts.learning_analytics
     contexts.self_practice
-    contexts.admin_console
     contexts.exam_paper_generation
     contexts.exam_grading
 
@@ -60,7 +59,6 @@ containers =
     contexts.teaching_assistant
     contexts.learning_analytics
     contexts.self_practice
-    contexts.admin_console
 
 [importlinter:contract:domain-no-orm]
 name = domain-must-not-depend-on-orm
@@ -70,7 +68,6 @@ source_modules =
     contexts.teaching_assistant.domain
     contexts.learning_analytics.domain
     contexts.self_practice.domain
-    contexts.admin_console.domain
     contexts.exam_paper_generation.domain
     contexts.exam_grading.domain
 forbidden_modules =
