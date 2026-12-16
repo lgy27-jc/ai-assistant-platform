@@ -87,7 +87,11 @@ def main() -> int:
             continue
         env = os.environ.copy()
         env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-        env["TMP"] = env["TEMP"] = str(Path(env.get("USERPROFILE", str(Path.home()))) / "AppData" / "Local" / "Temp")
+        home = Path(env.get("USERPROFILE", str(Path.home())))
+        env["TMP"] = env["TEMP"] = str(home / "AppData" / "Local" / "Temp")
+        # Keep npm\'s cache/update-notifier in the user profile, never in the repo.
+        env["npm_config_cache"] = str(home / ".npm-cache")
+        env["NO_UPDATE_NOTIFIER"] = "1"
         p = subprocess.Popen(
             argv, cwd=str(cwd), env=env,
             creationflags=CREATE_NEW_CONSOLE,
