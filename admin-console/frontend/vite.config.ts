@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
+  // Deployed under /admin/ on the same origin as the main site.
+  base: '/admin/',
   plugins: [vue()],
   server: {
     host: '127.0.0.1',

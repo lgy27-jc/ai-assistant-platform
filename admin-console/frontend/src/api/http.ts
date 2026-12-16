@@ -35,8 +35,8 @@ client.interceptors.response.use(
     if (error.response?.status === 401 || code === 40100) {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem(USER_KEY)
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
+      if (window.location.pathname !== '/admin/login') {
+        window.location.href = '/admin/login'
       }
       return Promise.reject(new Error(body?.message || '登录已失效'))
     }

@@ -34,7 +34,8 @@ jobs:
           # 输出到工作区之外，避免 tar 读目录时输出文件被创建导致 "file changed" 错误。
           tar czf "$RUNNER_TEMP/source.tar.gz" \
             --exclude=.git --exclude=.github --exclude=.tmpsec \
-            --exclude=frontend/node_modules --exclude='*.db' --exclude='__pycache__' \
+            --exclude=frontend/node_modules --exclude=admin-console/frontend/node_modules \
+            --exclude='*.db' --exclude='__pycache__' \
             --exclude='wheels/*.whl' --exclude=scripts/seed_demo.py --exclude=frontend/demo.js \
             --exclude=output \
             .
@@ -132,6 +133,13 @@ jobs:
             echo "=== build nginx ==="
             docker build -t ai-assistant-nginx:local -f deploy/nginx.Dockerfile .
 
+            echo "=== build admin console (backend + frontend) ==="
+            docker build --build-arg BASE_IMAGE="$BASE_IMAGE" \
+              -t ai-assistant-admin-backend:local -f admin-console/backend/Dockerfile .
+            # 服务器访问 npm registry 慢，构建上下文带上本地已装好的 node_modules 可跳过安装。
+            docker build \
+              -t ai-assistant-admin-nginx:local -f admin-console/frontend/Dockerfile .
+
             cd "$DEPLOY_PATH"
             cat > compose.yaml <<YAML
             services:
@@ -165,6 +173,25 @@ jobs:
                   - "80:80"
                 depends_on:
                   - backend
+                  - admin-nginx
+                restart: unless-stopped
+              admin-backend:
+                image: ai-assistant-admin-backend:local
+                environment:
+                  ADMIN_ENVIRONMENT: prod
+                  ADMIN_DATABASE_URL: sqlite:////data/ai_assistant.db
+                  ADMIN_PROJECT_ROOT: /app
+                  ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+                  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+                  ADMIN_TOKEN_SECRET: ${ADMIN_TOKEN_SECRET:-change-me-in-production}
+                  ADMIN_CORS_ORIGINS: "*"
+                volumes:
+                  - backend_data:/data
+                restart: unless-stopped
+              admin-nginx:
+                image: ai-assistant-admin-nginx:local
+                depends_on:
+                  - admin-backend
                 restart: unless-stopped
             volumes:
               backend_data:
@@ -182,8 +209,10 @@ jobs:
           port: ${{ secrets.SERVER_PORT || 22 }}
           script: |
             for i in $(seq 1 30); do
-              if curl -fsS http://127.0.0.1/api/v1/health >/dev/null; then
-                echo "health ok"
+              if curl -fsS http://127.0.0.1/api/v1/health >/dev/null \
+                 && curl -fsS http://127.0.0.1/admin/ >/dev/null \
+                 && curl -fsS http://127.0.0.1/admin-api/health >/dev/null; then
+                echo "health ok (main + admin)"
                 exit 0
               fi
               sleep 2

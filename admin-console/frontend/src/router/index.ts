@@ -3,7 +3,7 @@ import { TOKEN_KEY } from '../api/http'
 import AdminLayout from '../layout/AdminLayout.vue'
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory('/admin/'),
   routes: [
     {
       path: '/login',
